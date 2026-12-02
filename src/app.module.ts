@@ -8,6 +8,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { UsersModule } from './modules/users/users.module.js';
+import { RolesModule } from './modules/roles/roles.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -45,6 +46,7 @@ const __dirname = dirname(__filename);
       inject: [ConfigService],
     }),
     UsersModule,
+    RolesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
