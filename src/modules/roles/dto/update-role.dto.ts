@@ -1,8 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString } from 'class-validator';
+import { IsOptional, IsString } from 'class-validator';
 
 export class UpdateRoleDto {
+  @IsOptional()
   @IsString()
   @ApiPropertyOptional({ example: 'The partner hotels of our website' })
-  description!: string;
+  description?: string;
 }

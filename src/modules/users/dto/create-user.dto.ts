@@ -27,11 +27,12 @@ export class CreateUserDto {
   @ApiProperty({ example: 'John Doe' })
   full_name!: string;
 
+  // Nullable on the entity, so the API does not require it.
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(20)
-  @ApiProperty({ example: '0901234567' })
-  phone!: string;
+  @ApiPropertyOptional({ example: '0901234567' })
+  phone?: string;
 
   @IsOptional()
   @IsString()
@@ -42,7 +43,8 @@ export class CreateUserDto {
 
   @IsUUID()
   @ApiProperty({
-    example: '',
+    description: 'Role id taken from GET /api/roles',
+    example: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
   })
   role_id!: string;
 }

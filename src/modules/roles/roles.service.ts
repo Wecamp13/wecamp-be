@@ -34,16 +34,19 @@ export class RolesService {
 
     // sort
     const allowFields = ['name', 'description', 'created_at'];
-    if (!allowFields.includes(query.sort_by))
+    const sortBy = query.sort_by || 'created_at';
+    const sortOrder = query.sort_order || 'DESC';
+
+    if (!allowFields.includes(sortBy))
       throw new BadRequestException('Invalid sort field');
 
-    qb.orderBy(`role.${query.sort_by}`, query.sort_order as 'ASC' | 'DESC');
+    qb.orderBy(`role.${sortBy}`, sortOrder as 'ASC' | 'DESC');
 
     // query data
     let items: RoleEntity[];
     let total: number;
 
-    // 1. Query all (when limit === -1)
+    // 1. query all (when limit === -1)
     if (limit === -1) {
       items = await qb.getMany();
       total = items.length;
@@ -59,7 +62,7 @@ export class RolesService {
       };
     }
 
-    // 2. Query regarding to limit & page
+    // 2. query = limit & page
     const skip = (page - 1) * limit;
     qb.skip(skip).take(limit);
     [items, total] = await qb.getManyAndCount();

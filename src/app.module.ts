@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { UsersModule } from './modules/users/users.module.js';
 import { RolesModule } from './modules/roles/roles.module.js';
 import { RedisModule } from './modules/redis/redis.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -49,6 +50,7 @@ const __dirname = dirname(__filename);
     }),
     UsersModule,
     RolesModule,
+    AuthModule,
     RedisModule,
   ],
   controllers: [AppController],

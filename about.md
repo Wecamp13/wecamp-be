@@ -1,85 +1,703 @@
 # Booking-Hotel — Project Documentation
 
-> A fullstack hotel booking platform inspired by Booking.com, designed to demonstrate real-world software engineering skills through hotel management, room inventory, booking workflows, payment processing, and role-based access control.
+> An Online Travel Agency (OTA) platform inspired by Booking.com. The repository currently contains the **backend API** and implements the identity and access management slice: registration, login, refresh-token rotation, logout, Google OAuth, users, roles, and RBAC plumbing. The hotel, room, inventory, booking, payment, and review domains are designed below but **not implemented yet**.
+
+The actual code is the source of truth for this document. Anything marked **Planned** does not exist in the repository today.
 
 ---
 
-# 1. Project Overview
+# 1. Current Implementation Status
 
-## 1.1. Introduction
+| Area | Status | Notes |
+| --- | --- | --- |
+| Authentication (register, login, refresh, logout) | Implemented | JWT access + refresh tokens, refresh rotation, Redis blacklist |
+| Google OAuth | Implemented | `passport-google-oauth20`; creates a `CUSTOMER` on first login |
+| Users module | Implemented | List/filter/sort/paginate, create, read, update, soft delete |
+| Roles module | Implemented | List/filter/sort/paginate, read, update description |
+| RBAC plumbing | Partially implemented | Global JWT guard and `RolesGuard` exist, but no route uses `@Roles` yet |
+| Redis | Implemented | Used only for access-token blacklisting |
+| Response envelope | Implemented | `TransformInterceptor` wraps successful responses |
+| Input validation | Implemented | Global `ValidationPipe` with `transform` + `whitelist` |
+| Swagger | Implemented | Auto-generated at `/api-docs` |
+| Database seeding | Implemented | Roles and demo accounts from environment variables |
+| Hotel / room / inventory / booking / payment / review domains | Planned | See Appendix A |
+| Partner profiles | Planned | Not in the schema |
+| Frontend (Next.js) | Planned | Not in this repository |
+| File storage (MinIO/Cloudinary) | Infrastructure only | MinIO runs in Docker Compose; no Nest module uses it |
+| Migrations | Not implemented | Schema is created by TypeORM `synchronize` in development |
+| Global exception filter / logging | Not implemented | Nest default exception handling is used |
+| NestJS Observe telemetry | Not linked | `ObserveModule` is commented out in `AppModule` |
 
-**Booking-Hotel** is an Online Travel Agency (OTA) platform that allows customers to discover hotels, check room availability, and make reservations online.
+---
 
-The platform provides three primary roles:
+# 2. Project Overview
+
+## 2.1. Introduction
+
+**Booking-Hotel** is intended to be an OTA platform where customers discover hotels, check availability, and make reservations online. The backend is built as a NestJS modular monolith and currently exposes the identity and access management API.
+
+The platform is designed around three roles:
 
 - **Customer:** Search hotels, explore room options, make reservations, manage bookings, and process payments.
 - **Partner:** Manage hotel properties, room types, pricing, inventory, and customer reservations.
 - **Admin:** Manage users, approve hotel listings, monitor bookings, and oversee platform operations.
 
-The project aims to demonstrate practical fullstack development skills, backend architecture, database design, transaction management, and software engineering best practices.
+Only the account, role, and session parts of this vision exist in code today.
 
-## 1.2. Project Objectives
+## 2.2. Target Users
 
-- Build a functional hotel booking platform within two weeks.
-- Implement a complete end-to-end hotel reservation workflow.
-- Design a scalable relational database using PostgreSQL.
+| Role | Responsibilities | Implemented today |
+| --- | --- | --- |
+| Customer | Discover hotels and make reservations | Account registration and session only |
+| Partner | Manage hotel properties and reservations | Account registration and session only |
+| Admin | Manage and supervise the platform | Account, user, and role management endpoints |
+
+## 2.3. Project Objectives
+
+- Build a functional hotel booking platform.
+- Design a relational database using PostgreSQL.
 - Implement authentication and Role-Based Access Control (RBAC).
-- Handle concurrent booking requests and prevent overbooking.
-- Apply database transactions to maintain data consistency.
-- Build responsive interfaces for all three user roles.
-- Implement automated testing and deployment.
+- Handle concurrent booking requests and prevent overbooking. *(planned)*
+- Apply database transactions to maintain data consistency. *(used for refresh-token rotation today)*
+- Build responsive interfaces for all three user roles. *(planned)*
+- Implement automated testing and deployment. *(testing exists; deployment is not automated)*
 - Prepare a production-oriented architecture that supports future expansion.
 
-## 1.3. Target Users
+---
 
-| Role     | Responsibilities                         |
-| -------- | ---------------------------------------- |
-| Customer | Discover hotels and make reservations    |
-| Partner  | Manage hotel properties and reservations |
-| Admin    | Manage and supervise the platform        |
+# 3. Technology Stack
+
+## 3.1. Implemented
+
+| Layer | Technology |
+| --- | --- |
+| Programming language | TypeScript (ESM; relative imports use `.js`) |
+| Runtime | Node.js |
+| Backend framework | NestJS 12 on Express (`@nestjs/platform-express`) |
+| Database | PostgreSQL 16 (Docker Compose) |
+| ORM | TypeORM 1.x with `@nestjs/typeorm` |
+| Migrations | None; `synchronize` is enabled when `NODE_ENV=development` |
+| Cache / token blacklist | Redis 7 via `ioredis` |
+| Authentication | JWT access + refresh tokens (`@nestjs/jwt`, `passport-jwt`) |
+| Social login | Google OAuth 2.0 (`passport-google-oauth20`) |
+| Authorization | Role-Based Access Control via a global guard |
+| Validation | `class-validator` + `class-transformer` through a global `ValidationPipe` |
+| Password hashing | `bcrypt` |
+| API documentation | `@nestjs/swagger` (Swagger UI at `/api-docs`) |
+| Configuration | `@nestjs/config` reading `.env` |
+| Seeding | `typeorm-extension` |
+| Testing | Vitest (unit) and Supertest (e2e) |
+| Object storage | MinIO in Docker Compose (not wired into the application) |
+| Observability | NestJS Observe (`@nestjs/observe`), module currently commented out |
+
+## 3.2. Planned / Not In This Repository
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js |
+| Data fetching | TanStack Query |
+| Form management | React Hook Form |
+| Frontend validation | Zod |
+| UI framework | Tailwind CSS |
+| UI components | shadcn/ui |
+| Image storage | Cloudinary |
+| Deployment | Vercel + Render |
+| Real payment providers | VNPay, MoMo, Stripe |
+
+The original design mentioned Prisma and Jest; the codebase uses **TypeORM** and **Vitest** instead.
 
 ---
 
-# 2. Technology Stack
+# 4. Architecture
 
-| Layer                | Technology                |
-| -------------------- | ------------------------- |
-| Frontend             | Next.js                   |
-| Programming Language | TypeScript                |
-| Backend              | NestJS                    |
-| Database             | PostgreSQL                |
-| ORM                  | Prisma                    |
-| Authentication       | JWT + Refresh Token       |
-| Authorization        | Role-Based Access Control |
-| Data Fetching        | TanStack Query            |
-| Form Management      | React Hook Form           |
-| Validation           | Zod / class-validator     |
-| UI Framework         | Tailwind CSS              |
-| UI Components        | shadcn/ui                 |
-| Image Storage        | Cloudinary                |
-| API Documentation    | Swagger / OpenAPI         |
-| Testing              | Jest / Supertest          |
-| Deployment           | Vercel + Render           |
+## 4.1. Modular Monolith
 
-## 2.1. Architecture
+Each business domain is a NestJS module. Modules currently present:
 
-The initial architecture follows a **Modular Monolith** approach.
+```text
+src/
+├── common/
+│   ├── base/
+│   │   ├── dto/                    # BaseListDto, ApiResponseDto
+│   │   └── interface/              # PaginationResult
+│   ├── decorators/                 # @Public, @Roles, @ExtractToken
+│   ├── entities/                   # BaseEntity
+│   ├── enums/                      # RoleEnum
+│   ├── interceptors/               # TransformInterceptor
+│   ├── types/                      # RequestWithUser
+│   └── utils/                      # bcrypt helpers
+├── database/
+│   ├── data-source.ts              # CLI/seeder DataSource
+│   └── seeds/                      # MainSeeder, RoleSeeder, UserSeeder
+├── modules/
+│   ├── auth/
+│   │   ├── dto/                    # Register, Login, Refresh, Logout
+│   │   ├── entities/               # UserTokenEntity, OAuthAccountEntity
+│   │   ├── guards/                 # JwtAuthGuard, RolesGuard, GoogleAuthGuard
+│   │   ├── strategies/             # JwtStrategy, GoogleStrategy
+│   │   ├── auth.controller.ts
+│   │   ├── auth.service.ts
+│   │   └── auth.module.ts
+│   ├── roles/
+│   │   ├── dto/                    # UpdateRole, QueryRole
+│   │   ├── entities/               # RoleEntity
+│   │   ├── roles.controller.ts
+│   │   ├── roles.service.ts
+│   │   └── roles.module.ts
+│   ├── users/
+│   │   ├── dto/                    # CreateUser, UpdateUser, QueryUser
+│   │   ├── entities/               # UserEntity
+│   │   ├── users.controller.ts
+│   │   ├── users.service.ts
+│   │   └── users.module.ts
+│   └── redis/                      # Global Redis provider
+├── app.controller.ts
+├── app.module.ts
+├── app.service.ts
+└── main.ts
+```
 
-Reasons:
+Planned modules (`partners`, `hotels`, `amenities`, `room-types`, `inventories`, `search`, `bookings`, `payments`, `admin`) do not exist yet.
 
-- Faster development and deployment.
-- Easier debugging and testing.
-- Lower infrastructure complexity.
-- Clear domain separation.
-- Supports future migration to microservices when necessary.
+## 4.2. Request Pipeline
 
-Each business domain is implemented as an independent NestJS module.
+1. `JwtAuthGuard` (global `APP_GUARD`) requires a valid Bearer token unless the route is marked `@Public()`.
+2. `RolesGuard` (global `APP_GUARD`) checks `@Roles(...)` metadata against the JWT role. Routes without `@Roles` allow any authenticated user.
+3. The global `ValidationPipe` transforms and validates the request DTO.
+4. The controller delegates to the module service.
+5. The service reads/writes PostgreSQL through TypeORM.
+6. `TransformInterceptor` wraps successful responses as `{ code, message, data }`.
+7. Exceptions are handled by Nest's default exception filter and are **not** wrapped.
+
+## 4.3. Global Runtime Settings
+
+| Setting | Value |
+| --- | --- |
+| Global route prefix | `api` (no API version segment) |
+| Default port | `PORT`, falling back to `3001` |
+| Swagger UI | `/api-docs` |
+| Response envelope | `{ code, message, data }` |
+| Validation | `transform: true`, `whitelist: true` |
 
 ---
 
-# 3. Core Business Workflows
+# 5. Database Design (Implemented)
 
-## 3.1. Hotel Onboarding Workflow
+## 5.1. Conventions
+
+- Primary keys are UUIDs (`uuid_generate_v4()`).
+- Every entity extends `BaseEntity`, so every table has:
+  - `id uuid` — primary key.
+  - `created_at timestamp` — not null, default `now()`.
+  - `updated_at timestamp` — not null, default `now()`.
+  - `deleted_at timestamp` — nullable; used for soft deletes.
+- Timestamps created by `BaseEntity` are `timestamp` (without time zone). `refresh_tokens.expires_at` and `revoked_at` are `timestamptz`.
+- Column names are `snake_case`; TypeScript properties are `snake_case` for entity columns and `camelCase` only where the code uses it (it does not).
+- Uniqueness of `users.email` and `roles.name` is enforced in application code, not by database constraints.
+
+## 5.2. Table: `users`
+
+Stores all platform accounts.
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| created_at | timestamp | NOT NULL, default `now()` |
+| updated_at | timestamp | NOT NULL, default `now()` |
+| deleted_at | timestamp | NULL (soft delete) |
+| email | varchar | NOT NULL |
+| password_hash | varchar | NOT NULL; excluded from queries by default (`select: false`) |
+| full_name | varchar | NOT NULL |
+| phone | varchar | NULL |
+| avatar_url | text | NULL |
+| is_email_verified | boolean | NOT NULL, default `false` |
+| is_active | boolean | NOT NULL, default `true` |
+| role_id | uuid | NOT NULL, FK → `roles.id` |
+
+Entity properties:
+
+| Property | Type | Notes |
+| --- | --- | --- |
+| `email` | `string` | Normalized to lowercase/trimmed by auth flows |
+| `password_hash` | `string` | Never returned by `users` queries by default |
+| `full_name` | `string` | — |
+| `phone` | `string \| null` | Nullable |
+| `avatar_url` | `string \| null` | Nullable |
+| `is_email_verified` | `boolean` | Reset to `false` when an admin changes the email |
+| `is_active` | `boolean` | Not currently checked during login |
+| `role` | `RoleEntity` | Many-to-one; column `role_id` |
+| `tokens` | `UserTokenEntity[]` | Inverse side; no eager loading |
+| `oauth_accounts` | `OAuthAccountEntity[]` | Inverse side; no eager loading |
+
+## 5.3. Table: `roles`
+
+Stores platform roles.
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| created_at | timestamp | NOT NULL, default `now()` |
+| updated_at | timestamp | NOT NULL, default `now()` |
+| deleted_at | timestamp | NULL (soft delete) |
+| name | varchar | NOT NULL |
+| description | text | NOT NULL |
+
+Seeded roles (from `RoleEnum`):
+
+- `ADMIN`
+- `PARTNER`
+- `CUSTOMER`
+
+## 5.4. Table: `refresh_tokens`
+
+Stores hashed refresh tokens.
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| created_at | timestamp | NOT NULL, default `now()` |
+| updated_at | timestamp | NOT NULL, default `now()` |
+| deleted_at | timestamp | NULL (soft delete) |
+| user_id | uuid | NOT NULL, FK → `users.id`, `ON DELETE CASCADE` |
+| token_hash | varchar | NOT NULL |
+| expires_at | timestamptz | NOT NULL |
+| revoked_at | timestamptz | NULL |
+
+Security rule: only the SHA-256 hash of the refresh token is stored. Raw refresh tokens are never persisted.
+
+## 5.5. Table: `oauth_accounts`
+
+Links external provider accounts to users.
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| created_at | timestamp | NOT NULL, default `now()` |
+| updated_at | timestamp | NOT NULL, default `now()` |
+| deleted_at | timestamp | NULL (soft delete) |
+| user_id | uuid | NOT NULL, FK → `users.id`, `ON DELETE CASCADE` |
+| provider | varchar | NOT NULL |
+| provider_account_id | varchar | NOT NULL |
+
+Unique constraint: `UNIQUE(provider, provider_account_id)`.
+
+## 5.6. ERD (Implemented)
+
+```mermaid
+erDiagram
+    ROLES {
+        uuid id PK
+        varchar name
+        text description
+        timestamp created_at
+        timestamp updated_at
+        timestamp deleted_at
+    }
+
+    USERS {
+        uuid id PK
+        varchar email
+        varchar password_hash
+        varchar full_name
+        varchar phone
+        text avatar_url
+        boolean is_email_verified
+        boolean is_active
+        uuid role_id FK
+        timestamp created_at
+        timestamp updated_at
+        timestamp deleted_at
+    }
+
+    REFRESH_TOKENS {
+        uuid id PK
+        uuid user_id FK
+        varchar token_hash
+        timestamptz expires_at
+        timestamptz revoked_at
+        timestamp created_at
+        timestamp updated_at
+        timestamp deleted_at
+    }
+
+    OAUTH_ACCOUNTS {
+        uuid id PK
+        uuid user_id FK
+        varchar provider
+        varchar provider_account_id
+        timestamp created_at
+        timestamp updated_at
+        timestamp deleted_at
+    }
+
+    ROLES ||--o{ USERS : assigns
+    USERS ||--o{ REFRESH_TOKENS : owns
+    USERS ||--o{ OAUTH_ACCOUNTS : links
+```
+
+## 5.7. Constraints & Indexes (Implemented)
+
+| Table | Constraint / Index |
+| --- | --- |
+| users | PRIMARY KEY (id) |
+| users | FOREIGN KEY (role_id) → roles.id |
+| roles | PRIMARY KEY (id) |
+| refresh_tokens | PRIMARY KEY (id) |
+| refresh_tokens | FOREIGN KEY (user_id) → users.id ON DELETE CASCADE |
+| oauth_accounts | PRIMARY KEY (id) |
+| oauth_accounts | FOREIGN KEY (user_id) → users.id ON DELETE CASCADE |
+| oauth_accounts | UNIQUE (provider, provider_account_id) |
+
+There is no `user_roles` join table: a user has exactly one role through `users.role_id`.
+
+## 5.8. Schema Management
+
+- The application uses `autoLoadEntities: true`.
+- `synchronize` is `true` only when `NODE_ENV === 'development'`; otherwise the schema is not changed automatically.
+- No migration files exist. `src/database/data-source.ts` is used by `typeorm-extension` for seeding and loads entities from `src/**/*.entity.ts`.
+- Soft deletes are used for users (`DELETE /api/users/:id` sets `deleted_at`).
+
+---
+
+# 6. API Reference
+
+## 6.1. Conventions
+
+- Base URL: `http://{HOST}:{PORT}/api`
+- Swagger UI: `http://{HOST}:{PORT}/api-docs`
+- Authentication: `Authorization: Bearer <access_token>`
+- Successful response envelope:
+
+```json
+{
+  "code": 200,
+  "message": "Success",
+  "data": {}
+}
+```
+
+- Error responses use Nest's default shape and are not wrapped:
+
+```json
+{
+  "statusCode": 400,
+  "message": ["email must be an email"],
+  "error": "Bad Request"
+}
+```
+
+- Paginated responses:
+
+```json
+{
+  "items": [],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "total": 0,
+    "total_pages": 0
+  }
+}
+```
+
+- `limit = -1` returns every matching record; `meta.page` is then `1` and `meta.total_pages` is `1`.
+
+## 6.2. App
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| GET | `/api` | Public | Returns `"Hello World!"` |
+
+## 6.3. Authentication
+
+| Method | Path | Auth | Body | Success |
+| --- | --- | --- | --- | --- |
+| POST | `/api/auth/register` | Public | `RegisterDto` | `201` created user (no `password_hash`) |
+| POST | `/api/auth/login` | Public | `LoginDto` | `201` `{ access_token, refresh_token, user }` |
+| POST | `/api/auth/refresh` | Public | `RefreshDto` | `201` `{ access_token, refresh_token }` |
+| POST | `/api/auth/logout` | Bearer | `LogoutDto` | `201` `"Logged out"` |
+| GET | `/api/auth/google` | Public | — | Redirects to Google |
+| GET | `/api/auth/google/callback` | Public | — | `201` `{ access_token, refresh_token, user }` |
+
+`POST` handlers use Nest's default `201` status. The access token is also read from the `Authorization` header on logout so it can be blacklisted.
+
+### `RegisterDto`
+
+| Field | Type | Required | Validation |
+| --- | --- | --- | --- |
+| email | string | Yes | valid email, max 255 |
+| password | string | Yes | 3–72 characters |
+| confirm_password | string | Yes | 3–72 characters; must equal `password` |
+| full_name | string | Yes | non-empty, max 100 |
+| phone | string | No | max 20 |
+| role | `RoleEnum` | Yes | `ADMIN`, `PARTNER`, or `CUSTOMER` |
+
+Current behaviour: registration accepts all three roles, including `ADMIN`. There is no email-verification step.
+
+### `LoginDto`
+
+| Field | Type | Required | Validation |
+| --- | --- | --- | --- |
+| email | string | Yes | valid email |
+| password | string | Yes | non-empty |
+
+### `RefreshDto` / `LogoutDto`
+
+| Field | Type | Required |
+| --- | --- | --- |
+| refresh_token | string | Yes |
+
+## 6.4. Users
+
+All user endpoints require a valid access token. No route currently restricts them by role.
+
+| Method | Path | Body / Query | Success |
+| --- | --- | --- | --- |
+| POST | `/api/users` | `CreateUserDto` | `201` user with role |
+| GET | `/api/users` | `QueryUserDto` | `200` paginated users |
+| GET | `/api/users/:id` | — | `200` user with role |
+| PATCH | `/api/users/:id` | `UpdateUserDto` | `200` updated user |
+| DELETE | `/api/users/:id` | — | `200` `null` (soft delete) |
+
+### `CreateUserDto`
+
+| Field | Type | Required | Validation |
+| --- | --- | --- | --- |
+| email | string | Yes | valid email, non-empty |
+| password | string | Yes | 3–72 characters |
+| full_name | string | Yes | non-empty, max 100 |
+| phone | string | No | max 20 |
+| avatar_url | string | No | — |
+| role_id | uuid | Yes | must reference an existing role |
+
+### `UpdateUserDto`
+
+`PartialType(CreateUserDto)`: every field is optional.
+
+- Changing `email` checks for duplicates and resets `is_email_verified` to `false`.
+- Changing `password` hashes the new value; the current password is not required.
+- Changing `role_id` validates that the role exists.
+- Other provided fields (`full_name`, `phone`, `avatar_url`) are assigned directly.
+
+### `QueryUserDto`
+
+| Field | Type | Required | Behaviour |
+| --- | --- | --- | --- |
+| page | integer | Yes | ≥ 1 |
+| limit | integer | Yes | ≥ -1; `-1` returns all |
+| sort_by | string | No | one of `email`, `full_name`, `phone`, `created_at`; default `created_at` |
+| sort_order | string | No | `ASC` or `DESC`; default `DESC` |
+| email | string | No | partial, case-insensitive (`ILIKE '%value%'`) |
+| full_name | string | No | partial, case-insensitive |
+| phone | string | No | partial, case-insensitive |
+| role | `RoleEnum` | No | exact role name |
+
+Invalid `sort_by` or `sort_order` returns `400`.
+
+## 6.5. Roles
+
+All role endpoints require a valid access token. No route currently restricts them by role.
+
+| Method | Path | Body / Query | Success |
+| --- | --- | --- | --- |
+| GET | `/api/roles` | `QueryRoleDto` | `200` paginated roles |
+| GET | `/api/roles/:id` | — | `200` role |
+| PATCH | `/api/roles/:id` | `UpdateRoleDto` | `200` updated role |
+
+### `UpdateRoleDto`
+
+| Field | Type | Required | Validation |
+| --- | --- | --- | --- |
+| description | string | No | — |
+
+`name` is intentionally not updatable through this endpoint.
+
+### `QueryRoleDto`
+
+| Field | Type | Required | Behaviour |
+| --- | --- | --- | --- |
+| page | integer | Yes | ≥ 1 |
+| limit | integer | Yes | ≥ -1; `-1` returns all |
+| sort_by | string | No | one of `name`, `description`, `created_at`; default `created_at` |
+| sort_order | string | No | `ASC` or `DESC`; default `DESC` |
+| name | string | No | partial, case-insensitive |
+| description | string | No | partial, case-insensitive |
+
+---
+
+# 7. Authentication & Authorization
+
+## 7.1. Registration
+
+1. `password` and `confirm_password` must match.
+2. Email is lowercased and trimmed.
+3. Duplicate email is rejected with `409 Conflict` (application-level check).
+4. The role is looked up by name; an unknown role returns `400`.
+5. The password is hashed with bcrypt (`SALT_ROUNDS`).
+6. The user is saved and returned without `password_hash`.
+
+## 7.2. Login
+
+1. The user is loaded by normalized email, explicitly selecting `password_hash`.
+2. The password is compared with bcrypt; failure returns `401`.
+3. A session is created:
+   - Access JWT signed with `JWT_SECRET` and `JWT_EXPIRES_IN`.
+   - Refresh JWT signed with `JWT_REFRESH_SECRET` and `JWT_REFRESH_EXPIRES_IN`.
+   - Payload: `{ sub, email, role, name, jti }`.
+   - The refresh token is stored as `sha256(refresh_token)` with `expires_at` taken from the JWT `exp`.
+4. The response contains both tokens and the safe user object.
+
+## 7.3. Refresh Token Rotation
+
+1. The refresh JWT signature and expiry are verified.
+2. In a database transaction, the stored token row is selected by `user_id` + `token_hash` with `pessimistic_write` locking.
+3. Missing, revoked, or expired rows return `401`.
+4. The old row is revoked (`revoked_at = now()`).
+5. A new access/refresh pair is issued and the new refresh hash is stored.
+6. The new pair is returned.
+
+## 7.4. Logout
+
+1. The refresh JWT is verified.
+2. The matching non-revoked refresh token is marked revoked. Revoking is idempotent.
+3. The access token's `jti` is written to Redis as `blacklist:jti:<jti>` with a TTL equal to the token's remaining lifetime.
+4. `JwtStrategy` rejects requests whose `jti` is present in the blacklist.
+
+## 7.5. Google OAuth
+
+1. `GET /api/auth/google` redirects to Google.
+2. The callback receives `{ provider, provider_account_id, email, name, avatar }`.
+3. If the OAuth account exists, a session is created for its user.
+4. Otherwise the user is looked up by email:
+   - Existing user: the OAuth account is linked to it.
+   - New user: a `CUSTOMER` is created with a random password, `phone = null`, and the provider avatar.
+5. A normal login session is returned.
+
+`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_CALLBACK_URL` are required at boot because `GoogleStrategy` is always instantiated.
+
+## 7.6. RBAC
+
+- `RoleEnum`: `ADMIN`, `PARTNER`, `CUSTOMER`.
+- `JwtAuthGuard` is registered globally with `APP_GUARD`; `@Public()` routes bypass it.
+- `RolesGuard` is registered globally with `APP_GUARD`. It reads `@Roles(...)` metadata:
+  - No `@Roles` metadata → any authenticated user is allowed.
+  - Otherwise `request.user.role` must be in the list.
+- `@Roles()` and `@Public()` are defined in `src/common/decorators`.
+- `@Roles()` is not applied to any route yet, so every non-public route is available to any authenticated user.
+- Ownership checks (for example, a partner editing only their own hotel) are **not implemented**.
+
+## 7.7. Known Limitations
+
+- `is_active` is not checked during login or token refresh.
+- Self-registration allows the `ADMIN` role.
+- There is no email verification, password reset, or change-password endpoint.
+- There is no logout-all-devices endpoint.
+- Access tokens are blacklisted per `jti`; the fallback key for tokens without `jti` is written but not checked by `JwtStrategy` (issued tokens always include `jti`).
+
+---
+
+# 8. Validation, Responses & Errors
+
+- `main.ts` registers `ValidationPipe({ transform: true, whitelist: true })`.
+- Query numbers are converted with `@Type(() => Number)` on `BaseListDto`.
+- `whitelist: true` strips unknown properties; it does not reject them.
+- Missing/invalid fields produce `400 Bad Request` with an array of messages.
+- Successful responses are wrapped by `TransformInterceptor` as `{ code, message, data }`.
+- Errors are produced by Nest's default exception filter: `{ statusCode, message, error }`.
+- Services throw:
+  - `400 BadRequestException` for invalid input/state.
+  - `401 UnauthorizedException` for authentication failures.
+  - `404 NotFoundException` for missing records.
+  - `409 ConflictException` for duplicate registration emails.
+
+---
+
+# 9. Configuration & Seeding
+
+## 9.1. Environment Variables
+
+`ConfigModule.forRoot({ isGlobal: true })` loads `.env`.
+
+| Variable | Used | Purpose |
+| --- | --- | --- |
+| NODE_ENV | Yes | `development` enables TypeORM `synchronize` |
+| HOST | Yes | Used in the startup log URL |
+| PORT | Yes | Listen port; default `3001` |
+| TZ | Yes (required) | Sets `process.env.TZ` and the PostgreSQL connection timezone |
+| DB_HOST | Yes (required) | PostgreSQL host |
+| DB_PORT | Yes (required) | PostgreSQL port |
+| DB_USERNAME | Yes (required) | PostgreSQL user |
+| DB_PASSWORD | Yes (required) | PostgreSQL password |
+| DB_DATABASE | Yes (required) | PostgreSQL database |
+| JWT_SECRET | Yes (required) | Access-token signing secret |
+| JWT_EXPIRES_IN | Yes (required) | Access-token lifetime |
+| JWT_REFRESH_SECRET | Yes (required) | Refresh-token signing secret |
+| JWT_REFRESH_EXPIRES_IN | Yes (required) | Refresh-token lifetime |
+| SALT_ROUNDS | Yes | bcrypt cost; read from `process.env` at module load |
+| REDIS_HOST | Yes (required) | Redis host |
+| REDIS_PORT | Yes (required) | Redis port |
+| GOOGLE_CLIENT_ID | Yes (required) | Google OAuth client id |
+| GOOGLE_CLIENT_SECRET | Yes (required) | Google OAuth client secret |
+| GOOGLE_CALLBACK_URL | Yes (required) | Google OAuth callback URL |
+| SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD | Seed only | Admin demo account |
+| SEED_PARTNER_EMAIL / SEED_PARTNER_PASSWORD | Seed only | Partner demo account |
+| SEED_CUSTOMER_EMAIL / SEED_CUSTOMER_PASSWORD | Seed only | Customer demo account |
+| APP_LANGUAGE, FALLBACK_LANGUAGE, REQUEST_BODY_LIMIT, ENABLE_CRON | No | Present in `.env`, not read by current code |
+| REDIS_PASSWORD, REDIS_PREFIX | No | Present in `.env`, not read by current code |
+| MINIO_* | No | Used by `docker-compose.yml` only |
+| OBSERVE_APP_KEY / OBSERVE_APP_SECRET | No | Observe module is commented out |
+
+## 9.2. Seeding
+
+```bash
+npm run seed
+```
+
+`typeorm-extension` reads `src/database/data-source.ts` and runs `MainSeeder`:
+
+1. `RoleSeeder` creates `ADMIN`, `PARTNER`, and `CUSTOMER`, and updates descriptions if they changed.
+2. `UserSeeder` creates one account per role from the `SEED_*` variables, with `is_email_verified = true` and `is_active = true`. Existing accounts are skipped.
+
+Both seeders are idempotent.
+
+## 9.3. Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run start` | Start the API |
+| `npm run start:dev` | Start with watch mode |
+| `npm run start:prod` | Run the built output |
+| `npm run build` | Compile with Nest CLI |
+| `npm run seed` | Run database seeders |
+| `npm test` | Run unit tests (Vitest) |
+| `npm run test:e2e` | Run e2e tests (Vitest + Supertest) |
+| `npm run test:cov` | Unit tests with coverage |
+| `npm run lint` | Run oxlint |
+| `npm run format` | Run Prettier |
+
+---
+
+# 10. Testing
+
+- Unit tests live beside the code as `*.spec.ts` and run with Vitest (`vitest.config.ts`).
+- The e2e test lives in `test/` and runs with `vitest.config.e2e.ts`.
+- Current coverage focuses on:
+  - Refresh-token hashing, rotation, revocation, and logout blacklisting (`auth.service.spec.ts`).
+  - Users and roles pagination, filtering, sorting defaults, and validation (`users.service.spec.ts`, `roles.service.spec.ts`).
+  - DTO optionality and validation rules (`role.dto.spec.ts`, `auth.dto.spec.ts`).
+  - Controller wiring (`users.controller.spec.ts`, `roles.controller.spec.ts`, `auth.controller.spec.ts`).
+- There are no database or Redis integration tests; services are tested with mocks.
+- There is no automated deployment pipeline.
+
+---
+
+# 11. Planned Scope (Not Implemented)
+
+The following sections describe the intended product. They are kept as a design reference and must not be read as implemented behaviour.
+
+## 11.1. Planned Domain Workflows
+
+### Hotel Onboarding
 
 1. Partner registers an account.
 2. Partner creates a hotel property.
@@ -90,454 +708,305 @@ Each business domain is implemented as an independent NestJS module.
 7. Admin approves or rejects the submission.
 8. Approved hotels become visible to customers.
 
-Hotel status lifecycle:
+Hotel status lifecycle: `DRAFT → PENDING_APPROVAL → APPROVED`, with `PENDING_APPROVAL → REJECTED` and `APPROVED → SUSPENDED`.
 
-`DRAFT → PENDING_APPROVAL → APPROVED`
-
-Alternative transitions:
-
-- `PENDING_APPROVAL → REJECTED`
-- `APPROVED → SUSPENDED`
-
-## 3.2. Hotel Booking Workflow
+### Hotel Booking
 
 1. Customer searches for hotels by destination.
 2. Customer selects check-in and check-out dates.
-3. Customer specifies the number of guests and rooms.
-4. System retrieves matching hotels.
+3. Customer specifies guests and rooms.
+4. The system retrieves matching hotels.
 5. Customer views hotel details and available room types.
 6. Customer selects a room.
-7. System validates room availability and calculates the total price.
+7. The system validates availability and calculates the total price.
 8. Customer creates a booking.
-9. System reserves inventory within a database transaction.
+9. The system reserves inventory in a database transaction.
 10. Customer completes mock payment.
-11. System confirms the booking.
+11. The system confirms the booking.
 12. Customer receives a booking confirmation.
 
-## 3.3. Booking Status Lifecycle
+### Booking Status Lifecycle
 
-- `PENDING_PAYMENT`
-- `CONFIRMED`
-- `CANCELLED`
-- `EXPIRED`
-- `COMPLETED`
+`PENDING_PAYMENT`, `CONFIRMED`, `CANCELLED`, `EXPIRED`, `COMPLETED`.
 
-Payment status:
+Payment status: `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED`.
 
-- `PENDING`
-- `SUCCESS`
-- `FAILED`
-- `REFUNDED`
+### Inventory Management
 
-## 3.4. Inventory Management
-
-Inventory is managed daily for each room type.
-
-Availability formula:
+Inventory is managed daily per room type:
 
 `Available Rooms = Total Rooms - Reserved Rooms`
 
-Example:
+Rules:
 
-| Date       | Total Rooms | Reserved Rooms | Available Rooms |
-| ---------- | ----------: | -------------: | --------------: |
-| 2026-12-10 |          10 |              3 |               7 |
-| 2026-12-11 |          10 |              5 |               5 |
-| 2026-12-12 |          10 |             10 |               0 |
-
-Important rules:
-
-- Inventory must be checked for every night in the booking period.
+- Inventory is checked for every night of the stay.
 - Check-out date is exclusive.
-- Inventory updates must be atomic.
-- Concurrent booking requests must not oversell available rooms.
-- Failed booking transactions must roll back all inventory changes.
+- Inventory updates are atomic.
+- Concurrent requests must not oversell.
+- Failed transactions roll back all inventory changes.
+
+## 11.2. Planned Modules
+
+| Module | Responsibility |
+| --- | --- |
+| partners | Partner business profile |
+| hotels | Hotel properties, images, amenities, approval workflow |
+| amenities | Reusable amenity catalogue |
+| room-types | Room categories, images, pricing |
+| inventories | Daily availability and price overrides |
+| search | Hotel search, filters, sorting |
+| bookings | Booking creation, status transitions, history |
+| payments | Payment attempts and statuses |
+| admin | Platform administration |
+
+## 11.3. Critical Engineering Considerations (Planned)
+
+### Preventing Overbooking
+
+- Use PostgreSQL transactions.
+- Lock inventory rows with `SELECT ... FOR UPDATE`, or use atomic conditional updates.
+- Validate every date in the requested stay.
+- Update inventory inside the same transaction.
+- Roll back the whole transaction if any date has insufficient inventory.
+
+### Booking Price Snapshot
+
+Historical prices must not be recalculated from current room prices. Use snapshot columns on booking items and nightly rows.
+
+### Booking & Payment Separation
+
+Bookings and payments are independent so that multiple payment attempts, refunds, and reconciliation are possible.
+
+### Ownership Authorization
+
+Partner access must be restricted to their own hotels. Authorization must check both the user role and resource ownership. This is not implemented yet.
+
+### Inventory Release
+
+When a booking expires or is cancelled, validate the state, release inventory exactly once, update the status, and record status history, all transactionally.
 
 ---
 
-# 4. Database Design
-
-The database is designed around six main domains:
-
-1. Identity and Access Management
-2. Hotel Management
-3. Room and Inventory Management
-4. Booking Management
-5. Payment Management
-6. Review and Supporting Data
-
-## 4.1. Database Conventions
-
-- Primary keys use UUID.
-- Foreign keys enforce referential integrity.
-- Timestamps use `TIMESTAMPTZ`.
-- Monetary values use `DECIMAL(12,2)`.
-- Dates use PostgreSQL `DATE`.
-- Time values use PostgreSQL `TIME`.
-- Boolean fields use `BOOLEAN`.
-- Enumerated business states use PostgreSQL-compatible string values, validated by the application.
-- Important relationships use unique constraints and indexes.
-
-## 4.2. Identity & Access Management
-
-### Table: users
-
-Stores all platform accounts.
-
-| Field             | Type         | Constraints      |
-| ----------------- | ------------ | ---------------- |
-| id                | UUID         | PK               |
-| email             | VARCHAR(255) | UNIQUE, NOT NULL |
-| password_hash     | VARCHAR(255) | NULL for OAuth   |
-| full_name         | VARCHAR(150) | NOT NULL         |
-| phone             | VARCHAR(20)  | NULL             |
-| avatar_url        | TEXT         | NULL             |
-| is_email_verified | BOOLEAN      | DEFAULT FALSE    |
-| is_active         | BOOLEAN      | DEFAULT TRUE     |
-| created_at        | TIMESTAMPTZ  | NOT NULL         |
-| updated_at        | TIMESTAMPTZ  | NOT NULL         |
-
-### Table: roles
-
-Stores platform roles.
-
-| Field       | Type        | Constraints |
-| ----------- | ----------- | ----------- |
-| id          | UUID        | PK          |
-| name        | VARCHAR(50) | UNIQUE      |
-| description | TEXT        | NULL        |
-
-Initial roles:
-
-- ADMIN
-- PARTNER
-- CUSTOMER
-
-### Table: user_roles
-
-Maps users to roles.
-
-| Field       | Type        | Constraints       |
-| ----------- | ----------- | ----------------- |
-| user_id     | UUID        | PK, FK → users.id |
-| role_id     | UUID        | PK, FK → roles.id |
-| assigned_at | TIMESTAMPTZ | NOT NULL          |
-
-A many-to-many relationship allows a user to have multiple roles in the future.
-
-### Table: partner_profiles
-
-Stores additional business information for hotel partners.
-
-| Field          | Type         | Constraints           |
-| -------------- | ------------ | --------------------- |
-| id             | UUID         | PK                    |
-| user_id        | UUID         | UNIQUE, FK → users.id |
-| business_name  | VARCHAR(255) | NOT NULL              |
-| business_phone | VARCHAR(20)  | NULL                  |
-| business_email | VARCHAR(255) | NULL                  |
-| tax_code       | VARCHAR(50)  | NULL                  |
-| created_at     | TIMESTAMPTZ  | NOT NULL              |
-| updated_at     | TIMESTAMPTZ  | NOT NULL              |
-
-### Table: refresh_tokens
-
-Stores hashed refresh tokens.
-
-| Field      | Type         | Constraints   |
-| ---------- | ------------ | ------------- |
-| id         | UUID         | PK            |
-| user_id    | UUID         | FK → users.id |
-| token_hash | VARCHAR(255) | NOT NULL      |
-| expires_at | TIMESTAMPTZ  | NOT NULL      |
-| revoked_at | TIMESTAMPTZ  | NULL          |
-| created_at | TIMESTAMPTZ  | NOT NULL      |
-
-Security rule: Never store raw refresh tokens in the database.
-
----
-
-## 4.3. Hotel Management
-
-### Table: hotels
-
-Stores hotel properties.
-
-| Field            | Type          | Constraints              |
-| ---------------- | ------------- | ------------------------ |
-| id               | UUID          | PK                       |
-| partner_id       | UUID          | FK → partner_profiles.id |
-| name             | VARCHAR(255)  | NOT NULL                 |
-| slug             | VARCHAR(300)  | UNIQUE                   |
-| description      | TEXT          | NULL                     |
-| hotel_type       | VARCHAR(50)   | NOT NULL                 |
-| star_rating      | SMALLINT      | NULL, 1–5                |
-| address          | VARCHAR(500)  | NOT NULL                 |
-| ward             | VARCHAR(150)  | NULL                     |
-| district         | VARCHAR(150)  | NULL                     |
-| city             | VARCHAR(150)  | NOT NULL                 |
-| country          | VARCHAR(100)  | NOT NULL                 |
-| latitude         | DECIMAL(10,7) | NULL                     |
-| longitude        | DECIMAL(10,7) | NULL                     |
-| check_in_time    | TIME          | NULL                     |
-| check_out_time   | TIME          | NULL                     |
-| status           | VARCHAR(30)   | NOT NULL                 |
-| rejection_reason | TEXT          | NULL                     |
-| approved_at      | TIMESTAMPTZ   | NULL                     |
-| approved_by      | UUID          | FK → users.id, NULL      |
-| created_at       | TIMESTAMPTZ   | NOT NULL                 |
-| updated_at       | TIMESTAMPTZ   | NOT NULL                 |
-
-Hotel statuses:
-
-- DRAFT
-- PENDING_APPROVAL
-- APPROVED
-- REJECTED
-- SUSPENDED
-
-### Table: hotel_images
-
-Stores hotel images.
-
-| Field         | Type        | Constraints    |
-| ------------- | ----------- | -------------- |
-| id            | UUID        | PK             |
-| hotel_id      | UUID        | FK → hotels.id |
-| image_url     | TEXT        | NOT NULL       |
-| is_thumbnail  | BOOLEAN     | DEFAULT FALSE  |
-| display_order | INT         | DEFAULT 0      |
-| created_at    | TIMESTAMPTZ | NOT NULL       |
-
-### Table: amenities
-
-Stores reusable hotel amenities.
-
-| Field    | Type         | Constraints |
-| -------- | ------------ | ----------- |
-| id       | UUID         | PK          |
-| name     | VARCHAR(100) | UNIQUE      |
-| icon     | VARCHAR(100) | NULL        |
-| category | VARCHAR(50)  | NULL        |
-
-Examples:
-
-- Wi-Fi
-- Swimming Pool
-- Parking
-- Restaurant
-- Air Conditioning
-- Fitness Center
-
-### Table: hotel_amenities
-
-Maps hotels to amenities.
-
-| Field      | Type | Constraints           |
-| ---------- | ---- | --------------------- |
-| hotel_id   | UUID | PK, FK → hotels.id    |
-| amenity_id | UUID | PK, FK → amenities.id |
-
----
-
-## 4.4. Room & Inventory Management
-
-### Table: room_types
-
-Represents room categories within a hotel.
-
-| Field        | Type          | Constraints    |
-| ------------ | ------------- | -------------- |
-| id           | UUID          | PK             |
-| hotel_id     | UUID          | FK → hotels.id |
-| name         | VARCHAR(150)  | NOT NULL       |
-| description  | TEXT          | NULL           |
-| max_adults   | SMALLINT      | NOT NULL       |
-| max_children | SMALLINT      | DEFAULT 0      |
-| bed_type     | VARCHAR(100)  | NULL           |
-| room_size    | DECIMAL(6,2)  | NULL           |
-| total_rooms  | INT           | NOT NULL       |
-| base_price   | DECIMAL(12,2) | NOT NULL       |
-| currency     | CHAR(3)       | DEFAULT 'VND'  |
-| is_active    | BOOLEAN       | DEFAULT TRUE   |
-| created_at   | TIMESTAMPTZ   | NOT NULL       |
-| updated_at   | TIMESTAMPTZ   | NOT NULL       |
-
-### Table: room_images
-
-Stores room type images.
-
-| Field         | Type | Constraints        |
-| ------------- | ---- | ------------------ |
-| id            | UUID | PK                 |
-| room_type_id  | UUID | FK → room_types.id |
-| image_url     | TEXT | NOT NULL           |
-| display_order | INT  | DEFAULT 0          |
-
-### Table: room_inventories
-
-Stores daily room availability and pricing.
-
-| Field           | Type          | Constraints        |
-| --------------- | ------------- | ------------------ |
-| id              | UUID          | PK                 |
-| room_type_id    | UUID          | FK → room_types.id |
-| date            | DATE          | NOT NULL           |
-| total_rooms     | INT           | NOT NULL           |
-| reserved_rooms  | INT           | DEFAULT 0          |
-| price_per_night | DECIMAL(12,2) | NOT NULL           |
-| is_closed       | BOOLEAN       | DEFAULT FALSE      |
-| created_at      | TIMESTAMPTZ   | NOT NULL           |
-| updated_at      | TIMESTAMPTZ   | NOT NULL           |
-
-Unique constraint:
-
-`UNIQUE(room_type_id, date)`
-
-Important rules:
-
-- `total_rooms >= 0`
-- `reserved_rooms >= 0`
-- `reserved_rooms <= total_rooms`
-- `price_per_night >= 0`
-
-The room type's `total_rooms` represents its default capacity. The inventory's `total_rooms` represents the sellable capacity for a particular date.
-
----
-
-## 4.5. Booking Management
-
-### Table: bookings
-
-Stores reservation information.
-
-| Field            | Type          | Constraints   |
-| ---------------- | ------------- | ------------- |
-| id               | UUID          | PK            |
-| booking_code     | VARCHAR(30)   | UNIQUE        |
-| customer_id      | UUID          | FK → users.id |
-| status           | VARCHAR(30)   | NOT NULL      |
-| check_in_date    | DATE          | NOT NULL      |
-| check_out_date   | DATE          | NOT NULL      |
-| adults           | SMALLINT      | NOT NULL      |
-| children         | SMALLINT      | DEFAULT 0     |
-| guest_name       | VARCHAR(150)  | NOT NULL      |
-| guest_email      | VARCHAR(255)  | NOT NULL      |
-| guest_phone      | VARCHAR(20)   | NOT NULL      |
-| subtotal         | DECIMAL(12,2) | NOT NULL      |
-| discount_amount  | DECIMAL(12,2) | DEFAULT 0     |
-| total_amount     | DECIMAL(12,2) | NOT NULL      |
-| currency         | CHAR(3)       | DEFAULT 'VND' |
-| special_requests | TEXT          | NULL          |
-| expires_at       | TIMESTAMPTZ   | NULL          |
-| confirmed_at     | TIMESTAMPTZ   | NULL          |
-| cancelled_at     | TIMESTAMPTZ   | NULL          |
-| created_at       | TIMESTAMPTZ   | NOT NULL      |
-| updated_at       | TIMESTAMPTZ   | NOT NULL      |
-
-### Table: booking_items
-
-Stores individual room selections within a booking.
-
-| Field               | Type          | Constraints        |
-| ------------------- | ------------- | ------------------ |
-| id                  | UUID          | PK                 |
-| booking_id          | UUID          | FK → bookings.id   |
-| room_type_id        | UUID          | FK → room_types.id |
-| room_name_snapshot  | VARCHAR(150)  | NOT NULL           |
-| quantity            | INT           | NOT NULL           |
-| adults              | SMALLINT      | NOT NULL           |
-| children            | SMALLINT      | DEFAULT 0          |
-| unit_price_snapshot | DECIMAL(12,2) | NOT NULL           |
-| subtotal            | DECIMAL(12,2) | NOT NULL           |
-| created_at          | TIMESTAMPTZ   | NOT NULL           |
-
-Snapshot fields preserve historical room information and pricing.
-
-### Table: booking_item_nights
-
-Stores individual nightly pricing details.
-
-| Field           | Type          | Constraints           |
-| --------------- | ------------- | --------------------- |
-| id              | UUID          | PK                    |
-| booking_item_id | UUID          | FK → booking_items.id |
-| stay_date       | DATE          | NOT NULL              |
-| unit_price      | DECIMAL(12,2) | NOT NULL              |
-| quantity        | INT           | NOT NULL              |
-| subtotal        | DECIMAL(12,2) | NOT NULL              |
-
-Unique constraint:
-
-`UNIQUE(booking_item_id, stay_date)`
-
-### Table: booking_status_history
-
-Tracks booking status transitions.
-
-| Field      | Type        | Constraints         |
-| ---------- | ----------- | ------------------- |
-| id         | UUID        | PK                  |
-| booking_id | UUID        | FK → bookings.id    |
-| old_status | VARCHAR(30) | NULL                |
-| new_status | VARCHAR(30) | NOT NULL            |
-| changed_by | UUID        | FK → users.id, NULL |
-| note       | TEXT        | NULL                |
-| created_at | TIMESTAMPTZ | NOT NULL            |
-
----
-
-## 4.6. Payment Management
-
-### Table: payments
-
-Stores payment attempts and transaction information.
-
-| Field                 | Type          | Constraints      |
-| --------------------- | ------------- | ---------------- |
-| id                    | UUID          | PK               |
-| booking_id            | UUID          | FK → bookings.id |
-| amount                | DECIMAL(12,2) | NOT NULL         |
-| currency              | CHAR(3)       | DEFAULT 'VND'    |
-| payment_method        | VARCHAR(50)   | NOT NULL         |
-| status                | VARCHAR(30)   | NOT NULL         |
-| transaction_reference | VARCHAR(255)  | NULL             |
-| paid_at               | TIMESTAMPTZ   | NULL             |
-| failed_at             | TIMESTAMPTZ   | NULL             |
-| created_at            | TIMESTAMPTZ   | NOT NULL         |
-| updated_at            | TIMESTAMPTZ   | NOT NULL         |
-
-Payment methods for MVP:
-
-- MOCK
-- CASH
-
-Future integrations:
-
-- VNPay
-- MoMo
-- Stripe
-
----
-
-## 4.7. Review & Supporting Data (Phase 2)
-
-### Table: reviews
-
-Stores customer feedback.
-
-| Field         | Type        | Constraints              |
-| ------------- | ----------- | ------------------------ |
-| id            | UUID        | PK                       |
-| booking_id    | UUID        | UNIQUE, FK → bookings.id |
-| customer_id   | UUID        | FK → users.id            |
-| hotel_id      | UUID        | FK → hotels.id           |
-| rating        | SMALLINT    | NOT NULL, 1–5            |
-| comment       | TEXT        | NULL                     |
-| partner_reply | TEXT        | NULL                     |
-| replied_at    | TIMESTAMPTZ | NULL                     |
-| created_at    | TIMESTAMPTZ | NOT NULL                 |
-| updated_at    | TIMESTAMPTZ | NOT NULL                 |
+# Appendix A: Planned Database Schema (Not Implemented)
+
+> None of the tables below exist in the current database. They describe the intended MVP schema for the hotel, room, inventory, booking, payment, and review domains.
+
+## A.1. Hotel Management
+
+### `hotels`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| partner_id | uuid | FK → `partner_profiles.id` |
+| name | varchar(255) | NOT NULL |
+| slug | varchar(300) | UNIQUE |
+| description | text | NULL |
+| hotel_type | varchar(50) | NOT NULL |
+| star_rating | smallint | NULL, 1–5 |
+| address | varchar(500) | NOT NULL |
+| ward | varchar(150) | NULL |
+| district | varchar(150) | NULL |
+| city | varchar(150) | NOT NULL |
+| country | varchar(100) | NOT NULL |
+| latitude | decimal(10,7) | NULL |
+| longitude | decimal(10,7) | NULL |
+| check_in_time | time | NULL |
+| check_out_time | time | NULL |
+| status | varchar(30) | NOT NULL |
+| rejection_reason | text | NULL |
+| approved_at | timestamptz | NULL |
+| approved_by | uuid | FK → `users.id`, NULL |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+Hotel statuses: `DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `SUSPENDED`.
+
+### `hotel_images`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| hotel_id | uuid | FK → `hotels.id` |
+| image_url | text | NOT NULL |
+| is_thumbnail | boolean | DEFAULT FALSE |
+| display_order | int | DEFAULT 0 |
+| created_at | timestamptz | NOT NULL |
+
+### `amenities`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| name | varchar(100) | UNIQUE |
+| icon | varchar(100) | NULL |
+| category | varchar(50) | NULL |
+
+### `hotel_amenities`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| hotel_id | uuid | PK, FK → `hotels.id` |
+| amenity_id | uuid | PK, FK → `amenities.id` |
+
+### `partner_profiles`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| user_id | uuid | UNIQUE, FK → `users.id` |
+| business_name | varchar(255) | NOT NULL |
+| business_phone | varchar(20) | NULL |
+| business_email | varchar(255) | NULL |
+| tax_code | varchar(50) | NULL |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+## A.2. Room & Inventory Management
+
+### `room_types`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| hotel_id | uuid | FK → `hotels.id` |
+| name | varchar(150) | NOT NULL |
+| description | text | NULL |
+| max_adults | smallint | NOT NULL |
+| max_children | smallint | DEFAULT 0 |
+| bed_type | varchar(100) | NULL |
+| room_size | decimal(6,2) | NULL |
+| total_rooms | int | NOT NULL |
+| base_price | decimal(12,2) | NOT NULL |
+| currency | char(3) | DEFAULT 'VND' |
+| is_active | boolean | DEFAULT TRUE |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+### `room_images`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| room_type_id | uuid | FK → `room_types.id` |
+| image_url | text | NOT NULL |
+| display_order | int | DEFAULT 0 |
+
+### `room_inventories`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| room_type_id | uuid | FK → `room_types.id` |
+| date | date | NOT NULL |
+| total_rooms | int | NOT NULL |
+| reserved_rooms | int | DEFAULT 0 |
+| price_per_night | decimal(12,2) | NOT NULL |
+| is_closed | boolean | DEFAULT FALSE |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+Unique constraint: `UNIQUE(room_type_id, date)`.
+
+Checks: `total_rooms >= 0`, `reserved_rooms >= 0`, `reserved_rooms <= total_rooms`, `price_per_night >= 0`.
+
+## A.3. Booking Management
+
+### `bookings`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_code | varchar(30) | UNIQUE |
+| customer_id | uuid | FK → `users.id` |
+| status | varchar(30) | NOT NULL |
+| check_in_date | date | NOT NULL |
+| check_out_date | date | NOT NULL |
+| adults | smallint | NOT NULL |
+| children | smallint | DEFAULT 0 |
+| guest_name | varchar(150) | NOT NULL |
+| guest_email | varchar(255) | NOT NULL |
+| guest_phone | varchar(20) | NOT NULL |
+| subtotal | decimal(12,2) | NOT NULL |
+| discount_amount | decimal(12,2) | DEFAULT 0 |
+| total_amount | decimal(12,2) | NOT NULL |
+| currency | char(3) | DEFAULT 'VND' |
+| special_requests | text | NULL |
+| expires_at | timestamptz | NULL |
+| confirmed_at | timestamptz | NULL |
+| cancelled_at | timestamptz | NULL |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+### `booking_items`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_id | uuid | FK → `bookings.id` |
+| room_type_id | uuid | FK → `room_types.id` |
+| room_name_snapshot | varchar(150) | NOT NULL |
+| quantity | int | NOT NULL |
+| adults | smallint | NOT NULL |
+| children | smallint | DEFAULT 0 |
+| unit_price_snapshot | decimal(12,2) | NOT NULL |
+| subtotal | decimal(12,2) | NOT NULL |
+| created_at | timestamptz | NOT NULL |
+
+### `booking_item_nights`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_item_id | uuid | FK → `booking_items.id` |
+| stay_date | date | NOT NULL |
+| unit_price | decimal(12,2) | NOT NULL |
+| quantity | int | NOT NULL |
+| subtotal | decimal(12,2) | NOT NULL |
+
+Unique constraint: `UNIQUE(booking_item_id, stay_date)`.
+
+### `booking_status_history`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_id | uuid | FK → `bookings.id` |
+| old_status | varchar(30) | NULL |
+| new_status | varchar(30) | NOT NULL |
+| changed_by | uuid | FK → `users.id`, NULL |
+| note | text | NULL |
+| created_at | timestamptz | NOT NULL |
+
+## A.4. Payment Management
+
+### `payments`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_id | uuid | FK → `bookings.id` |
+| amount | decimal(12,2) | NOT NULL |
+| currency | char(3) | DEFAULT 'VND' |
+| payment_method | varchar(50) | NOT NULL |
+| status | varchar(30) | NOT NULL |
+| transaction_reference | varchar(255) | NULL |
+| paid_at | timestamptz | NULL |
+| failed_at | timestamptz | NULL |
+| created_at / updated_at | timestamptz | NOT NULL |
+
+MVP payment methods: `MOCK`, `CASH`.
+
+## A.5. Review & Supporting Data (Phase 2)
+
+### `reviews`
+
+| Column | Type | Constraints |
+| --- | --- | --- |
+| id | uuid | PK |
+| booking_id | uuid | UNIQUE, FK → `bookings.id` |
+| customer_id | uuid | FK → `users.id` |
+| hotel_id | uuid | FK → `hotels.id` |
+| rating | smallint | NOT NULL, 1–5 |
+| comment | text | NULL |
+| partner_reply | text | NULL |
+| replied_at | timestamptz | NULL |
+| created_at / updated_at | timestamptz | NOT NULL |
 
 Rules:
 
@@ -545,228 +1014,13 @@ Rules:
 - One booking can have at most one review.
 - Rating must be between 1 and 5.
 
----
-
-# 5. Database ERD
-
-The following Mermaid ER diagram represents the overall database structure, including Phase 2 entities.
+## A.6. Planned ERD
 
 ```mermaid
 erDiagram
-    USERS {
-        uuid id PK
-        varchar email UK
-        varchar password_hash
-        varchar full_name
-        varchar phone
-        text avatar_url
-        boolean is_email_verified
-        boolean is_active
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    ROLES {
-        uuid id PK
-        varchar name UK
-        text description
-    }
-
-    USER_ROLES {
-        uuid user_id PK, FK
-        uuid role_id PK, FK
-        timestamptz assigned_at
-    }
-
-    PARTNER_PROFILES {
-        uuid id PK
-        uuid user_id FK
-        varchar business_name
-        varchar business_phone
-        varchar business_email
-        varchar tax_code
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    REFRESH_TOKENS {
-        uuid id PK
-        uuid user_id FK
-        varchar token_hash
-        timestamptz expires_at
-        timestamptz revoked_at
-        timestamptz created_at
-    }
-
-    HOTELS {
-        uuid id PK
-        uuid partner_id FK
-        uuid approved_by FK
-        varchar name
-        varchar slug UK
-        text description
-        varchar hotel_type
-        smallint star_rating
-        varchar address
-        varchar ward
-        varchar district
-        varchar city
-        varchar country
-        decimal latitude
-        decimal longitude
-        time check_in_time
-        time check_out_time
-        varchar status
-        text rejection_reason
-        timestamptz approved_at
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    HOTEL_IMAGES {
-        uuid id PK
-        uuid hotel_id FK
-        text image_url
-        boolean is_thumbnail
-        int display_order
-        timestamptz created_at
-    }
-
-    AMENITIES {
-        uuid id PK
-        varchar name UK
-        varchar icon
-        varchar category
-    }
-
-    HOTEL_AMENITIES {
-        uuid hotel_id PK, FK
-        uuid amenity_id PK, FK
-    }
-
-    ROOM_TYPES {
-        uuid id PK
-        uuid hotel_id FK
-        varchar name
-        text description
-        smallint max_adults
-        smallint max_children
-        varchar bed_type
-        decimal room_size
-        int total_rooms
-        decimal base_price
-        char currency
-        boolean is_active
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    ROOM_IMAGES {
-        uuid id PK
-        uuid room_type_id FK
-        text image_url
-        int display_order
-    }
-
-    ROOM_INVENTORIES {
-        uuid id PK
-        uuid room_type_id FK
-        date date
-        int total_rooms
-        int reserved_rooms
-        decimal price_per_night
-        boolean is_closed
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    BOOKINGS {
-        uuid id PK
-        varchar booking_code UK
-        uuid customer_id FK
-        varchar status
-        date check_in_date
-        date check_out_date
-        smallint adults
-        smallint children
-        varchar guest_name
-        varchar guest_email
-        varchar guest_phone
-        decimal subtotal
-        decimal discount_amount
-        decimal total_amount
-        char currency
-        text special_requests
-        timestamptz expires_at
-        timestamptz confirmed_at
-        timestamptz cancelled_at
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    BOOKING_ITEMS {
-        uuid id PK
-        uuid booking_id FK
-        uuid room_type_id FK
-        varchar room_name_snapshot
-        int quantity
-        smallint adults
-        smallint children
-        decimal unit_price_snapshot
-        decimal subtotal
-        timestamptz created_at
-    }
-
-    BOOKING_ITEM_NIGHTS {
-        uuid id PK
-        uuid booking_item_id FK
-        date stay_date
-        decimal unit_price
-        int quantity
-        decimal subtotal
-    }
-
-    BOOKING_STATUS_HISTORY {
-        uuid id PK
-        uuid booking_id FK
-        uuid changed_by FK
-        varchar old_status
-        varchar new_status
-        text note
-        timestamptz created_at
-    }
-
-    PAYMENTS {
-        uuid id PK
-        uuid booking_id FK
-        decimal amount
-        char currency
-        varchar payment_method
-        varchar status
-        varchar transaction_reference
-        timestamptz paid_at
-        timestamptz failed_at
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    REVIEWS {
-        uuid id PK
-        uuid booking_id FK
-        uuid customer_id FK
-        uuid hotel_id FK
-        smallint rating
-        text comment
-        text partner_reply
-        timestamptz replied_at
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
     USERS ||--o{ USER_ROLES : has
     ROLES ||--o{ USER_ROLES : assigned_to
     USERS ||--o| PARTNER_PROFILES : owns
-    USERS ||--o{ REFRESH_TOKENS : has
     USERS ||--o{ HOTELS : approves
     PARTNER_PROFILES ||--o{ HOTELS : manages
 
@@ -790,314 +1044,61 @@ erDiagram
     HOTELS ||--o{ REVIEWS : receives
 ```
 
----
+The planned design uses a `user_roles` join table; the implemented schema uses `users.role_id`.
 
-# 6. Database Constraints & Indexes
+## A.7. Planned Constraints & Indexes
 
-| Table                  | Constraint / Index                 |
-| ---------------------- | ---------------------------------- |
-| users                  | UNIQUE(email)                      |
-| user_roles             | UNIQUE(user_id, role_id)           |
-| hotels                 | UNIQUE(slug)                       |
-| hotels                 | INDEX(partner_id, status)          |
-| hotels                 | INDEX(status, city)                |
-| hotel_amenities        | UNIQUE(hotel_id, amenity_id)       |
-| room_types             | INDEX(hotel_id, is_active)         |
-| room_inventories       | UNIQUE(room_type_id, date)         |
-| bookings               | UNIQUE(booking_code)               |
-| bookings               | INDEX(customer_id, created_at)     |
-| bookings               | INDEX(status, expires_at)          |
-| booking_items          | INDEX(booking_id)                  |
-| booking_items          | INDEX(room_type_id)                |
-| booking_item_nights    | UNIQUE(booking_item_id, stay_date) |
-| booking_status_history | INDEX(booking_id, created_at)      |
-| payments               | INDEX(booking_id, status)          |
-| reviews                | UNIQUE(booking_id)                 |
+| Table | Constraint / Index |
+| --- | --- |
+| hotels | UNIQUE(slug), INDEX(partner_id, status), INDEX(status, city) |
+| hotel_amenities | UNIQUE(hotel_id, amenity_id) |
+| room_types | INDEX(hotel_id, is_active) |
+| room_inventories | UNIQUE(room_type_id, date) |
+| bookings | UNIQUE(booking_code), INDEX(customer_id, created_at), INDEX(status, expires_at) |
+| booking_items | INDEX(booking_id), INDEX(room_type_id) |
+| booking_item_nights | UNIQUE(booking_item_id, stay_date) |
+| booking_status_history | INDEX(booking_id, created_at) |
+| payments | INDEX(booking_id, status) |
+| reviews | UNIQUE(booking_id) |
 
-Additional database checks:
-
-- `check_out_date > check_in_date`
-- `quantity > 0`
-- `total_amount >= 0`
-- `rating BETWEEN 1 AND 5`
-- `total_rooms >= 0`
-- `reserved_rooms >= 0`
-- `reserved_rooms <= total_rooms`
+Additional checks: `check_out_date > check_in_date`, `quantity > 0`, `total_amount >= 0`, `rating BETWEEN 1 AND 5`.
 
 ---
 
-# 7. Feature Requirements
+# Appendix B: Roadmap & Definition of Done
 
-## 7.1. Authentication & Authorization
+## B.1. Roadmap
 
-| ID      | Feature          | Description                         | Priority |
-| ------- | ---------------- | ----------------------------------- | -------- |
-| AUTH-01 | Register         | Register Customer / Partner         | Must     |
-| AUTH-02 | Login            | Email/password authentication       | Must     |
-| AUTH-03 | Logout           | Revoke refresh token                | Must     |
-| AUTH-04 | Refresh Token    | Issue new access token              | Must     |
-| AUTH-05 | Get Profile      | Retrieve current user               | Must     |
-| AUTH-06 | Update Profile   | Update personal information         | Must     |
-| AUTH-07 | RBAC             | Role-based permissions              | Must     |
-| AUTH-08 | Protected Routes | Protect frontend and backend routes | Must     |
-| AUTH-09 | Change Password  | Change account password             | Should   |
+| Step | Focus | Status |
+| --- | --- | --- |
+| 1 | Project setup, PostgreSQL, TypeORM, seeds | Done |
+| 2 | Authentication, refresh rotation, logout, RBAC plumbing | Done |
+| 3 | Users and roles management | Done |
+| 4 | Partner profiles and hotel management | Not started |
+| 5 | Admin management and hotel approval | Not started |
+| 6 | Room types and daily inventory | Not started |
+| 7 | Customer search and hotel details | Not started |
+| 8 | Booking engine and inventory locking | Not started |
+| 9 | Mock payment and booking management | Not started |
+| 10 | Testing, deployment, showcase | Partially done (unit/e2e tests exist) |
 
-## 7.2. Customer Features
+## B.2. Definition of Done (MVP)
 
-| ID     | Feature              | Description                   | Priority |
-| ------ | -------------------- | ----------------------------- | -------- |
-| CUS-01 | Homepage             | Display featured hotels       | Must     |
-| CUS-02 | Search Hotels        | Search by destination         | Must     |
-| CUS-03 | Date Selection       | Select check-in/check-out     | Must     |
-| CUS-04 | Guest Selection      | Adults, children, rooms       | Must     |
-| CUS-05 | Filter Hotels        | Price, stars, amenities, type | Should   |
-| CUS-06 | Sort Hotels          | Price and rating sorting      | Should   |
-| CUS-07 | Hotel Details        | Hotel information and images  | Must     |
-| CUS-08 | Room Availability    | Check available rooms         | Must     |
-| CUS-09 | Room Details         | Room information              | Must     |
-| CUS-10 | Create Booking       | Create reservation            | Must     |
-| CUS-11 | Mock Payment         | Simulated payment             | Must     |
-| CUS-12 | Booking Confirmation | Display confirmation          | Must     |
-| CUS-13 | My Bookings          | List customer bookings        | Must     |
-| CUS-14 | Booking Details      | View booking information      | Must     |
-| CUS-15 | Cancel Booking       | Cancel according to policy    | Must     |
-| CUS-16 | Booking History      | View past bookings            | Must     |
+### Core Backend
 
-## 7.3. Partner Features
-
-| ID     | Feature               | Description                          | Priority |
-| ------ | --------------------- | ------------------------------------ | -------- |
-| PAR-01 | Partner Dashboard     | Overview of hotel operations         | Must     |
-| PAR-02 | Create Hotel          | Create hotel property                | Must     |
-| PAR-03 | Update Hotel          | Edit hotel information               | Must     |
-| PAR-04 | Upload Images         | Upload hotel images                  | Must     |
-| PAR-05 | Manage Amenities      | Manage hotel amenities               | Should   |
-| PAR-06 | Submit for Approval   | Submit hotel for admin review        | Must     |
-| PAR-07 | Manage Room Types     | CRUD room types                      | Must     |
-| PAR-08 | Manage Room Images    | Manage room images                   | Should   |
-| PAR-09 | Manage Pricing        | Update room pricing                  | Must     |
-| PAR-10 | Manage Inventory      | Update daily availability            | Must     |
-| PAR-11 | View Bookings         | View hotel reservations              | Must     |
-| PAR-12 | Booking Details       | View reservation details             | Must     |
-| PAR-13 | Update Booking Status | Manage permitted booking transitions | Should   |
-| PAR-14 | Occupancy Overview    | View room occupancy statistics       | Should   |
-
-## 7.4. Admin Features
-
-| ID     | Feature            | Description                  | Priority |
-| ------ | ------------------ | ---------------------------- | -------- |
-| ADM-01 | Admin Dashboard    | Platform overview            | Must     |
-| ADM-02 | User Management    | List and manage users        | Must     |
-| ADM-03 | User Status        | Activate/deactivate accounts | Must     |
-| ADM-04 | Partner Management | Manage partners              | Should   |
-| ADM-05 | Hotel Management   | View all hotels              | Must     |
-| ADM-06 | Hotel Approval     | Approve hotels               | Must     |
-| ADM-07 | Reject Hotel       | Reject with reason           | Must     |
-| ADM-08 | Suspend Hotel      | Suspend approved hotels      | Should   |
-| ADM-09 | Booking Management | View all bookings            | Must     |
-| ADM-10 | Payment Overview   | View payment statuses        | Should   |
-
-## 7.5. Backend & System Features
-
-| ID     | Feature                 | Description                    | Priority |
-| ------ | ----------------------- | ------------------------------ | -------- |
-| SYS-01 | Input Validation        | DTO validation                 | Must     |
-| SYS-02 | Global Exception Filter | Standardized error handling    | Must     |
-| SYS-03 | API Response Format     | Consistent response structure  | Must     |
-| SYS-04 | Pagination              | Pagination support             | Must     |
-| SYS-05 | Filtering & Sorting     | Dynamic query filters          | Must     |
-| SYS-06 | Database Transactions   | Transactional booking workflow | Must     |
-| SYS-07 | Inventory Locking       | Prevent overbooking            | Must     |
-| SYS-08 | Authorization Guard     | Role and ownership checks      | Must     |
-| SYS-09 | Swagger                 | API documentation              | Must     |
-| SYS-10 | Logging                 | Request and error logging      | Must     |
-| SYS-11 | Unit Testing            | Business logic tests           | Must     |
-| SYS-12 | E2E Testing             | End-to-end booking tests       | Must     |
-| SYS-13 | Seed Data               | Demo accounts and hotels       | Must     |
-| SYS-14 | Deployment              | Production deployment          | Must     |
-
----
-
-# 8. API Module Organization
-
-Recommended NestJS backend structure:
-
-```text
-src/
-├── common/
-│   ├── decorators/
-│   ├── guards/
-│   ├── filters/
-│   ├── interceptors/
-│   ├── pipes/
-│   └── exceptions/
-│
-├── config/
-├── database/
-│
-├── modules/
-│   ├── auth/
-│   ├── users/
-│   ├── roles/
-│   ├── partners/
-│   ├── hotels/
-│   ├── amenities/
-│   ├── room-types/
-│   ├── inventories/
-│   ├── search/
-│   ├── bookings/
-│   ├── payments/
-│   └── admin/
-│
-├── app.module.ts
-└── main.ts
-```
-
-Each module should contain its own:
-
-- Controller
-- Service
-- DTO
-- Module definition
-- Tests
-
-Recommended API prefix:
-
-`/api/v1`
-
----
-
-# 9. Critical Engineering Considerations
-
-## 9.1. Preventing Overbooking
-
-This is one of the most important business requirements.
-
-Problem:
-
-Two customers attempt to reserve the last available room simultaneously.
-
-Without proper concurrency control, both requests may read the same availability and successfully reserve the same room.
-
-Solution:
-
-- Use PostgreSQL transactions.
-- Lock inventory rows using `SELECT ... FOR UPDATE`, or use atomic conditional updates.
-- Validate every date in the requested stay.
-- Update inventory within the same transaction.
-- Roll back the entire transaction if any date has insufficient inventory.
-
-Expected result:
-
-Only one booking succeeds. The other receives an availability error.
-
-## 9.2. Booking Price Snapshot
-
-Booking prices must remain unchanged after confirmation.
-
-Use:
-
-- `booking_items.room_name_snapshot`
-- `booking_items.unit_price_snapshot`
-- `booking_item_nights.unit_price`
-
-Do not calculate historical booking prices from the current room type price.
-
-## 9.3. Booking & Payment Separation
-
-Bookings and payments should be independent entities.
-
-Benefits:
-
-- Support multiple payment attempts.
-- Maintain transaction history.
-- Support future payment providers.
-- Enable refunds and payment reconciliation.
-
-## 9.4. Ownership Authorization
-
-Partner access must be restricted to their own hotels.
-
-Example:
-
-Partner A must not be able to update Partner B's hotel by guessing its UUID.
-
-Authorization must check both:
-
-- User role.
-- Resource ownership.
-
-## 9.5. Inventory Release
-
-When a booking expires or is cancelled:
-
-- Validate the booking's current state.
-- Release the reserved inventory exactly once.
-- Update booking status.
-- Record status history.
-
-All operations must be transactional.
-
----
-
-# 10. Two-Week Development Roadmap
-
-The MVP targets 10 working days.
-
-| Day    | Focus                        | Deliverables                                              |
-| ------ | ---------------------------- | --------------------------------------------------------- |
-| Day 1  | Project Setup & Database     | NestJS, Next.js, Prisma, PostgreSQL, migrations, seeds    |
-| Day 2  | Authentication               | Register, login, refresh, logout, RBAC                    |
-| Day 3  | Hotel Management             | Partner hotel CRUD, images, amenities                     |
-| Day 4  | Admin Management             | Dashboard, user management, hotel approval                |
-| Day 5  | Room & Inventory             | Room CRUD, pricing, daily inventory                       |
-| Day 6  | Customer Search              | Search, filters, sorting, hotel details                   |
-| Day 7  | Booking Engine               | Booking creation, pricing, transaction, inventory locking |
-| Day 8  | Payment & Booking Management | Mock payment, confirmation, cancellation                  |
-| Day 9  | Testing & Polish             | Unit tests, E2E, authorization, responsive UI             |
-| Day 10 | Deployment & Showcase        | Production deployment, seed data, README, demo            |
-
----
-
-# 11. Features Deferred to Future Phases
-
-The following features are intentionally excluded from the initial MVP.
-
-| Feature                           | Phase   |
-| --------------------------------- | ------- |
-| Google OAuth                      | Phase 2 |
-| Email verification                | Phase 2 |
-| Real VNPay integration            | Phase 2 |
-| Refund processing                 | Phase 2 |
-| Reviews and ratings               | Phase 2 |
-| Wishlist / Favorites              | Phase 2 |
-| Voucher / Promotion               | Phase 2 |
-| Email notifications               | Phase 2 |
-| Chat between Partner and Customer | Phase 3 |
-| AI hotel recommendations          | Phase 3 |
-| Dynamic pricing                   | Phase 3 |
-| Commission and Partner payout     | Phase 3 |
-| Multi-currency support            | Phase 3 |
-
----
-
-# 12. Definition of Done
-
-The project is considered MVP-ready when the following criteria are satisfied.
-
-## 12.1. Core Backend
-
-- [ ] JWT authentication and refresh token work correctly.
-- [ ] RBAC and ownership authorization are implemented.
-- [ ] Hotel approval workflow works.
-- [ ] Room type and daily inventory CRUD work.
-- [ ] Hotel search, filtering, sorting, and pagination work.
+- [x] JWT authentication and refresh-token rotation work.
+- [x] Refresh tokens are stored hashed and revoked on rotation/logout.
+- [x] Role model and RBAC guard exist.
+- [ ] `@Roles` is applied to routes and ownership checks exist.
+- [ ] Hotel approval workflow.
+- [ ] Room type and daily inventory CRUD.
+- [ ] Hotel search, filtering, sorting, and pagination.
 - [ ] Booking transactions prevent overbooking.
-- [ ] Mock payment works.
+- [ ] Mock payment.
 - [ ] Booking state transitions are validated.
-- [ ] Swagger API documentation is available.
+- [x] Swagger API documentation is available.
 
-## 12.2. Frontend
+### Frontend
 
 - [ ] Customer homepage and hotel search.
 - [ ] Hotel details and room selection.
@@ -1105,63 +1106,24 @@ The project is considered MVP-ready when the following criteria are satisfied.
 - [ ] Customer booking history.
 - [ ] Partner dashboard and hotel management.
 - [ ] Admin dashboard and hotel approval.
-- [ ] Responsive UI.
-- [ ] Loading, error, and empty states.
+- [ ] Responsive UI and loading/error/empty states.
 
-## 12.3. Engineering Quality
+### Engineering Quality
 
-- [ ] Prisma migrations and seed data.
-- [ ] DTO validation.
-- [ ] Standardized error responses.
-- [ ] Unit tests for booking and pricing.
-- [ ] E2E tests for the booking workflow.
-- [ ] Concurrent booking tests.
+- [ ] TypeORM migrations and production seed strategy.
+- [x] DTO validation.
+- [x] Standardized success responses.
+- [ ] Standardized error responses (global exception filter).
+- [x] Unit tests for the implemented services.
+- [x] E2E test for the root endpoint.
+- [ ] Booking and concurrency tests.
 - [ ] Authorization tests.
 - [ ] Production deployment.
-- [ ] README with architecture, ERD, and API documentation.
-- [ ] Demo video and accounts for all three roles.
+- [x] Documentation (`about.md`).
 
 ---
 
-# 13. Showcase Strategy for MoMo Talent
-
-The objective is not to build the largest number of features.
-
-The objective is to demonstrate strong engineering fundamentals through realistic business scenarios.
-
-Six key technical highlights:
-
-| Highlight                      | Skills Demonstrated                       |
-| ------------------------------ | ----------------------------------------- |
-| RBAC + Ownership Authorization | Authentication, authorization, security   |
-| Booking Transactions           | Database transactions and consistency     |
-| Inventory Concurrency          | Race conditions and concurrency control   |
-| Price Snapshots                | Data integrity and historical consistency |
-| Modular Monolith               | Domain-driven modular architecture        |
-| Automated Testing              | Software quality and reliability          |
-
-## Recommended Technical Demo
-
-Scenario:
-
-A hotel has only one room remaining.
-
-Two customers attempt to book that room simultaneously.
-
-Expected behavior:
-
-1. Both requests reach the backend.
-2. The backend validates inventory.
-3. One transaction reserves the room successfully.
-4. The second transaction detects insufficient availability.
-5. The second booking is rejected.
-6. The inventory remains consistent.
-
-This demonstrates practical understanding of database concurrency, transaction isolation, and real-world backend engineering.
-
----
-
-# 14. Project Development Principles
+# Appendix C: Project Development Principles
 
 1. Prioritize end-to-end business workflows over isolated CRUD screens.
 2. Keep business logic inside domain services, not controllers.
@@ -1172,47 +1134,10 @@ This demonstrates practical understanding of database concurrency, transaction i
 7. Keep booking and payment lifecycles independent.
 8. Maintain consistent API response and error formats.
 9. Write tests for business-critical logic.
-10. Keep the architecture simple enough to deliver within two weeks.
+10. Keep the architecture simple enough to deliver within the project timeline.
 
 ---
 
-# 15. Final Project Scope
-
-**MVP scope:**
-
-- 3 roles: Admin, Partner, Customer.
-- Hotel onboarding and approval.
-- Hotel and room management.
-- Daily room inventory and pricing.
-- Hotel search and availability.
-- Booking and mock payment.
-- Booking history and cancellation.
-- RBAC and ownership authorization.
-- Transactional inventory management.
-- Automated testing and deployment.
-
-**Database scope:**
-
-- 18 core tables, including authentication, hotel, inventory, booking, and payment domains.
-- Reviews reserved for Phase 2.
-- Database structure designed for future extensions.
-
-**Architecture:**
-
-- Next.js frontend.
-- NestJS modular monolith backend.
-- PostgreSQL relational database.
-- Prisma ORM.
-- JWT authentication.
-- REST API.
-
-**Primary goal:**
-
-Build a realistic, reliable, and maintainable hotel booking platform that demonstrates fullstack development capabilities and practical software engineering knowledge.
-
----
-
-_Project: Booking-Hotel_  
-_Version: MVP v1.0_  
-_Target Development Time: 2 Weeks_  
+_Project: Booking-Hotel_
+_Version: Backend foundation (auth, users, roles)_
 _Target Audience: MoMo Talent Application_

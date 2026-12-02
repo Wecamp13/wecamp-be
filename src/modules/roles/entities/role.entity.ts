@@ -11,6 +11,6 @@ export class RoleEntity extends BaseEntity {
   @Column({ type: 'text' })
   description!: string;
 
-  @OneToMany('UserEntity', 'role')
+  @OneToMany(() => UserEntity, (user) => user.role)
   users!: Relation<UserEntity[]>;
 }

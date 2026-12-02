@@ -27,11 +27,9 @@ export class UsersService {
     private readonly roleRepo: Repository<RoleEntity>,
   ) {}
 
-  // Create user
   async create(createUserDto: CreateUserDto) {
     const { email, password, role_id, ...userData } = createUserDto;
 
-    // Check email
     const isEmailExisted = await this.userRepo.exists({
       where: { email },
     });
@@ -42,7 +40,6 @@ export class UsersService {
       );
     }
 
-    // Check role
     const role = await this.roleRepo.findOne({
       where: { id: role_id },
     });
@@ -51,7 +48,6 @@ export class UsersService {
       throw new NotFoundException('Role not found');
     }
 
-    // Hash password
     const password_hash = await hashPassword(password);
 
     const user = this.userRepo.create({
@@ -66,7 +62,6 @@ export class UsersService {
     return this.findOne(saved.id);
   }
 
-  // Get all users with pagination and filters
   async findAll(query: QueryUserDto): Promise<PaginationResult<UserEntity>> {
     const page = Number(query.page);
     const limit = Number(query.limit);
@@ -75,7 +70,6 @@ export class UsersService {
       .createQueryBuilder('user')
       .leftJoinAndSelect('user.role', 'role');
 
-    // Search filters
     if (query.email) {
       qb.andWhere('user.email ILIKE :email', {
         email: `%${query.email}%`,
@@ -100,7 +94,6 @@ export class UsersService {
       });
     }
 
-    // Sorting
     const allowedSortFields = ['email', 'full_name', 'phone', 'created_at'];
 
     const sortBy = query.sort_by || 'created_at';
@@ -116,7 +109,6 @@ export class UsersService {
 
     qb.orderBy(`user.${sortBy}`, sortOrder.toUpperCase() as 'ASC' | 'DESC');
 
-    // Get all records when limit = -1
     if (limit === -1) {
       const items = await qb.getMany();
 
@@ -131,7 +123,6 @@ export class UsersService {
       };
     }
 
-    // Pagination
     qb.skip((page - 1) * limit).take(limit);
 
     const [items, total] = await qb.getManyAndCount();
@@ -147,7 +138,6 @@ export class UsersService {
     };
   }
 
-  // Get user by ID
   async findOne(id: string) {
     const user = await this.userRepo.findOne({
       where: { id },
@@ -163,7 +153,6 @@ export class UsersService {
     return user;
   }
 
-  // Update user
   async update(id: string, updateUserDto: UpdateUserDto) {
     const user = await this.userRepo.findOne({
       where: { id },
@@ -178,7 +167,6 @@ export class UsersService {
 
     const { email, password, role_id, ...userData } = updateUserDto;
 
-    // Check email duplication
     if (email && email !== user.email) {
       const isEmailExisted = await this.userRepo.exists({
         where: {
@@ -197,12 +185,10 @@ export class UsersService {
       user.is_email_verified = false;
     }
 
-    // Update password
     if (password) {
       user.password_hash = await hashPassword(password);
     }
 
-    // Update role (only if role_id is provided)
     if (role_id) {
       const role = await this.roleRepo.findOne({
         where: { id: role_id },
@@ -222,7 +208,6 @@ export class UsersService {
     return this.findOne(id);
   }
 
-  // Soft delete user
   async remove(id: string) {
     const user = await this.userRepo.findOne({
       where: { id },

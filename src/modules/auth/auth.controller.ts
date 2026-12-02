@@ -1,0 +1,53 @@
+import { Controller, Get, Post, Body, UseGuards, Req } from '@nestjs/common';
+import { AuthService } from './auth.service.js';
+import type { OAuthProfile } from './auth.service.js';
+import { LoginDto } from './dto/login.dto.js';
+import { RegisterDto } from './dto/register.dto.js';
+import { RefreshDto } from './dto/refresh.dto.js';
+import { LogoutDto } from './dto/logout.dto.js';
+import { ApiBearerAuth } from '@nestjs/swagger';
+import { ExtractToken } from '../../common/decorators/extract-token.decorator.js';
+import { Public } from '../../common/decorators/public.decorator.js';
+import { GoogleAuthGuard } from './guards/google-auth.guard.js';
+import type { Request } from 'express';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  @Post('login')
+  @Public()
+  login(@Body() loginDto: LoginDto) {
+    return this.authService.login(loginDto);
+  }
+
+  @Post('register')
+  @Public()
+  register(@Body() registerDto: RegisterDto) {
+    return this.authService.register(registerDto);
+  }
+
+  @Post('refresh')
+  @Public()
+  refresh(@Body() refreshDto: RefreshDto) {
+    return this.authService.refresh(refreshDto);
+  }
+
+  @Post('logout')
+  @ApiBearerAuth()
+  logout(@Body() logoutDto: LogoutDto, @ExtractToken() accessToken?: string) {
+    return this.authService.logout(logoutDto, accessToken);
+  }
+
+  @Get('google')
+  @Public()
+  @UseGuards(GoogleAuthGuard)
+  googleLogin() {}
+
+  @Get('google/callback')
+  @Public()
+  @UseGuards(GoogleAuthGuard)
+  googleCallback(@Req() req: Request & { user: OAuthProfile }) {
+    return this.authService.oauthLogin(req.user);
+  }
+}
