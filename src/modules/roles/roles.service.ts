@@ -1,26 +1,89 @@
-import { Injectable } from '@nestjs/common';
-import { CreateRoleDto } from './dto/create-role.dto.js';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
+import { InjectRepository } from '@nestjs/typeorm';
+import { RoleEntity } from './entities/role.entity.js';
+import { Repository } from 'typeorm';
+import { QueryRoleDto } from './dto/query-role.dto.js';
 
 @Injectable()
 export class RolesService {
-  create(createRoleDto: CreateRoleDto) {
-    return 'This action adds a new role';
+  constructor(
+    @InjectRepository(RoleEntity)
+    private readonly roleRepo: Repository<RoleEntity>,
+  ) {}
+
+  async findAll(query: QueryRoleDto) {
+    const page = Number(query.page);
+    const limit = Number(query.limit);
+
+    const qb = this.roleRepo.createQueryBuilder('role');
+
+    if (query.name) {
+      qb.andWhere(`role.name ILIKE :name`, { name: `%${query.name}%` });
+    }
+
+    if (query.description) {
+      qb.andWhere('role.description ILIKE :description', {
+        description: `%${query.description}%`,
+      });
+    }
+
+    // sort
+    const allowFields = ['name', 'description', 'created_at'];
+    if (!allowFields.includes(query.sort_by))
+      throw new BadRequestException('Invalid sort field');
+
+    qb.orderBy(`role.${query.sort_by}`, query.sort_order as 'ASC' | 'DESC');
+
+    // query data
+    let items: RoleEntity[];
+    let total: number;
+
+    // 1. Query all (when limit === -1)
+    if (limit === -1) {
+      items = await qb.getMany();
+      total = items.length;
+
+      return {
+        items,
+        meta: {
+          page: 1,
+          total,
+          limit,
+          total_pages: 1,
+        },
+      };
+    }
+
+    // 2. Query regarding to limit & page
+    const skip = (page - 1) * limit;
+    qb.skip(skip).take(limit);
+    [items, total] = await qb.getManyAndCount();
+    return {
+      items,
+      meta: {
+        limit,
+        page,
+        total,
+        total_pages: Math.ceil(total / limit),
+      },
+    };
   }
 
-  findAll() {
-    return `This action returns all roles`;
+  async findOne(id: string) {
+    const item = await this.roleRepo.findOne({ where: { id } });
+    if (!item) throw new NotFoundException('No role found with this id');
+    return item;
   }
 
-  findOne(id: number) {
-    return `This action returns a #${id} role`;
-  }
+  async update(id: string, updateRoleDto: UpdateRoleDto) {
+    const item = await this.findOne(id);
 
-  update(id: number, updateRoleDto: UpdateRoleDto) {
-    return `This action updates a #${id} role`;
-  }
-
-  remove(id: number) {
-    return `This action removes a #${id} role`;
+    Object.assign(item, updateRoleDto);
+    return await this.roleRepo.save(item);
   }
 }

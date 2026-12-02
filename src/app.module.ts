@@ -17,11 +17,11 @@ const __dirname = dirname(__filename);
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
     // then run `npx @nestjs/observe link` to write your key pair into .env.
-    ObserveModule.forRoot({
-      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
-      serviceId: 'booking-hotel',
-    }),
+    // ObserveModule.forRoot({
+    //   appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
+    //   appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+    //   serviceId: 'booking-hotel',
+    // }),
     ConfigModule.forRoot({ isGlobal: true }),
     TypeOrmModule.forRootAsync({
       useFactory: (configService: ConfigService) => {
@@ -35,7 +35,8 @@ const __dirname = dirname(__filename);
           username: configService.getOrThrow<string>('DB_USERNAME'),
           password: configService.getOrThrow<string>('DB_PASSWORD'),
           database: configService.getOrThrow<string>(`DB_DATABASE`),
-          entities: [join(__dirname, '**', '*.entity{.ts,.js}')],
+          // entities: [join(__dirname, '**', '*.entity{.ts,.js}')],
+          autoLoadEntities: true,
           synchronize:
             configService.getOrThrow<string>('NODE_ENV') === 'development',
           extra: {
