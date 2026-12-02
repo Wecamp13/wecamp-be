@@ -1,4 +1,4 @@
-import { Column, Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
+import { Column, Entity, JoinTable, ManyToMany, OneToMany } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity.js';
 import { RoleEntity } from '../../roles/entities/role.entity.js';
 import type { Relation } from 'typeorm';
@@ -28,13 +28,23 @@ export class UserEntity extends BaseEntity {
   @Column({ type: 'boolean', default: true })
   is_active!: boolean;
 
-  @ManyToOne('RoleEntity', 'users', { nullable: false })
-  @JoinColumn({ name: 'role_id' })
-  role!: Relation<RoleEntity>;
+  @ManyToMany(() => RoleEntity, (role) => role.users)
+  @JoinTable({
+    name: 'user_roles',
+    joinColumn: {
+      name: 'user_id',
+      referencedColumnName: 'id',
+    },
+    inverseJoinColumn: {
+      name: 'role_id',
+      referencedColumnName: 'id',
+    },
+  })
+  roles!: Relation<RoleEntity[]>;
 
   @OneToMany(() => UserTokenEntity, (token) => token.user)
-  tokens!: UserTokenEntity[];
+  tokens!: Relation<UserTokenEntity[]>;
 
   @OneToMany(() => OAuthAccountEntity, (account) => account.user)
-  oauth_accounts!: OAuthAccountEntity[];
+  oauth_accounts!: Relation<OAuthAccountEntity[]>;
 }

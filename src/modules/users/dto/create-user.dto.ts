@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMinSize,
+  IsArray,
   IsEmail,
   IsNotEmpty,
   IsOptional,
@@ -27,7 +29,6 @@ export class CreateUserDto {
   @ApiProperty({ example: 'John Doe' })
   full_name!: string;
 
-  // Nullable on the entity, so the API does not require it.
   @IsOptional()
   @IsString()
   @MaxLength(20)
@@ -41,10 +42,16 @@ export class CreateUserDto {
   })
   avatar_url?: string;
 
-  @IsUUID()
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsUUID('4', { each: true })
   @ApiProperty({
-    description: 'Role id taken from GET /api/roles',
-    example: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+    description: 'Role IDs taken from GET /api/roles',
+    example: [
+      '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      '7fa85f64-5717-4562-b3fc-2c963f66afa6',
+    ],
+    type: [String],
   })
-  role_id!: string;
+  role_ids!: string[];
 }

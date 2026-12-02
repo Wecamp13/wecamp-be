@@ -13,6 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { StringValue } from 'ms';
 import { Redis } from 'ioredis';
 import { IsNull, Repository } from 'typeorm';
+
 import {
   comparePassword,
   hashPassword,
@@ -64,7 +65,7 @@ export class AuthService {
     const user = await this.userRepo
       .createQueryBuilder('user')
       .addSelect('user.password_hash')
-      .leftJoinAndSelect('user.role', 'role')
+      .leftJoinAndSelect('user.roles', 'role')
       .where('user.email = :email', {
         email: loginDto.email.toLowerCase().trim(),
       })
@@ -128,6 +129,7 @@ export class AuthService {
     const exist = await this.userRepo.findOne({
       where: { email: normalizedEmail },
     });
+
     if (exist) {
       throw new ConflictException('This email is already in use');
     }
@@ -135,6 +137,7 @@ export class AuthService {
     const role = await this.roleRepo.findOne({
       where: { name: roleName },
     });
+
     if (!role) {
       throw new BadRequestException('The selected role does not exist');
     }
@@ -145,20 +148,19 @@ export class AuthService {
       ...otherData,
       email: normalizedEmail,
       password_hash,
-      role,
+      roles: [role],
     });
 
-    const { password_hash: _passwordHash, ...result } =
-      await this.userRepo.save(item);
+    const saved = await this.userRepo.save(item);
 
-    return result;
+    return this.toSafeUser(saved);
   }
 
   async refresh(refreshDto: RefreshDto) {
     const { refresh_token } = refreshDto;
 
-    // 1. verify signature + expires
     let payload: JwtPayload;
+
     try {
       payload = await this.jwtService.verifyAsync<JwtPayload>(refresh_token, {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
@@ -167,7 +169,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    // 2. match token
     const tokenHash = hashToken(refresh_token);
 
     return this.tokenRepo.manager.transaction(async (manager) => {
@@ -193,14 +194,13 @@ export class AuthService {
 
       const user = await manager.findOne(UserEntity, {
         where: { id: storedToken.user_id },
-        relations: { role: true },
+        relations: { roles: true },
       });
 
-      if (!user) {
-        throw new UnauthorizedException('User not found');
+      if (!user || !user.is_active) {
+        throw new UnauthorizedException('User not found or inactive');
       }
 
-      // 3. new token - store
       const tokens = await this.generateTokens(this.buildJwtPayload(user));
 
       storedToken.revoked_at = new Date();
@@ -212,6 +212,7 @@ export class AuthService {
         expires_at: this.getRefreshTokenExpiresAt(tokens.refresh_token),
         user,
       });
+
       await manager.save(rotatedToken);
 
       return tokens;
@@ -221,8 +222,8 @@ export class AuthService {
   async logout(logoutDto: LogoutDto, access_token?: string) {
     const { refresh_token } = logoutDto;
 
-    // 1. verify token + expires
     let payload: JwtPayload;
+
     try {
       payload = await this.jwtService.verifyAsync<JwtPayload>(refresh_token, {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
@@ -231,7 +232,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    // 2. revoke instead of delete
     await this.tokenRepo.update(
       {
         user_id: payload.sub,
@@ -241,7 +241,6 @@ export class AuthService {
       { revoked_at: new Date() },
     );
 
-    // 3. blacklist by redis
     if (access_token) {
       const decoded = this.jwtService.decode<{
         exp?: number;
@@ -266,7 +265,7 @@ export class AuthService {
   }
 
   async oauthLogin(profile: OAuthProfile) {
-    const { provider, provider_account_id, email, name } = profile;
+    const { provider, provider_account_id, email, name, avatar } = profile;
 
     if (!email) {
       throw new UnauthorizedException(
@@ -276,7 +275,7 @@ export class AuthService {
 
     const normalizedEmail = email.toLowerCase().trim();
 
-    // 1. find OAuth acc
+    // 1. Find existing OAuth account.
     const oauthAccount = await this.oauthAccountRepo.findOne({
       where: {
         provider,
@@ -284,31 +283,35 @@ export class AuthService {
       },
       relations: {
         user: {
-          role: true,
+          roles: true,
         },
       },
     });
 
-    // 2. OAuth account existed
     if (oauthAccount) {
+      if (!oauthAccount.user.is_active) {
+        throw new UnauthorizedException('User account is inactive');
+      }
+
       return this.createLoginSession(oauthAccount.user);
     }
 
-    // 3. OAuth account not existed -> find user by email
+    // 2. Find existing user by email.
     let user = await this.userRepo.findOne({
       where: {
         email: normalizedEmail,
       },
       relations: {
-        role: true,
+        roles: true,
       },
     });
 
-    // 4. user not existed -> create user
+    // 3. Create new user if necessary.
     if (!user) {
       const role = await this.roleRepo.findOne({
         where: { name: RoleEnum.CUSTOMER },
       });
+
       if (!role) {
         throw new BadRequestException('Default role is not configured');
       }
@@ -317,15 +320,17 @@ export class AuthService {
         email: normalizedEmail,
         full_name: name ?? normalizedEmail.split('@')[0],
         phone: null,
-        avatar_url: null,
-        role,
+        avatar_url: avatar ?? null,
+        roles: [role],
         password_hash: await hashPassword(randomUUID()),
       });
 
       user = await this.userRepo.save(user);
+    } else if (!user.is_active) {
+      throw new UnauthorizedException('User account is inactive');
     }
 
-    // 5. link OAuth account to user
+    // 4. Link OAuth account to user.
     const account = this.oauthAccountRepo.create({
       user_id: user.id,
       provider,
@@ -335,7 +340,7 @@ export class AuthService {
 
     await this.oauthAccountRepo.save(account);
 
-    // 6. gen JWT
+    // 5. Generate JWT.
     return this.createLoginSession(user);
   }
 
@@ -358,16 +363,16 @@ export class AuthService {
   }
 
   private buildJwtPayload(user: UserEntity): JwtPayload {
-    const role = user.role?.name;
+    const roles = user.roles?.map((role) => role.name);
 
-    if (!role) {
-      throw new UnauthorizedException('User role is not configured');
+    if (!roles?.length) {
+      throw new UnauthorizedException('User roles are not configured');
     }
 
     return {
       sub: user.id,
       email: user.email,
-      role,
+      roles,
       name: user.full_name,
       jti: randomUUID(),
     };

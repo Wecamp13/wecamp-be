@@ -74,7 +74,7 @@ export default class UserSeeder implements Seeder {
         phone,
         is_email_verified: true,
         is_active: true,
-        role: roleEntity,
+        roles: [roleEntity],
       });
 
       await userRepo.save(user);

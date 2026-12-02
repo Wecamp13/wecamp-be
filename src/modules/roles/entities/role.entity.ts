@@ -1,4 +1,4 @@
-import { Column, Entity, OneToMany } from 'typeorm';
+import { Column, Entity, ManyToMany } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity.js';
 import { UserEntity } from '../../users/entities/user.entity.js';
 import type { Relation } from 'typeorm';
@@ -11,6 +11,6 @@ export class RoleEntity extends BaseEntity {
   @Column({ type: 'text' })
   description!: string;
 
-  @OneToMany(() => UserEntity, (user) => user.role)
+  @ManyToMany(() => UserEntity, (user) => user.roles)
   users!: Relation<UserEntity[]>;
 }

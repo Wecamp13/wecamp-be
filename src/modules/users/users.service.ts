@@ -4,8 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
-import * as bcrypt from 'bcrypt';
+import { In, Not, Repository } from 'typeorm';
 
 import { UserEntity } from './entities/user.entity.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
@@ -27,8 +26,24 @@ export class UsersService {
     private readonly roleRepo: Repository<RoleEntity>,
   ) {}
 
+  private async findRoles(roleIds: string[]): Promise<RoleEntity[]> {
+    const uniqueRoleIds = [...new Set(roleIds)];
+
+    const roles = await this.roleRepo.find({
+      where: {
+        id: In(uniqueRoleIds),
+      },
+    });
+
+    if (roles.length !== uniqueRoleIds.length) {
+      throw new NotFoundException('One or more roles not found');
+    }
+
+    return roles;
+  }
+
   async create(createUserDto: CreateUserDto) {
-    const { email, password, role_id, ...userData } = createUserDto;
+    const { email, password, role_ids, ...userData } = createUserDto;
 
     const isEmailExisted = await this.userRepo.exists({
       where: { email },
@@ -40,21 +55,14 @@ export class UsersService {
       );
     }
 
-    const role = await this.roleRepo.findOne({
-      where: { id: role_id },
-    });
-
-    if (!role) {
-      throw new NotFoundException('Role not found');
-    }
-
+    const roles = await this.findRoles(role_ids);
     const password_hash = await hashPassword(password);
 
     const user = this.userRepo.create({
       ...userData,
       email,
       password_hash,
-      role,
+      roles,
     });
 
     const saved = await this.userRepo.save(user);
@@ -68,7 +76,8 @@ export class UsersService {
 
     const qb = this.userRepo
       .createQueryBuilder('user')
-      .leftJoinAndSelect('user.role', 'role');
+      .leftJoinAndSelect('user.roles', 'role')
+      .distinct(true);
 
     if (query.email) {
       qb.andWhere('user.email ILIKE :email', {
@@ -142,7 +151,7 @@ export class UsersService {
     const user = await this.userRepo.findOne({
       where: { id },
       relations: {
-        role: true,
+        roles: true,
       },
     });
 
@@ -157,7 +166,7 @@ export class UsersService {
     const user = await this.userRepo.findOne({
       where: { id },
       relations: {
-        role: true,
+        roles: true,
       },
     });
 
@@ -165,7 +174,7 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const { email, password, role_id, ...userData } = updateUserDto;
+    const { email, password, role_ids, ...userData } = updateUserDto;
 
     if (email && email !== user.email) {
       const isEmailExisted = await this.userRepo.exists({
@@ -189,16 +198,8 @@ export class UsersService {
       user.password_hash = await hashPassword(password);
     }
 
-    if (role_id) {
-      const role = await this.roleRepo.findOne({
-        where: { id: role_id },
-      });
-
-      if (!role) {
-        throw new NotFoundException('Role not found');
-      }
-
-      user.role = role;
+    if (role_ids !== undefined) {
+      user.roles = await this.findRoles(role_ids);
     }
 
     Object.assign(user, userData);

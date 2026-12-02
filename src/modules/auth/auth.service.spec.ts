@@ -109,15 +109,16 @@ describe('AuthService', () => {
       id: 'user-1',
       email: 'customer@example.com',
       full_name: 'Demo Customer',
-      role: { name: RoleEnum.CUSTOMER },
-      password_hash: 'password-hash',
+      roles: [{ name: RoleEnum.CUSTOMER }],
     } as UserEntity;
 
     jwtService.signAsync
       .mockResolvedValueOnce('access-token')
       .mockResolvedValueOnce('refresh-token');
     jwtService.decode.mockReturnValue({ exp: 2_000_000_000 });
-    tokenRepo.create.mockImplementation((data: Partial<UserTokenEntity>) => data);
+    tokenRepo.create.mockImplementation(
+      (data: Partial<UserTokenEntity>) => data,
+    );
     tokenRepo.save.mockResolvedValue(undefined);
 
     const result = await service.createLoginSession(user);
@@ -150,7 +151,7 @@ describe('AuthService', () => {
       id: 'user-1',
       email: 'customer@example.com',
       full_name: 'Demo Customer',
-      role: { name: RoleEnum.CUSTOMER },
+      roles: [{ name: RoleEnum.CUSTOMER }],
     } as UserEntity;
 
     jwtService.verifyAsync.mockResolvedValue({
