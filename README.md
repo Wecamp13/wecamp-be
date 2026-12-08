@@ -717,7 +717,7 @@ Follow this sequence for a fresh clone:
 
 2. **Clone the repository and enter it:**
    ```bash
-   git clone https://github.com/SBPhungNguyen1/wecamp-be.git
+   git clone <repository-url>
    cd wecamp-be
    ```
 
