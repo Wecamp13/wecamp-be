@@ -1,4 +1,4 @@
-name: Commit Message Validation
+name: Pull Request Validation
 
 on:
   pull_request:
@@ -14,6 +14,23 @@ permissions:
   contents: read
 
 jobs:
+  branch-lint:
+    name: Validate Branch Name
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate branch name
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+        run: |
+          echo "Validating branch name..."
+          node scripts/validate-branch-name.mjs "$BRANCH_NAME"
+
   commit-lint:
     name: Validate Commit Messages
     runs-on: ubuntu-latest
@@ -38,6 +55,9 @@ jobs:
           set -e
 
           echo "Validating commit messages..."
+
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
 
           COMMITS=$(git rev-list --reverse "$BASE_SHA..$HEAD_SHA")
 
