@@ -1,8 +1,7 @@
-# wecamp-be — Booking Hotel Backend Starter
+# wecamp-be
 
-`wecamp-be` (package name `booking-hotel`) is the **backend starter/template** for a hotel-booking platform. It is not a finished booking product. Today it implements the identity and account-management slice, the supporting database/Redis infrastructure, database seeding, API documentation, and the project tooling.
+`wecamp-be` implements the identity and account-management slice, the supporting database/Redis infrastructure, database seeding, API documentation, and the project tooling.
 
-The hotel, room, inventory, booking, payment, and review domains are described in `about.md` as intended scope, but **they are not implemented in this repository**.
 
 ## Technology Stack
 
@@ -291,7 +290,7 @@ typeorm-extension seed:run
 | Role | Email source | Password source | Seeded profile |
 | --- | --- | --- | --- |
 | `ADMIN` | `SEED_ADMIN_EMAIL` | `SEED_ADMIN_PASSWORD` | `System Administrator`, phone `0900000001` |
-| `PARTNER` | `SEED_PARTNER_EMAIL` | `SEED_PARTNER_PASSWORD` | `Hotel Partner`, phone `0900000002` |
+| `PARTNER` | `SEED_PARTNER_EMAIL` | `SEED_PARTNER_PASSWORD` | `Partner`, phone `0900000002` |
 | `CUSTOMER` | `SEED_CUSTOMER_EMAIL` | `SEED_CUSTOMER_PASSWORD` | `Demo Customer`, phone `0900000003` |
 
 The login email and password are exactly the values you put in `.env`. There are no hardcoded demo credentials.
@@ -532,7 +531,7 @@ Other authentication limitations:
 Swagger is configured in `src/main.ts`:
 
 - **URL:** http://localhost:3001/api-docs
-- **Title:** `Booking Hotel API`
+- **Title:** `Wecamp BE API`
 - **Version:** `1.0`
 - **Bearer authentication:** configured in the document with `addBearerAuth()`.
 

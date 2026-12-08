@@ -20,7 +20,7 @@ async function bootstrap() {
 
   // swagger
   const config = new DocumentBuilder()
-    .setTitle('Booking Hotel API')
+    .setTitle('Wecamp BE API')
     .setDescription('API Documentation')
     .setVersion('1.0')
     .addBearerAuth()
