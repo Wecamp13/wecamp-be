@@ -18,6 +18,13 @@ async function bootstrap() {
   );
   app.useGlobalInterceptors(new TransformInterceptor());
 
+  // CORS
+  app.enableCors({
+    origin: ['http://localhost:3000'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
+
   // swagger
   const config = new DocumentBuilder()
     .setTitle('Wecamp BE API')

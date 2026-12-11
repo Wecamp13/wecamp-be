@@ -4,13 +4,21 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
+import {
+  I18nModule,
+  I18nJsonLoader,
+  AcceptLanguageResolver,
+} from 'nestjs-i18n';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { UsersModule } from './modules/users/users.module.js';
 import { RolesModule } from './modules/roles/roles.module.js';
 import { RedisModule } from './modules/redis/redis.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { MediaModule } from './modules/media/media.module.js';
+import { ProfileModule } from './modules/profile/profile.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -25,6 +33,7 @@ const __dirname = dirname(__filename);
     //   serviceId: 'booking-hotel',
     // }),
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       useFactory: (configService: ConfigService) => {
         const timezone = configService.getOrThrow<string>('TZ');
@@ -48,10 +57,22 @@ const __dirname = dirname(__filename);
       },
       inject: [ConfigService],
     }),
+    I18nModule.forRoot({
+      fallbackLanguage: 'en',
+      loader: I18nJsonLoader,
+      loaderOptions: {
+        // path: join(import.meta.dirname, 'i18n'),
+        path: join(process.cwd(), 'i18n'),
+        watch: true,
+      },
+      resolvers: [AcceptLanguageResolver],
+    }),
     UsersModule,
     RolesModule,
     AuthModule,
     RedisModule,
+    MediaModule,
+    ProfileModule,
   ],
   controllers: [AppController],
   providers: [AppService],

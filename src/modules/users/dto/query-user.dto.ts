@@ -8,7 +8,7 @@ export class QueryUserDto extends BaseListDto {
   // Matched with ILIKE '%value%' in UsersService, so a partial address is valid.
   @IsOptional()
   @IsString()
-  @ApiPropertyOptional({ example: 'gmail' })
+  @ApiPropertyOptional({ example: '' })
   email?: string;
 
   @IsOptional()

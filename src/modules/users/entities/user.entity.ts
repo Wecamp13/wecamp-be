@@ -19,11 +19,8 @@ export class UserEntity extends BaseEntity {
   @Column({ type: 'varchar', nullable: true })
   phone!: string | null;
 
-  @Column({ type: 'text', nullable: true })
-  avatar_url?: string | null;
-
-  @Column({ type: 'boolean', default: false })
-  is_email_verified!: boolean;
+  @Column({ type: 'varchar', nullable: true })
+  avatar_url!: string | null;
 
   @Column({ type: 'boolean', default: true })
   is_active!: boolean;

@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { StringValue } from 'ms';
 import { Redis } from 'ioredis';
 import { IsNull, Repository } from 'typeorm';
-
+import { I18nService } from 'nestjs-i18n';
 import {
   comparePassword,
   hashPassword,
@@ -59,6 +59,8 @@ export class AuthService {
     private readonly jwtService: JwtService,
 
     private readonly configService: ConfigService,
+
+    private readonly i18n: I18nService,
   ) {}
 
   async login(loginDto: LoginDto) {
@@ -75,7 +77,15 @@ export class AuthService {
       !user?.password_hash ||
       !(await comparePassword(loginDto.password, user.password_hash))
     ) {
-      throw new UnauthorizedException('Invalid email or password');
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.invalid_credentials'),
+      );
+    }
+
+    if (!user.is_active) {
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.account_inactive'),
+      );
     }
 
     return this.createLoginSession(user);
@@ -121,7 +131,9 @@ export class AuthService {
     } = registerDto;
 
     if (password !== confirm_password) {
-      throw new BadRequestException('The passwords do not match');
+      throw new BadRequestException(
+        this.i18n.t('errors.auth.passwords_do_not_match'),
+      );
     }
 
     const normalizedEmail = email.toLowerCase().trim();
@@ -131,15 +143,27 @@ export class AuthService {
     });
 
     if (exist) {
-      throw new ConflictException('This email is already in use');
+      throw new ConflictException(
+        this.i18n.t('errors.auth.email_already_exists'),
+      );
     }
 
+    // const role = await this.roleRepo.findOne({
+    //   where: { name: roleName },
+    // });
+
+    // if (!role) {
+    //   throw new BadRequestException('The selected role does not exist');
+    // }
+
     const role = await this.roleRepo.findOne({
-      where: { name: roleName },
+      where: { name: RoleEnum.CUSTOMER },
     });
 
     if (!role) {
-      throw new BadRequestException('The selected role does not exist');
+      throw new InternalServerErrorException(
+        this.i18n.t('errors.auth.default_role_not_configured'),
+      );
     }
 
     const password_hash = await hashPassword(password);
@@ -166,7 +190,9 @@ export class AuthService {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
       });
     } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.invalid_or_expired_refresh_token'),
+      );
     }
 
     const tokenHash = hashToken(refresh_token);
@@ -181,15 +207,21 @@ export class AuthService {
       });
 
       if (!storedToken) {
-        throw new UnauthorizedException('Invalid refresh token');
+        throw new UnauthorizedException(
+          this.i18n.t('errors.auth.invalid_refresh_token'),
+        );
       }
 
       if (storedToken.revoked_at) {
-        throw new UnauthorizedException('Refresh token has been revoked');
+        throw new UnauthorizedException(
+          this.i18n.t('errors.auth.refresh_token_revoked'),
+        );
       }
 
       if (storedToken.expires_at.getTime() <= Date.now()) {
-        throw new UnauthorizedException('Refresh token has expired');
+        throw new UnauthorizedException(
+          this.i18n.t('errors.auth.refresh_token_expired'),
+        );
       }
 
       const user = await manager.findOne(UserEntity, {
@@ -198,7 +230,9 @@ export class AuthService {
       });
 
       if (!user || !user.is_active) {
-        throw new UnauthorizedException('User not found or inactive');
+        throw new UnauthorizedException(
+          this.i18n.t('errors.auth.user_not_found_or_inactive'),
+        );
       }
 
       const tokens = await this.generateTokens(this.buildJwtPayload(user));
@@ -229,7 +263,9 @@ export class AuthService {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
       });
     } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.invalid_or_expired_refresh_token'),
+      );
     }
 
     await this.tokenRepo.update(
@@ -269,7 +305,7 @@ export class AuthService {
 
     if (!email) {
       throw new UnauthorizedException(
-        'Email is not provided by OAuth provider',
+        this.i18n.t('errors.auth.oauth_email_missing'),
       );
     }
 
@@ -290,7 +326,9 @@ export class AuthService {
 
     if (oauthAccount) {
       if (!oauthAccount.user.is_active) {
-        throw new UnauthorizedException('User account is inactive');
+        throw new UnauthorizedException(
+          this.i18n.t('errors.auth.account_inactive'),
+        );
       }
 
       return this.createLoginSession(oauthAccount.user);
@@ -313,7 +351,9 @@ export class AuthService {
       });
 
       if (!role) {
-        throw new BadRequestException('Default role is not configured');
+        throw new BadRequestException(
+          this.i18n.t('errors.auth.default_role_not_configured'),
+        );
       }
 
       user = this.userRepo.create({
@@ -327,7 +367,9 @@ export class AuthService {
 
       user = await this.userRepo.save(user);
     } else if (!user.is_active) {
-      throw new UnauthorizedException('User account is inactive');
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.account_inactive'),
+      );
     }
 
     // 4. Link OAuth account to user.
@@ -366,7 +408,9 @@ export class AuthService {
     const roles = user.roles?.map((role) => role.name);
 
     if (!roles?.length) {
-      throw new UnauthorizedException('User roles are not configured');
+      throw new UnauthorizedException(
+        this.i18n.t('errors.auth.user_roles_not_configured'),
+      );
     }
 
     return {
@@ -388,7 +432,7 @@ export class AuthService {
 
     if (!decoded?.exp) {
       throw new InternalServerErrorException(
-        'Refresh token is missing an expiration',
+        this.i18n.t('errors.auth.refresh_token_expiration_missing'),
       );
     }
 

@@ -1,0 +1,43 @@
+{
+  "media": {
+    "invalid_purpose": "Invalid image upload purpose",
+    "purpose_forbidden": "You are not allowed to upload images for this purpose",
+    "file_required": "Please select an image to upload",
+    "file_too_large": "Image size must not exceed 10 MB",
+    "unsupported_format": "Unsupported image format. Only JPEG, PNG and WebP are allowed",
+    "invalid_content": "The uploaded file is not a valid image",
+    "upload_failed": "Failed to upload image. Please try again later"
+  },
+  "roles": {
+    "invalid_sort_field": "Invalid sort field",
+    "not_found": "No role found with this ID"
+  },
+  "users": {
+    "not_found": "User not found",
+    "roles_not_found": "One or more roles were not found",
+    "email_already_exists": "Email is already in use by another account",
+    "invalid_sort_field": "Invalid sort field",
+    "invalid_sort_order": "Invalid sort order"
+  },
+  "profile": {
+    "not_found": "User profile not found",
+    "phone_already_exists": "This phone number has already been used",
+    "passwords_do_not_match": "New password and confirmation password do not match",
+    "old_password_incorrect": "The current password is incorrect"
+  },
+  "auth": {
+    "passwords_do_not_match": "The passwords do not match",
+    "email_already_exists": "This email address is already in use",
+    "default_role_not_configured": "The default user role is not configured",
+    "invalid_credentials": "Invalid email or password",
+    "account_inactive": "Your account is inactive",
+    "invalid_or_expired_refresh_token": "The refresh token is invalid or has expired",
+    "invalid_refresh_token": "The refresh token is invalid",
+    "refresh_token_revoked": "The refresh token has been revoked",
+    "refresh_token_expired": "The refresh token has expired",
+    "user_not_found_or_inactive": "The user account does not exist or is inactive",
+    "oauth_email_missing": "The OAuth provider did not provide an email address",
+    "user_roles_not_configured": "User roles are not configured",
+    "refresh_token_expiration_missing": "The refresh token is missing its expiration time"
+  }
+}

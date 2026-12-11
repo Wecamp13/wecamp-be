@@ -1,11 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository } from 'typeorm';
-
+import { I18nService } from 'nestjs-i18n';
 import { UserEntity } from './entities/user.entity.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
 
@@ -15,6 +16,7 @@ import { QueryUserDto } from './dto/query-user.dto.js';
 
 import { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { hashPassword } from '../../common/utils/password.util.js';
+import { ChangeStatusDto } from './dto/change-status-user.dto.js';
 
 @Injectable()
 export class UsersService {
@@ -24,6 +26,8 @@ export class UsersService {
 
     @InjectRepository(RoleEntity)
     private readonly roleRepo: Repository<RoleEntity>,
+
+    private readonly i18n: I18nService,
   ) {}
 
   private async findRoles(roleIds: string[]): Promise<RoleEntity[]> {
@@ -36,7 +40,7 @@ export class UsersService {
     });
 
     if (roles.length !== uniqueRoleIds.length) {
-      throw new NotFoundException('One or more roles not found');
+      throw new NotFoundException(this.i18n.t('errors.users.roles_not_found'));
     }
 
     return roles;
@@ -50,8 +54,8 @@ export class UsersService {
     });
 
     if (isEmailExisted) {
-      throw new BadRequestException(
-        'Email is already in use by another account',
+      throw new ConflictException(
+        this.i18n.t('errors.users.email_already_exists'),
       );
     }
 
@@ -109,11 +113,15 @@ export class UsersService {
     const sortOrder = query.sort_order || 'DESC';
 
     if (!allowedSortFields.includes(sortBy)) {
-      throw new BadRequestException('Invalid sort field');
+      throw new BadRequestException(
+        this.i18n.t('errors.users.invalid_sort_field'),
+      );
     }
 
     if (!['ASC', 'DESC'].includes(sortOrder.toUpperCase())) {
-      throw new BadRequestException('Invalid sort order');
+      throw new BadRequestException(
+        this.i18n.t('errors.users.invalid_sort_order'),
+      );
     }
 
     qb.orderBy(`user.${sortBy}`, sortOrder.toUpperCase() as 'ASC' | 'DESC');
@@ -156,7 +164,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException(this.i18n.t('errors.users.not_found'));
     }
 
     return user;
@@ -171,7 +179,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException(this.i18n.t('errors.users.not_found'));
     }
 
     const { email, password, role_ids, ...userData } = updateUserDto;
@@ -185,13 +193,12 @@ export class UsersService {
       });
 
       if (isEmailExisted) {
-        throw new BadRequestException(
-          'Email is already in use by another account',
+        throw new ConflictException(
+          this.i18n.t('errors.users.email_already_exists'),
         );
       }
 
       user.email = email;
-      user.is_email_verified = false;
     }
 
     if (password) {
@@ -209,13 +216,21 @@ export class UsersService {
     return this.findOne(id);
   }
 
+  async changeStatus(id: string, changeStatusDto: ChangeStatusDto) {
+    const existed = await this.findOne(id);
+    existed.is_active = changeStatusDto.is_active;
+
+    await this.userRepo.save(existed);
+    return this.findOne(id);
+  }
+
   async remove(id: string) {
     const user = await this.userRepo.findOne({
       where: { id },
     });
 
     if (!user) {
-      throw new NotFoundException('User not found');
+      throw new NotFoundException(this.i18n.t('errors.users.not_found'));
     }
 
     await this.userRepo.softDelete(id);

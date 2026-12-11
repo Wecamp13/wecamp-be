@@ -22,9 +22,9 @@ export default class UserSeeder implements Seeder {
       {
         email: process.env.SEED_PARTNER_EMAIL,
         password: process.env.SEED_PARTNER_PASSWORD,
-        full_name: 'Hotel Partner',
+        full_name: 'Clinic Administrator',
         phone: '0900000002',
-        role: RoleEnum.PARTNER,
+        role: RoleEnum.CLINIC_ADMIN,
       },
       {
         email: process.env.SEED_CUSTOMER_EMAIL,
@@ -72,7 +72,6 @@ export default class UserSeeder implements Seeder {
         password_hash: passwordHash,
         full_name,
         phone,
-        is_email_verified: true,
         is_active: true,
         roles: [roleEntity],
       });

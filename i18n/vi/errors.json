@@ -1,0 +1,43 @@
+{
+  "media": {
+    "invalid_purpose": "Mục đích tải ảnh không hợp lệ",
+    "purpose_forbidden": "Bạn không có quyền tải ảnh với mục đích này",
+    "file_required": "Vui lòng chọn ảnh cần tải lên",
+    "file_too_large": "Kích thước ảnh không được vượt quá 10 MB",
+    "unsupported_format": "Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPEG, PNG và WebP",
+    "invalid_content": "Nội dung tệp không phải là ảnh hợp lệ",
+    "upload_failed": "Không thể tải ảnh lên. Vui lòng thử lại sau"
+  },
+  "roles": {
+    "invalid_sort_field": "Trường sắp xếp không hợp lệ",
+    "not_found": "Không tìm thấy vai trò với ID này"
+  },
+  "users": {
+    "not_found": "Không tìm thấy người dùng",
+    "roles_not_found": "Không tìm thấy một hoặc nhiều vai trò",
+    "email_already_exists": "Email đã được sử dụng bởi tài khoản khác",
+    "invalid_sort_field": "Trường sắp xếp không hợp lệ",
+    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
+  },
+  "profile": {
+    "not_found": "Không tìm thấy hồ sơ người dùng",
+    "phone_already_exists": "Số điện thoại này đã được sử dụng",
+    "passwords_do_not_match": "Mật khẩu mới và mật khẩu xác nhận không khớp",
+    "old_password_incorrect": "Mật khẩu hiện tại không chính xác"
+  },
+  "auth": {
+    "passwords_do_not_match": "Mật khẩu và mật khẩu xác nhận không khớp",
+    "email_already_exists": "Email này đã được sử dụng",
+    "default_role_not_configured": "Vai trò mặc định của người dùng chưa được cấu hình",
+    "invalid_credentials": "Email hoặc mật khẩu không chính xác",
+    "account_inactive": "Tài khoản của bạn hiện không hoạt động",
+    "invalid_or_expired_refresh_token": "Refresh token không hợp lệ hoặc đã hết hạn",
+    "invalid_refresh_token": "Refresh token không hợp lệ",
+    "refresh_token_revoked": "Refresh token đã bị thu hồi",
+    "refresh_token_expired": "Refresh token đã hết hạn",
+    "user_not_found_or_inactive": "Tài khoản người dùng không tồn tại hoặc đã bị vô hiệu hóa",
+    "oauth_email_missing": "Nhà cung cấp OAuth không cung cấp địa chỉ email",
+    "user_roles_not_configured": "Vai trò của người dùng chưa được cấu hình",
+    "refresh_token_expiration_missing": "Refresh token không có thông tin thời gian hết hạn"
+  }
+}

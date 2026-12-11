@@ -2,29 +2,28 @@
 
 `wecamp-be` implements the identity and account-management slice, the supporting database/Redis infrastructure, database seeding, API documentation, and the project tooling.
 
-
 ## Technology Stack
 
 Verified from `package.json` and the source code:
 
-| Layer | Technology |
-| --- | --- |
-| Language | TypeScript (ES modules; relative imports end in `.js`) |
-| Runtime | Node.js |
-| Framework | NestJS 12 with Express (`@nestjs/platform-express`) |
-| Database | PostgreSQL 16 (Docker Compose) |
-| ORM | TypeORM 1.x via `@nestjs/typeorm` |
-| Cache / token blacklist | Redis 7 via `ioredis` |
-| Authentication | `@nestjs/jwt`, `passport`, `passport-jwt`, `bcrypt` |
-| Social login | Google OAuth 2.0 via `passport-google-oauth20` |
-| Validation | `class-validator` + `class-transformer` |
-| API documentation | `@nestjs/swagger` + `swagger-ui-express` |
-| Configuration | `@nestjs/config` reading `.env` |
-| Seeding | `typeorm-extension` |
-| Testing | Vitest + Supertest |
-| Linting / formatting | oxlint + Prettier |
-| Package manager | pnpm (`pnpm-lock.yaml`, lockfile version 9.0) |
-| Local infrastructure | Docker Compose (PostgreSQL, Redis, MinIO) |
+| Layer                   | Technology                                             |
+| ----------------------- | ------------------------------------------------------ |
+| Language                | TypeScript (ES modules; relative imports end in `.js`) |
+| Runtime                 | Node.js                                                |
+| Framework               | NestJS 12 with Express (`@nestjs/platform-express`)    |
+| Database                | PostgreSQL 16 (Docker Compose)                         |
+| ORM                     | TypeORM 1.x via `@nestjs/typeorm`                      |
+| Cache / token blacklist | Redis 7 via `ioredis`                                  |
+| Authentication          | `@nestjs/jwt`, `passport`, `passport-jwt`, `bcrypt`    |
+| Social login            | Google OAuth 2.0 via `passport-google-oauth20`         |
+| Validation              | `class-validator` + `class-transformer`                |
+| API documentation       | `@nestjs/swagger` + `swagger-ui-express`               |
+| Configuration           | `@nestjs/config` reading `.env`                        |
+| Seeding                 | `typeorm-extension`                                    |
+| Testing                 | Vitest + Supertest                                     |
+| Linting / formatting    | oxlint + Prettier                                      |
+| Package manager         | pnpm (`pnpm-lock.yaml`, lockfile version 9.0)          |
+| Local infrastructure    | Docker Compose (PostgreSQL, Redis, MinIO)              |
 
 ## Prerequisites
 
@@ -46,12 +45,12 @@ No Dockerfile is provided. The backend runs on the host machine; Docker Compose 
 
 ### Ports used by the default configuration
 
-| Port | Used by |
-| --- | --- |
-| `3001` | Backend API and Swagger UI (`PORT`) |
-| `5432` | PostgreSQL on the host (`DB_PORT`) |
-| `6380` | Redis on the host (`REDIS_PORT`) |
-| `9000` | MinIO S3 API (`MINIO_PORT`) |
+| Port   | Used by                                                      |
+| ------ | ------------------------------------------------------------ |
+| `3001` | Backend API and Swagger UI (`PORT`)                          |
+| `5432` | PostgreSQL on the host (`DB_PORT`)                           |
+| `6380` | Redis on the host (`REDIS_PORT`)                             |
+| `9000` | MinIO S3 API (`MINIO_PORT`)                                  |
 | `9001` | MinIO console (if `MINIO_CONSOLE_PORT` is changed to `9001`) |
 
 Make sure these ports are free before starting the services.
@@ -92,73 +91,73 @@ Never commit `.env`; it is ignored by `.gitignore`. Do not use production creden
 
 #### Application
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `NODE_ENV` | Runtime mode. TypeORM `synchronize` is enabled only when this is exactly `development`. | Yes | `development` |
-| `HOST` | Host shown in the startup log URLs. It is not passed to `app.listen`, so the server binds all interfaces. | No | `localhost` |
-| `PORT` | Backend HTTP port. Falls back to `3001` in `src/main.ts`. | No | `3001` |
-| `APP_LANGUAGE` | Present in the example file; not read by any current source file. | No | `vi` |
-| `FALLBACK_LANGUAGE` | Present in the example file; not read by any current source file. | No | `vi` |
-| `TZ` | Timezone used by the application and the PostgreSQL connection. Read with `getOrThrow()`. | Yes | `Asia/Ho_Chi_Minh` |
-| `REQUEST_BODY_LIMIT` | Present in the example file; not read by any current source file. | No | `50mb` |
-| `ENABLE_CRON` | Present in the example file; not read by any current source file. | No | `false` |
+| Variable             | Description                                                                                               | Required | Example            |
+| -------------------- | --------------------------------------------------------------------------------------------------------- | -------- | ------------------ |
+| `NODE_ENV`           | Runtime mode. TypeORM `synchronize` is enabled only when this is exactly `development`.                   | Yes      | `development`      |
+| `HOST`               | Host shown in the startup log URLs. It is not passed to `app.listen`, so the server binds all interfaces. | No       | `localhost`        |
+| `PORT`               | Backend HTTP port. Falls back to `3001` in `src/main.ts`.                                                 | No       | `3001`             |
+| `APP_LANGUAGE`       | Present in the example file; not read by any current source file.                                         | No       | `vi`               |
+| `FALLBACK_LANGUAGE`  | Present in the example file; not read by any current source file.                                         | No       | `vi`               |
+| `TZ`                 | Timezone used by the application and the PostgreSQL connection. Read with `getOrThrow()`.                 | Yes      | `Asia/Ho_Chi_Minh` |
+| `REQUEST_BODY_LIMIT` | Present in the example file; not read by any current source file.                                         | No       | `50mb`             |
+| `ENABLE_CRON`        | Present in the example file; not read by any current source file.                                         | No       | `false`            |
 
 #### Database and Compose container name
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `CONTAINER_NAME` | Container name for the PostgreSQL service in `docker-compose.yml`. Set a non-empty value. | Compose only | `wecamp-postgres` |
-| `DB_HOST` | PostgreSQL host used by the app and seed data source. | Yes | `localhost` |
-| `DB_PORT` | PostgreSQL port used by the app and published by Compose. | Yes | `5432` |
-| `DB_USERNAME` | PostgreSQL user. Compose initializes the database with this value. | Yes | `postgres` |
-| `DB_PASSWORD` | PostgreSQL password. Compose initializes the database with this value and the app connects with it. | Yes | `change-me-local-db-password` |
-| `DB_DATABASE` | PostgreSQL database name. Created by the Compose container on first start. | Yes | `project-db-v1` |
+| Variable         | Description                                                                                         | Required     | Example                       |
+| ---------------- | --------------------------------------------------------------------------------------------------- | ------------ | ----------------------------- |
+| `CONTAINER_NAME` | Container name for the PostgreSQL service in `docker-compose.yml`. Set a non-empty value.           | Compose only | `wecamp-postgres`             |
+| `DB_HOST`        | PostgreSQL host used by the app and seed data source.                                               | Yes          | `localhost`                   |
+| `DB_PORT`        | PostgreSQL port used by the app and published by Compose.                                           | Yes          | `5432`                        |
+| `DB_USERNAME`    | PostgreSQL user. Compose initializes the database with this value.                                  | Yes          | `postgres`                    |
+| `DB_PASSWORD`    | PostgreSQL password. Compose initializes the database with this value and the app connects with it. | Yes          | `change-me-local-db-password` |
+| `DB_DATABASE`    | PostgreSQL database name. Created by the Compose container on first start.                          | Yes          | `project-db-v1`               |
 
 #### JWT and passwords
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `JWT_SECRET` | Signing secret for access tokens. | Yes | `replace-with-a-long-random-secret` |
-| `JWT_EXPIRES_IN` | Access-token lifetime, parsed by the `ms` library. | Yes | `1d` |
-| `JWT_REFRESH_SECRET` | Signing secret for refresh tokens. | Yes | `replace-with-another-long-random-secret` |
-| `JWT_REFRESH_EXPIRES_IN` | Refresh-token lifetime, parsed by the `ms` library. | Yes | `7d` |
-| `SALT_ROUNDS` | bcrypt cost factor. Read once at module load; bcrypt falls back to 10 if the value is falsy. | No | `10` |
+| Variable                 | Description                                                                                  | Required | Example                                   |
+| ------------------------ | -------------------------------------------------------------------------------------------- | -------- | ----------------------------------------- |
+| `JWT_SECRET`             | Signing secret for access tokens.                                                            | Yes      | `replace-with-a-long-random-secret`       |
+| `JWT_EXPIRES_IN`         | Access-token lifetime, parsed by the `ms` library.                                           | Yes      | `1d`                                      |
+| `JWT_REFRESH_SECRET`     | Signing secret for refresh tokens.                                                           | Yes      | `replace-with-another-long-random-secret` |
+| `JWT_REFRESH_EXPIRES_IN` | Refresh-token lifetime, parsed by the `ms` library.                                          | Yes      | `7d`                                      |
+| `SALT_ROUNDS`            | bcrypt cost factor. Read once at module load; bcrypt falls back to 10 if the value is falsy. | No       | `10`                                      |
 
 #### Seed accounts
 
 All six values are required when running `pnpm seed`. A missing email or password causes the seeder to throw.
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `SEED_ADMIN_EMAIL` | Email for the seeded admin account. | Seed only | `admin@example.com` |
-| `SEED_ADMIN_PASSWORD` | Password for the seeded admin account. | Seed only | `change-me-locally` |
-| `SEED_PARTNER_EMAIL` | Email for the seeded partner account. | Seed only | `partner@example.com` |
-| `SEED_PARTNER_PASSWORD` | Password for the seeded partner account. | Seed only | `change-me-locally` |
-| `SEED_CUSTOMER_EMAIL` | Email for the seeded customer account. | Seed only | `customer@example.com` |
-| `SEED_CUSTOMER_PASSWORD` | Password for the seeded customer account. | Seed only | `change-me-locally` |
+| Variable                 | Description                               | Required  | Example                |
+| ------------------------ | ----------------------------------------- | --------- | ---------------------- |
+| `SEED_ADMIN_EMAIL`       | Email for the seeded admin account.       | Seed only | `admin@example.com`    |
+| `SEED_ADMIN_PASSWORD`    | Password for the seeded admin account.    | Seed only | `change-me-locally`    |
+| `SEED_PARTNER_EMAIL`     | Email for the seeded partner account.     | Seed only | `partner@example.com`  |
+| `SEED_PARTNER_PASSWORD`  | Password for the seeded partner account.  | Seed only | `change-me-locally`    |
+| `SEED_CUSTOMER_EMAIL`    | Email for the seeded customer account.    | Seed only | `customer@example.com` |
+| `SEED_CUSTOMER_PASSWORD` | Password for the seeded customer account. | Seed only | `change-me-locally`    |
 
 #### Redis
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `REDIS_CONTAINER_NAME` | Container name for the Redis service in Compose. Set a non-empty value. | Compose only | `wecamp-redis` |
-| `REDIS_HOST` | Redis host used by the application. | Yes | `localhost` |
-| `REDIS_PORT` | Redis port used by the application **and** published by Compose. | Yes | `6380` |
-| `REDIS_PASSWORD` | Present in the example file; not read by any current source file. Redis runs without authentication. | No | *(empty)* |
-| `REDIS_PREFIX` | Present in the example file; not read by any current source file. | No | *(empty)* |
+| Variable               | Description                                                                                          | Required     | Example        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- | ------------ | -------------- |
+| `REDIS_CONTAINER_NAME` | Container name for the Redis service in Compose. Set a non-empty value.                              | Compose only | `wecamp-redis` |
+| `REDIS_HOST`           | Redis host used by the application.                                                                  | Yes          | `localhost`    |
+| `REDIS_PORT`           | Redis port used by the application **and** published by Compose.                                     | Yes          | `6380`         |
+| `REDIS_PASSWORD`       | Present in the example file; not read by any current source file. Redis runs without authentication. | No           | _(empty)_      |
+| `REDIS_PREFIX`         | Present in the example file; not read by any current source file.                                    | No           | _(empty)_      |
 
 #### MinIO (Compose only)
 
 MinIO is started by Docker Compose but is **not used by the NestJS application** at this time.
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `MINIO_CONTAINER_NAME` | Container name for the MinIO service. | Compose only | `wecamp-minio` |
-| `MINIO_ENDPOINT` | Present in the example file; not read by the application or Compose. | No | `localhost` |
-| `MINIO_PORT` | Host port for the MinIO S3 API. | Compose only | `9000` |
-| `MINIO_CONSOLE_PORT` | Host port and internal console address for the MinIO console. | Compose only | `9001` |
-| `MINIO_ROOT_USER` | MinIO root username. Must be set if you start MinIO. | Compose only | `wecamp-minio` |
-| `MINIO_ROOT_PASSWORD` | MinIO root password. Must be set if you start MinIO. | Compose only | `change-me-minio-password` |
+| Variable               | Description                                                          | Required     | Example                    |
+| ---------------------- | -------------------------------------------------------------------- | ------------ | -------------------------- |
+| `MINIO_CONTAINER_NAME` | Container name for the MinIO service.                                | Compose only | `wecamp-minio`             |
+| `MINIO_ENDPOINT`       | Present in the example file; not read by the application or Compose. | No           | `localhost`                |
+| `MINIO_PORT`           | Host port for the MinIO S3 API.                                      | Compose only | `9000`                     |
+| `MINIO_CONSOLE_PORT`   | Host port and internal console address for the MinIO console.        | Compose only | `9001`                     |
+| `MINIO_ROOT_USER`      | MinIO root username. Must be set if you start MinIO.                 | Compose only | `wecamp-minio`             |
+| `MINIO_ROOT_PASSWORD`  | MinIO root password. Must be set if you start MinIO.                 | Compose only | `change-me-minio-password` |
 
 > **MinIO port warning:** `.env.example` sets both `MINIO_PORT=9000` and `MINIO_CONSOLE_PORT=9000`. Compose publishes `${MINIO_PORT}:9000` and `${MINIO_CONSOLE_PORT}:9001`, while MinIO is started with `--console-address ":${MINIO_CONSOLE_PORT}"`. With both values at `9000`, port `9000` is used twice. If you start MinIO, set `MINIO_CONSOLE_PORT=9001` (or another free port) first.
 
@@ -166,11 +165,11 @@ MinIO is started by Docker Compose but is **not used by the NestJS application**
 
 These values are required at startup because `GoogleStrategy` always calls `getOrThrow()`. They only enable a working Google login flow when they match a real Google OAuth client.
 
-| Variable | Description | Required | Example |
-| --- | --- | --- | --- |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID. | Yes (boot) | `your-google-client-id.apps.googleusercontent.com` |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret. | Yes (boot) | `your-google-client-secret` |
-| `GOOGLE_CALLBACK_URL` | OAuth callback URL registered with Google. | Yes (boot) | `http://localhost:3001/api/auth/google/callback` |
+| Variable               | Description                                | Required   | Example                                            |
+| ---------------------- | ------------------------------------------ | ---------- | -------------------------------------------------- |
+| `GOOGLE_CLIENT_ID`     | Google OAuth client ID.                    | Yes (boot) | `your-google-client-id.apps.googleusercontent.com` |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret.                | Yes (boot) | `your-google-client-secret`                        |
+| `GOOGLE_CALLBACK_URL`  | OAuth callback URL registered with Google. | Yes (boot) | `http://localhost:3001/api/auth/google/callback`   |
 
 > `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` are referenced only in a commented-out `ObserveModule` block. They are not in `.env.example` and have no effect in the current application.
 
@@ -178,11 +177,11 @@ These values are required at startup because `GoogleStrategy` always calls `getO
 
 The repository contains a single `docker-compose.yml` with three services. Compose reads `.env` automatically for variable substitution and also passes it to the containers through `env_file`.
 
-| Service | Purpose | Image | Local port(s) | Details |
-| --- | --- | --- | --- | --- |
-| `postgresql` | PostgreSQL database | `postgres:16` | `${DB_PORT}` → `5432` (default `5432`) | Container name `${CONTAINER_NAME}`; initialized with `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE`, and `TZ`; persistent volume `postgres_data` |
-| `redis` | Redis cache / token blacklist | `redis:7-alpine` | `${REDIS_PORT}` → `6379` (default `6380`) | Container name `${REDIS_CONTAINER_NAME}`; persistent volume `redis_data` |
-| `minio` | S3-compatible object storage | `minio/minio:latest` | `${MINIO_PORT}` → `9000`; `${MINIO_CONSOLE_PORT}` → `9001` | Container name `${MINIO_CONTAINER_NAME}`; root credentials from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`; persistent volume `minio_data`; **not used by the app** |
+| Service      | Purpose                       | Image                | Local port(s)                                              | Details                                                                                                                                                            |
+| ------------ | ----------------------------- | -------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `postgresql` | PostgreSQL database           | `postgres:16`        | `${DB_PORT}` → `5432` (default `5432`)                     | Container name `${CONTAINER_NAME}`; initialized with `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE`, and `TZ`; persistent volume `postgres_data`                      |
+| `redis`      | Redis cache / token blacklist | `redis:7-alpine`     | `${REDIS_PORT}` → `6379` (default `6380`)                  | Container name `${REDIS_CONTAINER_NAME}`; persistent volume `redis_data`                                                                                           |
+| `minio`      | S3-compatible object storage  | `minio/minio:latest` | `${MINIO_PORT}` → `9000`; `${MINIO_CONSOLE_PORT}` → `9001` | Container name `${MINIO_CONTAINER_NAME}`; root credentials from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`; persistent volume `minio_data`; **not used by the app** |
 
 There are no `depends_on` entries and no health checks in the Compose file.
 
@@ -239,13 +238,13 @@ To start again after `docker compose down`, run `docker compose up -d postgresql
 
 When `synchronize` runs, TypeORM creates these tables:
 
-| Table | Entity |
-| --- | --- |
-| `roles` | `RoleEntity` |
-| `users` | `UserEntity` |
-| `user_roles` | Join table for the many-to-many user/role relation |
-| `refresh_tokens` | `UserTokenEntity` |
-| `oauth_accounts` | `OAuthAccountEntity` |
+| Table            | Entity                                             |
+| ---------------- | -------------------------------------------------- |
+| `roles`          | `RoleEntity`                                       |
+| `users`          | `UserEntity`                                       |
+| `user_roles`     | Join table for the many-to-many user/role relation |
+| `refresh_tokens` | `UserTokenEntity`                                  |
+| `oauth_accounts` | `OAuthAccountEntity`                               |
 
 Every entity extends `BaseEntity`, which adds `id` (UUID), `created_at`, `updated_at`, and nullable `deleted_at` columns.
 
@@ -282,16 +281,16 @@ typeorm-extension seed:run
 
 `src/database/data-source.ts` points `typeorm-extension` at `src/database/seeds/**/*.seeder.ts`, which loads `MainSeeder`:
 
-1. **`RoleSeeder`** creates `ADMIN`, `PARTNER`, and `CUSTOMER` roles. If a role already exists, its description is updated.
+1. **`RoleSeeder`** creates `ADMIN`, `CLINIC_ADMIN`, and `CUSTOMER` roles. If a role already exists, its description is updated.
 2. **`UserSeeder`** creates one account per role from the `SEED_*` environment variables. Existing accounts are skipped. New accounts are created with `is_email_verified = true` and `is_active = true`.
 
 ### Seed accounts
 
-| Role | Email source | Password source | Seeded profile |
-| --- | --- | --- | --- |
-| `ADMIN` | `SEED_ADMIN_EMAIL` | `SEED_ADMIN_PASSWORD` | `System Administrator`, phone `0900000001` |
-| `PARTNER` | `SEED_PARTNER_EMAIL` | `SEED_PARTNER_PASSWORD` | `Partner`, phone `0900000002` |
-| `CUSTOMER` | `SEED_CUSTOMER_EMAIL` | `SEED_CUSTOMER_PASSWORD` | `Demo Customer`, phone `0900000003` |
+| Role       | Email source          | Password source          | Seeded profile                             |
+| ---------- | --------------------- | ------------------------ | ------------------------------------------ |
+| `ADMIN`    | `SEED_ADMIN_EMAIL`    | `SEED_ADMIN_PASSWORD`    | `System Administrator`, phone `0900000001` |
+| `PARTNER`  | `SEED_PARTNER_EMAIL`  | `SEED_PARTNER_PASSWORD`  | `Clinic Administrator`, phone `0900000002` |
+| `CUSTOMER` | `SEED_CUSTOMER_EMAIL` | `SEED_CUSTOMER_PASSWORD` | `Demo Customer`, phone `0900000003`        |
 
 The login email and password are exactly the values you put in `.env`. There are no hardcoded demo credentials.
 
@@ -354,24 +353,24 @@ pnpm start:prod
 
 The following scripts exist in `package.json`:
 
-| Command | Description |
-| --- | --- |
-| `pnpm build` | Compile the application with `nest build` into `dist` (deletes `dist` first). |
-| `pnpm deploy` | Run `nest deploy` (NestJS Mau deployment). Requires a Mau account/configuration; not needed for local development. |
-| `pnpm format` | Format `src/**/*.ts` and `test/**/*.ts` with Prettier. |
-| `pnpm start` | Start the app with `nest start` (no watch mode). |
-| `pnpm dev` | Start in watch mode (`nest start --watch`). Recommended for development. |
-| `pnpm start:dev` | Alias of `pnpm dev`. |
-| `pnpm start:debug` | Start in watch mode with the Node debugger attached. |
-| `pnpm start:prod` | Run the compiled output with `node dist/main` (run `pnpm build` first). |
-| `pnpm seed` | Run `typeorm-extension seed:run` against `src/database/data-source.ts`. Modifies database contents but is idempotent for accounts. |
-| `pnpm lint` | Run oxlint with type-aware checks on `src/` and `test/`. |
-| `pnpm test` | Run unit tests once with Vitest. |
-| `pnpm test:watch` | Run Vitest in watch mode. |
-| `pnpm test:cov` | Run unit tests with V8 coverage. |
-| `pnpm test:debug` | Run Vitest with the inspector and no file parallelism. |
-| `pnpm test:e2e` | Run the end-to-end test with `vitest.config.e2e.ts`. |
-| `pnpm prepare` | Install Husky Git hooks. Runs automatically after `pnpm install`. |
+| Command            | Description                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm build`       | Compile the application with `nest build` into `dist` (deletes `dist` first).                                                      |
+| `pnpm deploy`      | Run `nest deploy` (NestJS Mau deployment). Requires a Mau account/configuration; not needed for local development.                 |
+| `pnpm format`      | Format `src/**/*.ts` and `test/**/*.ts` with Prettier.                                                                             |
+| `pnpm start`       | Start the app with `nest start` (no watch mode).                                                                                   |
+| `pnpm dev`         | Start in watch mode (`nest start --watch`). Recommended for development.                                                           |
+| `pnpm start:dev`   | Alias of `pnpm dev`.                                                                                                               |
+| `pnpm start:debug` | Start in watch mode with the Node debugger attached.                                                                               |
+| `pnpm start:prod`  | Run the compiled output with `node dist/main` (run `pnpm build` first).                                                            |
+| `pnpm seed`        | Run `typeorm-extension seed:run` against `src/database/data-source.ts`. Modifies database contents but is idempotent for accounts. |
+| `pnpm lint`        | Run oxlint with type-aware checks on `src/` and `test/`.                                                                           |
+| `pnpm test`        | Run unit tests once with Vitest.                                                                                                   |
+| `pnpm test:watch`  | Run Vitest in watch mode.                                                                                                          |
+| `pnpm test:cov`    | Run unit tests with V8 coverage.                                                                                                   |
+| `pnpm test:debug`  | Run Vitest with the inspector and no file parallelism.                                                                             |
+| `pnpm test:e2e`    | Run the end-to-end test with `vitest.config.e2e.ts`.                                                                               |
+| `pnpm prepare`     | Install Husky Git hooks. Runs automatically after `pnpm install`.                                                                  |
 
 > `pnpm test` runs unit tests that mock repositories, Redis, and services, so it does not need Docker. `pnpm test:e2e` imports the real `AppModule`, so it needs PostgreSQL, Redis, and a valid `.env`. The e2e test requests `GET /` directly (without the global `api` prefix) and expects `Hello World!`.
 
@@ -445,23 +444,23 @@ There is no `src/database/factories/` directory even though the seed data source
 
 All successful responses are wrapped as `{ code, message, data }`.
 
-| Method | Path | Authentication | Purpose |
-| --- | --- | --- | --- |
-| `GET` | `/api` | Public | Health-style sample route; returns `"Hello World!"` |
-| `POST` | `/api/auth/register` | Public | Register a user |
-| `POST` | `/api/auth/login` | Public | Log in and receive access and refresh tokens |
-| `POST` | `/api/auth/refresh` | Public | Rotate a refresh token and issue a new token pair |
-| `POST` | `/api/auth/logout` | Bearer access token + refresh token in body | Revoke the refresh token and blacklist the access token |
-| `GET` | `/api/auth/google` | Public | Redirect to Google OAuth |
-| `GET` | `/api/auth/google/callback` | Public | Google callback; returns a normal token session |
-| `POST` | `/api/users` | Bearer | Create a user |
-| `GET` | `/api/users` | Bearer | List/filter/sort/paginate users |
-| `GET` | `/api/users/:id` | Bearer | Read one user |
-| `PATCH` | `/api/users/:id` | Bearer | Update a user |
-| `DELETE` | `/api/users/:id` | Bearer | Soft-delete a user |
-| `GET` | `/api/roles` | Bearer; `@Roles` guard applies (currently denies; see limitations) | List/filter/sort/paginate roles |
-| `GET` | `/api/roles/:id` | Bearer; `@Roles` guard applies (currently denies; see limitations) | Read one role |
-| `PATCH` | `/api/roles/:id` | Bearer; `@Roles` guard applies (currently denies; see limitations) | Update a role description |
+| Method   | Path                        | Authentication                                                     | Purpose                                                 |
+| -------- | --------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------- |
+| `GET`    | `/api`                      | Public                                                             | Health-style sample route; returns `"Hello World!"`     |
+| `POST`   | `/api/auth/register`        | Public                                                             | Register a user                                         |
+| `POST`   | `/api/auth/login`           | Public                                                             | Log in and receive access and refresh tokens            |
+| `POST`   | `/api/auth/refresh`         | Public                                                             | Rotate a refresh token and issue a new token pair       |
+| `POST`   | `/api/auth/logout`          | Bearer access token + refresh token in body                        | Revoke the refresh token and blacklist the access token |
+| `GET`    | `/api/auth/google`          | Public                                                             | Redirect to Google OAuth                                |
+| `GET`    | `/api/auth/google/callback` | Public                                                             | Google callback; returns a normal token session         |
+| `POST`   | `/api/users`                | Bearer                                                             | Create a user                                           |
+| `GET`    | `/api/users`                | Bearer                                                             | List/filter/sort/paginate users                         |
+| `GET`    | `/api/users/:id`            | Bearer                                                             | Read one user                                           |
+| `PATCH`  | `/api/users/:id`            | Bearer                                                             | Update a user                                           |
+| `DELETE` | `/api/users/:id`            | Bearer                                                             | Soft-delete a user                                      |
+| `GET`    | `/api/roles`                | Bearer; `@Roles` guard applies (currently denies; see limitations) | List/filter/sort/paginate roles                         |
+| `GET`    | `/api/roles/:id`            | Bearer; `@Roles` guard applies (currently denies; see limitations) | Read one role                                           |
+| `PATCH`  | `/api/roles/:id`            | Bearer; `@Roles` guard applies (currently denies; see limitations) | Update a role description                               |
 
 Registration accepts `ADMIN`, `PARTNER`, or `CUSTOMER` as the `role` value. There is no email-verification step.
 
@@ -711,25 +710,30 @@ Then run `pnpm seed` in another terminal. If you changed entities while the app 
 Follow this sequence for a fresh clone:
 
 1. **Start Docker Desktop / Docker Engine** and confirm it is running:
+
    ```bash
    docker info
    ```
 
 2. **Clone the repository and enter it:**
+
    ```bash
    git clone <repository-url>
    cd wecamp-be
    ```
 
 3. **Install dependencies:**
+
    ```bash
    pnpm install
    ```
 
 4. **Create the local environment file:**
+
    ```powershell
    Copy-Item .env.example .env
    ```
+
    ```bash
    # Linux/macOS
    cp .env.example .env
@@ -747,11 +751,13 @@ Follow this sequence for a fresh clone:
    - MinIO root credentials only if you start MinIO
 
 6. **Start the required infrastructure:**
+
    ```bash
    docker compose up -d postgresql redis
    ```
 
 7. **Confirm the services are running:**
+
    ```bash
    docker compose ps
    docker compose logs --tail=50 postgresql
@@ -759,16 +765,20 @@ Follow this sequence for a fresh clone:
    ```
 
 8. **Start the backend in development mode.** This also creates the database schema on the first run:
+
    ```bash
    pnpm dev
    ```
+
    Wait for the startup log showing:
+
    ```text
    API connect at: http://localhost:3001/api
    Swagger: http://localhost:3001/api-docs
    ```
 
 9. **Seed the database in a second terminal:**
+
    ```bash
    pnpm seed
    ```
@@ -779,6 +789,7 @@ Follow this sequence for a fresh clone:
     - Log in with one of the seeded accounts to obtain an access token.
 
 11. **Optionally run checks:**
+
     ```bash
     pnpm lint
     pnpm test

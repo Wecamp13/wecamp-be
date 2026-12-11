@@ -15,11 +15,12 @@ export default class RoleSeeder implements Seeder {
       },
       {
         name: RoleEnum.CUSTOMER,
-        description: 'Customer who can search and book hotels',
+        description: 'Customer who can search and book appointments',
       },
       {
-        name: RoleEnum.PARTNER,
-        description: 'Hotel partner who manages hotel properties and bookings',
+        name: RoleEnum.CLINIC_ADMIN,
+        description:
+          'Clinic admin who manages appointments and medical_records',
       },
     ];
 

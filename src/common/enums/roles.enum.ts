@@ -1,5 +1,5 @@
 export enum RoleEnum {
   ADMIN = 'ADMIN',
-  PARTNER = 'PARTNER',
+  CLINIC_ADMIN = 'CLINIC_ADMIN',
   CUSTOMER = 'CUSTOMER',
 }

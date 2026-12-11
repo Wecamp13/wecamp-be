@@ -13,7 +13,6 @@ export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
   @Get()
-  @Roles(RoleEnum.PARTNER)
   findAll(@Query() query: QueryRoleDto) {
     return this.rolesService.findAll(query);
   }
