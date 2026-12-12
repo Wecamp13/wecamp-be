@@ -10,6 +10,7 @@ import { UserEntity } from '../users/entities/user.entity.js';
 import { AuthService } from './auth.service.js';
 import { UserTokenEntity } from './entities/auth.entity.js';
 import { OAuthAccountEntity } from './entities/oauth-account.entity.js';
+import { I18nService } from 'nestjs-i18n';
 
 const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
@@ -71,6 +72,10 @@ describe('AuthService', () => {
     save: vi.fn(),
   };
 
+  const i18nService = {
+    t: vi.fn((key: string) => key),
+  };
+
   const refreshDto = {
     refresh_token: 'raw-refresh-token',
     user_agent: 'test-agent',
@@ -97,6 +102,7 @@ describe('AuthService', () => {
       redis as unknown as Redis,
       jwtService as unknown as JwtService,
       configService as unknown as ConfigService,
+      i18nService as unknown as I18nService,
     );
   });
 
@@ -109,6 +115,7 @@ describe('AuthService', () => {
       id: 'user-1',
       email: 'customer@example.com',
       full_name: 'Demo Customer',
+      is_active: true,
       roles: [{ name: RoleEnum.CUSTOMER }],
     } as UserEntity;
 
@@ -151,6 +158,7 @@ describe('AuthService', () => {
       id: 'user-1',
       email: 'customer@example.com',
       full_name: 'Demo Customer',
+      is_active: true,
       roles: [{ name: RoleEnum.CUSTOMER }],
     } as UserEntity;
 
@@ -161,9 +169,15 @@ describe('AuthService', () => {
       name: 'Demo Customer',
       jti: 'old-jti',
     });
-    manager.findOne
-      .mockResolvedValueOnce(storedToken)
-      .mockResolvedValueOnce(user);
+    manager.findOne.mockImplementation(async (entity: unknown) => {
+      if (entity === UserTokenEntity) {
+        return storedToken;
+      }
+      if (entity === UserEntity) {
+        return user;
+      }
+      return null;
+    });
     jwtService.signAsync
       .mockResolvedValueOnce('new-access-token')
       .mockResolvedValueOnce('new-refresh-token');
