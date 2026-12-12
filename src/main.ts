@@ -45,4 +45,4 @@ async function bootstrap() {
   console.log(`API connect at: http://${host}:${port}/api`);
   console.log(`Swagger: http://${host}:${port}/api-docs`);
 }
-bootstrap();
+void bootstrap();
