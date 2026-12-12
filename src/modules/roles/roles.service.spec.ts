@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { RolesService } from './roles.service.js';
 import { RoleEntity } from './entities/role.entity.js';
 import type { QueryRoleDto } from './dto/query-role.dto.js';
+import { I18nService } from 'nestjs-i18n';
 
 describe('RolesService', () => {
   let service: RolesService;
@@ -20,6 +21,10 @@ describe('RolesService', () => {
     createQueryBuilder: vi.fn(() => queryBuilder),
   };
 
+  const i18nServiceMock = {
+    t: vi.fn((key: string) => key),
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
 
@@ -32,6 +37,7 @@ describe('RolesService', () => {
       providers: [
         RolesService,
         { provide: getRepositoryToken(RoleEntity), useValue: roleRepo },
+        { provide: I18nService, useValue: i18nServiceMock },
       ],
     }).compile();
 
@@ -74,6 +80,6 @@ describe('RolesService', () => {
         limit: 10,
         sort_by: 'users',
       } as QueryRoleDto),
-    ).rejects.toThrow('Invalid sort field');
+    ).rejects.toThrow('errors.roles.invalid_sort_field');
   });
 });
