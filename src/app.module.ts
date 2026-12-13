@@ -19,6 +19,7 @@ import { RedisModule } from './modules/redis/redis.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { MediaModule } from './modules/media/media.module.js';
 import { ProfileModule } from './modules/profile/profile.module.js';
+import { PetsModule } from './modules/pets/pets.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -73,6 +74,7 @@ const __dirname = dirname(__filename);
     RedisModule,
     MediaModule,
     ProfileModule,
+    PetsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

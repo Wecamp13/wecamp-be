@@ -19,6 +19,10 @@
     "invalid_sort_field": "Invalid sort field",
     "invalid_sort_order": "Invalid sort order"
   },
+  "pets": {
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "forbidden": "Only accounts with the CUSTOMER role can view the pet list."
+  },
   "profile": {
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",

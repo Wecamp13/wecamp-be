@@ -19,6 +19,10 @@
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
     "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
   },
+  "pets": {
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "forbidden": "Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng."
+  },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
     "phone_already_exists": "Số điện thoại này đã được sử dụng",
