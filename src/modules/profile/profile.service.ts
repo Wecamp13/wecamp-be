@@ -36,8 +36,14 @@ export class ProfileService {
       throw new NotFoundException(this.i18n.t('errors.profile.not_found'));
 
     return {
-      ...existed,
+      id: existed.id,
+      email: existed.email,
+      full_name: existed.full_name,
+      phone: existed.phone,
+      avatar_url: existed.avatar_url,
       roles: existed.roles.map((role) => role.name),
+      created_at: existed.created_at,
+      updated_at: existed.updated_at,
     };
   }
 
