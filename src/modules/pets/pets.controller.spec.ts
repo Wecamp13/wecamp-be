@@ -19,12 +19,16 @@ import { PetEntity } from './entities/pet.entity.js';
 import { PetsController } from './pets.controller.js';
 import { PetsService } from './pets.service.js';
 
-describe('GET /api/pets', () => {
+describe('Pets API', () => {
   const secret = 'pets-endpoint-test-secret';
   const jwt = new JwtService({ secret });
   const find = vi.fn<(options: FindManyOptions<PetEntity>) => unknown>();
+  const findOneBy =
+    vi.fn<(where: { id: string; owner_user_id: string }) => unknown>();
+  const otherOwnerPetId = '6eba551c-073c-4fb5-96c1-7c124abd64cb';
+  const missingPetId = '082de563-f430-42e6-bae1-4155af2bce6c';
   const minimalPet = {
-    id: 'pet-1',
+    id: '88de8ff0-7bee-4e0c-a38d-534a163ea652',
     name: 'Luna',
     species: 'Cat',
     breed: null,
