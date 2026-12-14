@@ -18,7 +18,6 @@ export class PetsAccessExceptionFilter implements ExceptionFilter {
     const unauthorized = exception instanceof UnauthorizedException;
     const message = this.i18n.t(
       unauthorized ? 'errors.pets.unauthorized' : 'errors.pets.forbidden',
-      { lang: 'vi' },
     );
     const statusCode = exception.getStatus();
 
