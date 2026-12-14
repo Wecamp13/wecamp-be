@@ -19,16 +19,12 @@ import { PetEntity } from './entities/pet.entity.js';
 import { PetsController } from './pets.controller.js';
 import { PetsService } from './pets.service.js';
 
-describe('Pets API', () => {
+describe('GET /api/pets', () => {
   const secret = 'pets-endpoint-test-secret';
   const jwt = new JwtService({ secret });
   const find = vi.fn<(options: FindManyOptions<PetEntity>) => unknown>();
-  const findOneBy =
-    vi.fn<(where: { id: string; owner_user_id: string }) => unknown>();
-  const otherOwnerPetId = '6eba551c-073c-4fb5-96c1-7c124abd64cb';
-  const missingPetId = '082de563-f430-42e6-bae1-4155af2bce6c';
   const minimalPet = {
-    id: '88de8ff0-7bee-4e0c-a38d-534a163ea652',
+    id: 'pet-1',
     name: 'Luna',
     species: 'Cat',
     breed: null,
@@ -135,30 +131,44 @@ describe('Pets API', () => {
   });
 
   it('rejects missing and invalid tokens before querying pets', async () => {
-    const expected = {
+    await request(app.getHttpServer()).get('/api/pets').expect(401, {
       statusCode: 401,
-      message: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+      message: 'You are not signed in or your session is invalid.',
       error: 'Unauthorized',
-    };
-    await request(app.getHttpServer()).get('/api/pets').expect(401, expected);
+    });
     await request(app.getHttpServer())
       .get('/api/pets')
-      .set('Accept-Language', 'en')
+      .set('Accept-Language', 'vi')
       .auth('invalid-token', { type: 'bearer' })
-      .expect(401, expected);
+      .expect(401, {
+        statusCode: 401,
+        message: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+        error: 'Unauthorized',
+      });
     expect(find).not.toHaveBeenCalled();
   });
 
-  it.each([RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN])(
-    'rejects the %s role before querying pets',
-    async (role) => {
+  it.each([
+    {
+      role: RoleEnum.ADMIN,
+      language: 'vi',
+      message: 'Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng.',
+    },
+    {
+      role: RoleEnum.CLINIC_ADMIN,
+      language: 'en',
+      message: 'Only accounts with the CUSTOMER role can view the pet list.',
+    },
+  ])(
+    'rejects the $role role with a message in $language before querying pets',
+    async ({ role, language, message }) => {
       await request(app.getHttpServer())
         .get('/api/pets')
+        .set('Accept-Language', language)
         .auth(tokenFor('staff', role), { type: 'bearer' })
         .expect(403, {
           statusCode: 403,
-          message:
-            'Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng.',
+          message,
           error: 'Forbidden',
         });
       expect(find).not.toHaveBeenCalled();
