@@ -126,7 +126,7 @@ export class AuthService {
       email,
       password,
       confirm_password,
-      role: roleName,
+      // role: roleName,
       ...otherData
     } = registerDto;
 
