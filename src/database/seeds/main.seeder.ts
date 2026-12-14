@@ -3,6 +3,7 @@ import { Seeder } from 'typeorm-extension';
 
 import RoleSeeder from './role.seeder.js';
 import UserSeeder from './user.seeder.js';
+import PetSeeder from './pet.seed.js';
 
 export default class MainSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
@@ -10,6 +11,7 @@ export default class MainSeeder implements Seeder {
 
     await new RoleSeeder().run(dataSource);
     await new UserSeeder().run(dataSource);
+    await new PetSeeder().run(dataSource);
 
     console.log('[Seeder] Database seeding completed');
   }
