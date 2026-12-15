@@ -20,6 +20,8 @@
     "invalid_sort_order": "Invalid sort order"
   },
   "pets": {
+    "invalid_id": "The pet ID is invalid.",
+    "not_found": "Pet not found.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the CUSTOMER role can view the pet list."
   },
