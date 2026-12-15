@@ -37,3 +37,8 @@ export class PetListResponseDto extends OmitType(ApiResponseDto, ['data']) {
   @ApiProperty({ type: PetListItemDto, isArray: true })
   data!: PetListItemDto[];
 }
+
+export class PetDetailsResponseDto extends OmitType(ApiResponseDto, ['data']) {
+  @ApiProperty({ type: PetListItemDto })
+  data!: PetListItemDto;
+}

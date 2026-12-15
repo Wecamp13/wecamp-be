@@ -19,12 +19,16 @@ import { PetEntity } from './entities/pet.entity.js';
 import { PetsController } from './pets.controller.js';
 import { PetsService } from './pets.service.js';
 
-describe('GET /api/pets', () => {
+describe('Pets API', () => {
   const secret = 'pets-endpoint-test-secret';
   const jwt = new JwtService({ secret });
   const find = vi.fn<(options: FindManyOptions<PetEntity>) => unknown>();
+  const findOneBy =
+    vi.fn<(where: { id: string; owner_user_id: string }) => unknown>();
+  const otherOwnerPetId = '6eba551c-073c-4fb5-96c1-7c124abd64cb';
+  const missingPetId = '082de563-f430-42e6-bae1-4155af2bce6c';
   const minimalPet = {
-    id: 'pet-1',
+    id: '88de8ff0-7bee-4e0c-a38d-534a163ea652',
     name: 'Luna',
     species: 'Cat',
     breed: null,
@@ -36,7 +40,7 @@ describe('GET /api/pets', () => {
     avatar_url: null,
   };
   const completePet = {
-    id: 'pet-2',
+    id: 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf',
     name: 'Milo',
     species: 'Dog',
     breed: 'Beagle',
@@ -71,7 +75,10 @@ describe('GET /api/pets', () => {
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
-        { provide: getRepositoryToken(PetEntity), useValue: { find } },
+        {
+          provide: getRepositoryToken(PetEntity),
+          useValue: { find, findOneBy },
+        },
         {
           provide: 'REDIS_CLIENT',
           useValue: { get: vi.fn().mockResolvedValue(null) },
@@ -86,14 +93,20 @@ describe('GET /api/pets', () => {
   });
 
   beforeEach(() => {
+    const pets = [
+      { ...completePet, owner_user_id: 'alice' },
+      { ...minimalPet, owner_user_id: 'alice' },
+      { ...minimalPet, id: otherOwnerPetId, owner_user_id: 'bob' },
+    ];
+    findOneBy.mockReset();
+    findOneBy.mockImplementation(
+      ({ id, owner_user_id }) =>
+        pets.find(
+          (pet) => pet.id === id && pet.owner_user_id === owner_user_id,
+        ) ?? null,
+    );
     find.mockReset();
     find.mockImplementation(({ where }) => {
-      const pets = [
-        { ...completePet, owner_user_id: 'alice' },
-        { ...minimalPet, owner_user_id: 'alice' },
-        { ...minimalPet, id: 'pet-3', owner_user_id: 'bob' },
-      ];
-
       if (Array.isArray(where) || !where) {
         throw new Error('Expected a single owner filter');
       }
@@ -209,6 +222,110 @@ describe('GET /api/pets', () => {
         weight: { type: 'number', nullable: true },
         avatar_url: { type: 'string', nullable: true },
       },
+    });
+  });
+
+  describe('GET /api/pets/:id', () => {
+    it.each([{ ...completePet, weight: 12.4 }, minimalPet])(
+      'returns the single owned pet $name as a profile object',
+      async (pet) => {
+        await request(app.getHttpServer())
+          .get(`/api/pets/${pet.id}?owner_user_id=bob`)
+          .auth(tokenFor('alice'), { type: 'bearer' })
+          .expect(200, { code: 200, message: 'Success', data: pet });
+
+        expect(findOneBy).toHaveBeenCalledExactlyOnceWith({
+          id: pet.id,
+          owner_user_id: 'alice',
+        });
+      },
+    );
+
+    it.each([
+      ['en', 'The pet ID is invalid.'],
+      ['vi', 'ID thú cưng không hợp lệ.'],
+    ])(
+      'rejects malformed IDs in %s before querying the database',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get('/api/pets/invalid-id')
+          .set('Accept-Language', language)
+          .auth(tokenFor('alice'), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(findOneBy).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Pet not found.'],
+      ['vi', 'Không tìm thấy thú cưng.'],
+    ])(
+      'returns the same 404 in %s for missing and inaccessible pets',
+      async (language, message) => {
+        for (const id of [missingPetId, otherOwnerPetId]) {
+          await request(app.getHttpServer())
+            .get(`/api/pets/${id}`)
+            .set('Accept-Language', language)
+            .auth(tokenFor('alice'), { type: 'bearer' })
+            .expect(404, { statusCode: 404, message, error: 'Not Found' });
+        }
+
+        expect(findOneBy.mock.calls).toEqual([
+          [{ id: missingPetId, owner_user_id: 'alice' }],
+          [{ id: otherOwnerPetId, owner_user_id: 'alice' }],
+        ]);
+      },
+    );
+
+    it('rejects unauthenticated requests and staff before querying the database', async () => {
+      const path = `/api/pets/${completePet.id}`;
+      await request(app.getHttpServer()).get(path).expect(401);
+      await request(app.getHttpServer())
+        .get(path)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(403);
+      expect(findOneBy).not.toHaveBeenCalled();
+    });
+
+    it('documents the UUID parameter and a single profile object', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+
+      expect(document.paths['/api/pets/{id}']?.get).toMatchObject({
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'id',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': {
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/PetDetailsResponseDto' },
+              },
+            },
+          },
+          '400': {},
+          '401': {},
+          '403': {},
+          '404': {},
+        },
+      });
+      expect(document.components?.schemas?.PetDetailsResponseDto).toMatchObject(
+        {
+          properties: { data: { $ref: '#/components/schemas/PetListItemDto' } },
+        },
+      );
     });
   });
 });
