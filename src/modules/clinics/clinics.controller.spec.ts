@@ -1,0 +1,589 @@
+import { fileURLToPath } from 'node:url';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
+import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { ClinicsAuthReader } from './clinics-auth.reader.js';
+import { ClinicsController } from './clinics.controller.js';
+import { ClinicsService } from './clinics.service.js';
+import { ClinicEntity } from './entities/clinic.entity.js';
+
+describe('Clinics API', () => {
+  const secret = 'clinics-endpoint-test-secret';
+  const jwt = new JwtService({ secret });
+  const redisGet = vi.fn<(key: string) => Promise<string | null>>();
+  const sunrise = clinic({
+    id: 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10',
+    name: 'Sunrise Pet Clinic',
+    description: 'Full-service companion animal clinic',
+    phone: '0901234567',
+    email: 'hello@sunrisepet.example',
+    address: '18 Nguyen Hue, District 1',
+    city: 'Ho Chi Minh City',
+    latitude: '10.75',
+    longitude: '106.7',
+    logo_url: 'https://placehold.co/256x256/png?text=Sunrise',
+    is_active: true,
+    created_at: '2024-03-01T00:00:00.000Z',
+  });
+  const riverside = clinic({
+    id: '2d9e5b70-1c84-4a63-b7f2-6e0a9c3d5814',
+    name: 'Riverside Animal Care',
+    description: null,
+    phone: null,
+    email: null,
+    address: null,
+    city: 'Hue',
+    latitude: null,
+    longitude: null,
+    logo_url: null,
+    is_active: true,
+    created_at: '2024-01-01T00:00:00.000Z',
+  });
+  const closed = clinic({
+    id: '8c1e0a44-5b27-4d6e-9f31-0a7c2b8e4d55',
+    name: 'Closed Night Clinic',
+    description: null,
+    phone: null,
+    email: null,
+    address: null,
+    city: 'Hue',
+    latitude: '16.5',
+    longitude: '107.6',
+    logo_url: null,
+    is_active: false,
+    created_at: '2024-02-01T00:00:00.000Z',
+  });
+  const deleted = clinic({
+    id: '91aa6c30-77b4-4e18-8d2f-6b0e5a1c9347',
+    name: 'Deleted Clinic',
+    description: 'Removed from the directory',
+    phone: '0900000000',
+    email: 'gone@example.com',
+    address: '1 Le Loi',
+    city: 'Hue',
+    latitude: '16.4637',
+    longitude: '107.5909',
+    logo_url: 'https://example.com/deleted.png',
+    is_active: true,
+    created_at: '2023-12-01T00:00:00.000Z',
+    deleted_at: new Date('2024-04-01T00:00:00.000Z'),
+  });
+  const rows = [sunrise, riverside, closed, deleted];
+
+  interface RecordedQuery {
+    wheres: Array<{ sql: string; params?: Record<string, unknown> }>;
+    orderBy?: { field: string; direction: 'ASC' | 'DESC' };
+    skip?: number;
+    take?: number;
+    withDeleted: boolean;
+  }
+
+  const queries: RecordedQuery[] = [];
+  const createQueryBuilder = vi.fn(() => {
+    const query: RecordedQuery = { wheres: [], withDeleted: false };
+    queries.push(query);
+
+    const qb = {
+      andWhere(sql: string, params?: Record<string, unknown>) {
+        query.wheres.push(params ? { sql, params } : { sql });
+        return qb;
+      },
+      orderBy(field: string, direction: 'ASC' | 'DESC') {
+        query.orderBy = { field, direction };
+        return qb;
+      },
+      skip(value: number) {
+        query.skip = value;
+        return qb;
+      },
+      take(value: number) {
+        query.take = value;
+        return qb;
+      },
+      withDeleted() {
+        query.withDeleted = true;
+        return qb;
+      },
+      getMany() {
+        return Promise.resolve(applyQuery(query, false).items);
+      },
+      getManyAndCount() {
+        const result = applyQuery(query, true);
+        return Promise.resolve([result.items, result.total]);
+      },
+    };
+
+    return qb;
+  });
+
+  let app: INestApplication<App>;
+
+  const tokenFor = (
+    sub: string,
+    role = RoleEnum.CUSTOMER,
+    jti = `test-${sub}`,
+  ) =>
+    jwt.sign({
+      sub,
+      email: `${sub}@example.com`,
+      name: sub,
+      roles: [role],
+      jti,
+    });
+
+  beforeAll(async () => {
+    vi.stubEnv('JWT_SECRET', secret);
+    const module = await Test.createTestingModule({
+      imports: [
+        PassportModule.register({ defaultStrategy: 'jwt' }),
+        I18nModule.forRoot({
+          fallbackLanguage: 'en',
+          loaderOptions: {
+            path: fileURLToPath(new URL('../../../i18n', import.meta.url)),
+          },
+          resolvers: [AcceptLanguageResolver],
+        }),
+      ],
+      controllers: [ClinicsController],
+      providers: [
+        ClinicsService,
+        ClinicsAuthReader,
+        JwtStrategy,
+        { provide: JwtService, useValue: jwt },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+        {
+          provide: getRepositoryToken(ClinicEntity),
+          useValue: { createQueryBuilder },
+        },
+        {
+          provide: 'REDIS_CLIENT',
+          useValue: { get: redisGet },
+        },
+      ],
+    }).compile();
+
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+      }),
+    );
+    app.useGlobalInterceptors(new TransformInterceptor());
+    await app.init();
+  });
+
+  beforeEach(() => {
+    queries.length = 0;
+    createQueryBuilder.mockClear();
+    redisGet.mockReset();
+    redisGet.mockResolvedValue(null);
+  });
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await app?.close();
+  });
+
+  it('lets an anonymous caller list only active clinics and does not return 401', async () => {
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=1&limit=10')
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(sunrise), listed(riverside)],
+          meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+        },
+      });
+
+    expect(queries).toEqual([
+      expect.objectContaining({
+        wheres: [
+          { sql: 'clinic.is_active = :isActive', params: { isActive: true } },
+          { sql: 'clinic.deleted_at IS NULL' },
+        ],
+        orderBy: { field: 'clinic.created_at', direction: 'DESC' },
+        skip: 0,
+        take: 10,
+        withDeleted: false,
+      }),
+    ]);
+    expect(listed(sunrise)).not.toHaveProperty('deleted_at');
+    expect(listed(sunrise).latitude).toBe(10.75);
+  });
+
+  it('lets ADMIN see an inactive clinic while still hiding soft-deleted clinics', async () => {
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=1&limit=10')
+      .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(sunrise), listed(closed), listed(riverside)],
+          meta: { total: 3, page: 1, limit: 10, total_pages: 1 },
+        },
+      });
+
+    expect(queries[0]?.wheres).toEqual([{ sql: 'clinic.deleted_at IS NULL' }]);
+    expect(queries[0]?.wheres).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sql: 'clinic.is_active = :isActive' }),
+      ]),
+    );
+  });
+
+  it.each([RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN])(
+    'keeps a %s token on active clinics only',
+    async (role) => {
+      await request(app.getHttpServer())
+        .get('/api/clinics?page=1&limit=10')
+        .auth(tokenFor('staff', role), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listed(sunrise), listed(riverside)],
+            meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+
+      expect(queries.at(-1)?.wheres).toEqual([
+        { sql: 'clinic.is_active = :isActive', params: { isActive: true } },
+        { sql: 'clinic.deleted_at IS NULL' },
+      ]);
+    },
+  );
+
+  it('treats a missing, invalid, or revoked token as anonymous', async () => {
+    redisGet.mockImplementation(async (key: string) =>
+      key === 'blacklist:jti:revoked-admin' ? '1' : null,
+    );
+
+    for (const authorization of [
+      undefined,
+      'not-a-jwt',
+      tokenFor('admin', RoleEnum.ADMIN, 'revoked-admin'),
+    ]) {
+      const call = request(app.getHttpServer()).get(
+        '/api/clinics?page=1&limit=1',
+      );
+      const response = authorization
+        ? call.auth(authorization, { type: 'bearer' })
+        : call;
+
+      await response.expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(sunrise)],
+          meta: { total: 2, page: 1, limit: 1, total_pages: 2 },
+        },
+      });
+    }
+
+    expect(queries).toHaveLength(3);
+    expect(
+      queries.every((query) =>
+        query.wheres.some(
+          (where) => where.sql === 'clinic.is_active = :isActive',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('filters name and city with a partial case-insensitive match', async () => {
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=1&limit=10&name=RIVER')
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(riverside)],
+          meta: { total: 1, page: 1, limit: 10, total_pages: 1 },
+        },
+      });
+
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=1&limit=10&city=hue&sort_by=name&sort_order=ASC')
+      .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(closed), listed(riverside)],
+          meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+        },
+      });
+
+    expect(queries[0]?.wheres).toContainEqual({
+      sql: 'clinic.name ILIKE :name',
+      params: { name: '%RIVER%' },
+    });
+    expect(queries[1]).toMatchObject({
+      wheres: expect.arrayContaining([
+        { sql: 'clinic.city ILIKE :city', params: { city: '%hue%' } },
+      ]),
+      orderBy: { field: 'clinic.name', direction: 'ASC' },
+    });
+    expect(queries[1]?.wheres).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sql: 'clinic.is_active = :isActive' }),
+      ]),
+    );
+  });
+
+  it.each([
+    ['en', 'page=0&limit=10', 'Pagination or sort parameters are invalid.'],
+    ['vi', 'page=0&limit=10', 'Tham số phân trang hoặc sắp xếp không hợp lệ.'],
+    [
+      'en',
+      'page=1&limit=10&sort_order=SIDEWAYS',
+      'Pagination or sort parameters are invalid.',
+    ],
+    ['vi', 'page=1&limit=10&sort_by=email', 'Trường sắp xếp không hợp lệ'],
+    ['en', 'page=1&limit=10&sort_by=is_active', 'Invalid sort field'],
+  ])(
+    'rejects invalid pagination or sort in %s (%s) before querying clinics',
+    async (language, query, message) => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics?${query}`)
+        .set('Accept-Language', language)
+        .expect(400, {
+          statusCode: 400,
+          message,
+          error: 'Bad Request',
+        });
+
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns an empty page and an empty filter match with items: []', async () => {
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=2&limit=10')
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [],
+          meta: { total: 2, page: 2, limit: 10, total_pages: 1 },
+        },
+      });
+
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=1&limit=10&name=zzzz')
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [],
+          meta: { total: 0, page: 1, limit: 10, total_pages: 0 },
+        },
+      });
+  });
+
+  it('returns every active clinic when limit is -1', async () => {
+    await request(app.getHttpServer())
+      .get('/api/clinics?page=4&limit=-1')
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [listed(sunrise), listed(riverside)],
+          meta: { total: 2, page: 1, limit: -1, total_pages: 1 },
+        },
+      });
+
+    expect(queries[0]?.skip).toBeUndefined();
+    expect(queries[0]?.take).toBeUndefined();
+  });
+
+  it('documents the paginated envelope and a public 400 response', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().addBearerAuth().build(),
+    );
+
+    const operation = document.paths['/api/clinics']?.get;
+
+    expect(operation?.security).toBeUndefined();
+    expect(operation).toMatchObject({
+      summary: 'Lấy danh sách phòng khám',
+      responses: {
+        '200': {
+          description:
+            'Danh sách phòng khám có phân trang. Danh sách có thể rỗng.',
+        },
+        '400': {
+          description: 'Tham số phân trang hoặc sắp xếp không hợp lệ.',
+        },
+      },
+    });
+    expect(document.components?.schemas?.ClinicListResponseDto).toMatchObject({
+      properties: {
+        data: { $ref: '#/components/schemas/ClinicListDataDto' },
+      },
+    });
+    expect(document.components?.schemas?.ClinicListDataDto).toMatchObject({
+      properties: {
+        items: {
+          type: 'array',
+          items: { $ref: '#/components/schemas/ClinicListItemDto' },
+        },
+        meta: { $ref: '#/components/schemas/ClinicListMetaDto' },
+      },
+    });
+    expect(document.components?.schemas?.ClinicListItemDto).toMatchObject({
+      required: Object.keys(listed(riverside)),
+      properties: {
+        latitude: { type: 'number', nullable: true },
+        longitude: { type: 'number', nullable: true },
+        is_active: { type: 'boolean' },
+        created_at: { type: 'string', format: 'date-time' },
+        updated_at: { type: 'string', format: 'date-time' },
+      },
+    });
+  });
+
+  function applyQuery(query: RecordedQuery, paginate: boolean) {
+    let items = rows.filter(
+      (item) => query.withDeleted || item.deleted_at == null,
+    );
+
+    for (const where of query.wheres) {
+      if (where.sql === 'clinic.is_active = :isActive') {
+        items = items.filter(
+          (item) => item.is_active === where.params?.isActive,
+        );
+      } else if (where.sql === 'clinic.deleted_at IS NULL') {
+        items = items.filter((item) => item.deleted_at == null);
+      } else if (where.sql === 'clinic.name ILIKE :name') {
+        const needle = likeNeedle(where.params?.name);
+        items = items.filter((item) =>
+          item.name.toLowerCase().includes(needle),
+        );
+      } else if (where.sql === 'clinic.city ILIKE :city') {
+        const needle = likeNeedle(where.params?.city);
+        items = items.filter((item) =>
+          (item.city ?? '').toLowerCase().includes(needle),
+        );
+      } else {
+        throw new Error(`Unexpected clinic filter: ${where.sql}`);
+      }
+    }
+
+    if (query.orderBy) {
+      const field = query.orderBy.field.replace('clinic.', '') as
+        'name' | 'city' | 'created_at';
+      const direction = query.orderBy.direction === 'ASC' ? 1 : -1;
+      items = [...items].sort(
+        (left, right) => compareClinic(left, right, field) * direction,
+      );
+    }
+
+    const total = items.length;
+    if (
+      paginate &&
+      query.skip !== undefined &&
+      query.take !== undefined &&
+      query.take >= 0
+    ) {
+      items = items.slice(query.skip, query.skip + query.take);
+    }
+
+    return { items, total };
+  }
+});
+
+function clinic(values: {
+  id: string;
+  name: string;
+  description: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  city: string | null;
+  latitude: string | null;
+  longitude: string | null;
+  logo_url: string | null;
+  is_active: boolean;
+  created_at: string;
+  deleted_at?: Date | null;
+}): ClinicEntity {
+  return {
+    ...values,
+    created_at: new Date(values.created_at),
+    updated_at: new Date(values.created_at),
+    deleted_at: values.deleted_at ?? null,
+  } as ClinicEntity;
+}
+
+function likeNeedle(value: unknown): string {
+  return typeof value === 'string'
+    ? value.replaceAll('%', '').toLowerCase()
+    : '';
+}
+
+function compareClinic(
+  left: ClinicEntity,
+  right: ClinicEntity,
+  field: 'name' | 'city' | 'created_at',
+): number {
+  const a = sortValue(left, field);
+  const b = sortValue(right, field);
+  if (a === b) {
+    return 0;
+  }
+  if (a === null || b === null) {
+    return a === null ? 1 : -1;
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a - b;
+  }
+  return String(a).localeCompare(String(b));
+}
+
+function sortValue(
+  item: ClinicEntity,
+  field: 'name' | 'city' | 'created_at',
+): string | number | null {
+  const value = item[field];
+  if (value == null) {
+    return null;
+  }
+  return value instanceof Date ? value.getTime() : value;
+}
+
+function listed(item: ClinicEntity) {
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description ?? null,
+    phone: item.phone ?? null,
+    email: item.email ?? null,
+    address: item.address ?? null,
+    city: item.city ?? null,
+    latitude: item.latitude === null ? null : Number(item.latitude),
+    longitude: item.longitude === null ? null : Number(item.longitude),
+    logo_url: item.logo_url ?? null,
+    is_active: item.is_active,
+    created_at: new Date(item.created_at).toISOString(),
+    updated_at: new Date(item.updated_at).toISOString(),
+  };
+}
