@@ -36,3 +36,10 @@ export class ClinicServiceListResponseDto extends OmitType(ApiResponseDto, [
   @ApiProperty({ type: ClinicServiceResponseDto, isArray: true })
   data!: ClinicServiceResponseDto[];
 }
+
+export class ClinicServiceDetailsResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: ClinicServiceResponseDto })
+  data!: ClinicServiceResponseDto;
+}
