@@ -38,6 +38,7 @@
     "not_found": "Clinic not found.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the ADMIN role can create a clinic.",
+    "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
     "invalid_name": "Clinic name must be a non-empty string.",
     "invalid_description": "Clinic description must be a string.",
     "invalid_phone": "Clinic phone must be a string.",

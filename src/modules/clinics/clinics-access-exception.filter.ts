@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { I18nService } from 'nestjs-i18n';
 
 type ClinicsHttpException =
@@ -33,16 +33,23 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
       host,
       exception.getStatus(),
       this.i18n.t(
-        unauthorized
-          ? 'errors.clinics.unauthorized'
-          : 'errors.clinics.forbidden',
+        unauthorized ? 'errors.clinics.unauthorized' : this.forbiddenKey(host),
       ),
       unauthorized ? 'Unauthorized' : 'Forbidden',
     );
   }
 
-  // Create-body failures stay on this POST filter. The controller query filter
-  // replaces every non-string 400 with the pagination message.
+  // Create stays on the original key. PATCH must not reuse the create wording.
+  private forbiddenKey(host: ArgumentsHost): string {
+    const method = host.switchToHttp().getRequest<Request>().method;
+
+    return method === 'PATCH'
+      ? 'errors.clinics.forbidden_update'
+      : 'errors.clinics.forbidden';
+  }
+
+  // Body failures on POST and PATCH stay on this filter. The controller query
+  // filter replaces every non-string 400 with the pagination message.
   private validationMessage(exception: BadRequestException): string {
     const body = exception.getResponse();
     const message =
