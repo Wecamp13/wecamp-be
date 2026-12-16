@@ -26,9 +26,11 @@
     "forbidden": "Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng."
   },
   "clinics": {
+    "invalid_id": "ID phòng khám không hợp lệ.",
     "invalid_query": "Tham số phân trang hoặc sắp xếp không hợp lệ.",
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
-    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
+    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ",
+    "not_found": "Không tìm thấy phòng khám."
   },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
