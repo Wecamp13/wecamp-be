@@ -23,7 +23,9 @@
     "invalid_id": "The pet ID is invalid.",
     "not_found": "Pet not found.",
     "unauthorized": "You are not signed in or your session is invalid.",
-    "forbidden": "Only accounts with the CUSTOMER role can view the pet list."
+    "forbidden": "You do not have permission to view pets.",
+    "invalid_query": "Invalid query parameter: {field}.",
+    "owner_filter": "Only ADMIN can filter pets by owner."
   },
   "clinics": {
     "invalid_id": "The clinic ID is invalid.",
