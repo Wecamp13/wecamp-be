@@ -123,6 +123,25 @@ describe.skipIf(!hasTestDatabase)(
           seededRows.some((service) => service.clinic_id === clinicCId),
         ).toBe(false);
 
+        const clinicAActiveServices = await dataSource
+          .getRepository(ClinicServiceEntity)
+          .find({ where: { clinic_id: clinicAId, is_active: true } });
+        const clinicBActiveServices = await dataSource
+          .getRepository(ClinicServiceEntity)
+          .find({ where: { clinic_id: clinicBId, is_active: true } });
+        const clinicCActiveServices = await dataSource
+          .getRepository(ClinicServiceEntity)
+          .find({ where: { clinic_id: clinicCId, is_active: true } });
+
+        expect(clinicAActiveServices).toHaveLength(2);
+        expect(
+          clinicAActiveServices.every(
+            (service) => service.clinic_id === clinicAId && service.is_active,
+          ),
+        ).toBe(true);
+        expect(clinicBActiveServices).toHaveLength(2);
+        expect(clinicCActiveServices).toEqual([]);
+
         await expect(
           queryRunner.query(
             `INSERT INTO "clinic_services"

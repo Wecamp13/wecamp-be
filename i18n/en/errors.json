@@ -25,6 +25,10 @@
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the CUSTOMER role can view the pet list."
   },
+  "clinic_services": {
+    "invalid_id": "The clinic ID is invalid.",
+    "clinic_not_found": "Clinic not found."
+  },
   "profile": {
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",
