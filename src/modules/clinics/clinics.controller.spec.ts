@@ -476,8 +476,18 @@ describe('Clinics API', () => {
     expect(document.components?.schemas?.ClinicListItemDto).toMatchObject({
       required: Object.keys(listed(riverside)),
       properties: {
-        latitude: { type: 'number', nullable: true },
-        longitude: { type: 'number', nullable: true },
+        description: {
+          example:
+            'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
+        },
+        address: { example: '18 Nguyen Hue, District 1' },
+        latitude: { type: 'number', nullable: true, minimum: -90, maximum: 90 },
+        longitude: {
+          type: 'number',
+          nullable: true,
+          minimum: -180,
+          maximum: 180,
+        },
         is_active: { type: 'boolean' },
         created_at: { type: 'string', format: 'date-time' },
         updated_at: { type: 'string', format: 'date-time' },
@@ -960,6 +970,83 @@ describe('Clinics API', () => {
     );
 
     it.each([
+      ['latitude', 90.1, 'en', 'Clinic latitude must be between -90 and 90.'],
+      [
+        'latitude',
+        90.1,
+        'vi',
+        'Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.',
+      ],
+      ['latitude', -90.1, 'en', 'Clinic latitude must be between -90 and 90.'],
+      [
+        'latitude',
+        -90.1,
+        'vi',
+        'Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.',
+      ],
+      [
+        'longitude',
+        180.1,
+        'en',
+        'Clinic longitude must be between -180 and 180.',
+      ],
+      [
+        'longitude',
+        180.1,
+        'vi',
+        'Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.',
+      ],
+      [
+        'longitude',
+        -180.1,
+        'en',
+        'Clinic longitude must be between -180 and 180.',
+      ],
+      [
+        'longitude',
+        -180.1,
+        'vi',
+        'Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.',
+      ],
+    ])(
+      'rejects out-of-range %s %s in %s and does not save',
+      async (field, value, language, message) => {
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ name: 'Sunrise Pet Clinic', [field]: value })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [90, -180],
+      [-90, 180],
+    ])('accepts boundary coordinates %s, %s', async (latitude, longitude) => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ name: 'Sunrise Pet Clinic', latitude, longitude })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic({ latitude, longitude }),
+        });
+
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        latitude: String(latitude),
+        longitude: String(longitude),
+      });
+    });
+
+    it.each([
       ['en', 'You are not signed in or your session is invalid.'],
       ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
     ])('rejects a missing token in %s', async (language, message) => {
@@ -1045,6 +1132,19 @@ describe('Clinics API', () => {
           },
         },
       });
+      const createSchema = document.components?.schemas?.CreateClinicDto;
+      expect(createSchema && 'properties' in createSchema).toBe(true);
+      if (createSchema && 'properties' in createSchema) {
+        expect(createSchema.properties).toMatchObject({
+          description: {
+            example:
+              'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
+          },
+          address: { example: '18 Nguyen Hue, District 1' },
+          latitude: { minimum: -90, maximum: 90 },
+          longitude: { minimum: -180, maximum: 180 },
+        });
+      }
     });
   });
 
@@ -1139,6 +1239,85 @@ describe('Clinics API', () => {
         expect(createQueryBuilder).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      ['latitude', 90.1, 'en', 'Clinic latitude must be between -90 and 90.'],
+      [
+        'latitude',
+        90.1,
+        'vi',
+        'Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.',
+      ],
+      ['latitude', -90.1, 'en', 'Clinic latitude must be between -90 and 90.'],
+      [
+        'latitude',
+        -90.1,
+        'vi',
+        'Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.',
+      ],
+      [
+        'longitude',
+        180.1,
+        'en',
+        'Clinic longitude must be between -180 and 180.',
+      ],
+      [
+        'longitude',
+        180.1,
+        'vi',
+        'Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.',
+      ],
+      [
+        'longitude',
+        -180.1,
+        'en',
+        'Clinic longitude must be between -180 and 180.',
+      ],
+      [
+        'longitude',
+        -180.1,
+        'vi',
+        'Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.',
+      ],
+    ])(
+      'rejects out-of-range %s %s in %s and does not save',
+      async (field, value, language, message) => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${sunrise.id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ [field]: value })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [90, -180],
+      [-90, 180],
+    ])('accepts boundary coordinates %s, %s', async (latitude, longitude) => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ latitude, longitude })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: { ...listed(sunrise), latitude, longitude },
+        });
+
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        latitude: String(latitude),
+        longitude: String(longitude),
+        is_active: true,
+      });
+    });
 
     it.each([
       ['en', 'The clinic ID is invalid.'],
@@ -1303,6 +1482,15 @@ describe('Clinics API', () => {
       expect(updateSchema && 'properties' in updateSchema).toBe(true);
       if (updateSchema && 'properties' in updateSchema) {
         expect(updateSchema.properties).not.toHaveProperty('is_active');
+        expect(updateSchema.properties).toMatchObject({
+          description: {
+            example:
+              'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
+          },
+          address: { example: '18 Nguyen Hue, District 1' },
+          latitude: { minimum: -90, maximum: 90 },
+          longitude: { minimum: -180, maximum: 180 },
+        });
       }
     });
   });
