@@ -22,6 +22,8 @@
     "invalid_sort_order": "Invalid sort order"
   },
   "pets": {
+    "update_forbidden": "You do not have permission to update pets.",
+    "empty_update": "Provide at least one field to update.",
     "invalid_id": "The pet ID is invalid.",
     "not_found": "Pet not found.",
     "registration_forbidden": "Only accounts with the CUSTOMER role can register a pet.",

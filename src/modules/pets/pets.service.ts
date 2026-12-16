@@ -22,6 +22,7 @@ import type {
   PetDetailsDto,
 } from './dto/pet-list-item.dto.js';
 import type { QueryPetDto } from './dto/query-pet.dto.js';
+import type { UpdatePetDto } from './dto/update-pet.dto.js';
 import { PetEntity } from './entities/pet.entity.js';
 import { PetSpecies } from './enums/pet-species.enum.js';
 
@@ -91,6 +92,64 @@ export class PetsService {
     });
 
     return { qb, isAdmin: false };
+  }
+
+  async update(
+    id: string,
+    viewer: Viewer,
+    dto: UpdatePetDto,
+  ): Promise<PetListItemDto> {
+    const changes: Partial<PetEntity> = {};
+    if (dto.name !== undefined) changes.name = dto.name;
+    if (dto.species !== undefined) {
+      changes.species =
+        dto.species === PetSpecies.OTHER ? dto.species_other! : dto.species;
+    }
+    if (dto.breed !== undefined) changes.breed = dto.breed;
+    if (dto.gender !== undefined) changes.gender = dto.gender;
+    if (dto.date_of_birth !== undefined)
+      changes.date_of_birth = dto.date_of_birth;
+    if (dto.weight !== undefined)
+      changes.weight = dto.weight?.toString() ?? null;
+    if (dto.color !== undefined) changes.color = dto.color;
+    if (dto.notes !== undefined) changes.notes = dto.notes;
+    if (!Object.keys(changes).length && dto.avatar_file_id === undefined) {
+      throw new BadRequestException(this.i18n.t('errors.pets.empty_update'));
+    }
+
+    const { qb, isAdmin } = this.visiblePets(viewer);
+    if (!(await qb.andWhere('pet.id = :id', { id }).getExists())) {
+      throw new NotFoundException(this.i18n.t('errors.pets.not_found'));
+    }
+    if (dto.avatar_file_id !== undefined) {
+      changes.avatar_url =
+        dto.avatar_file_id === null
+          ? null
+          : await this.media.validateImageReference(
+              dto.avatar_file_id,
+              MediaPurpose.AVATAR_PET,
+            );
+    }
+
+    // Recheck access at write time in case the pet changed during image lookup.
+    const update = this.pets
+      .createQueryBuilder()
+      .update(PetEntity)
+      .set(changes)
+      .where('id = :id', { id })
+      .andWhere('deleted_at IS NULL');
+    if (!isAdmin) {
+      update.andWhere('owner_user_id = :viewerId', { viewerId: viewer.sub });
+    }
+    // Raw PostgreSQL dates must stay calendar dates, without timezone conversion.
+    const result = await update
+      .returning(
+        'id, name, species, breed, gender, date_of_birth::text AS date_of_birth, weight, color, notes, avatar_url',
+      )
+      .execute();
+    const [pet] = result.raw as PetEntity[];
+    if (!pet) throw new NotFoundException(this.i18n.t('errors.pets.not_found'));
+    return this.toPetProfile(pet);
   }
 
   async findAll(
