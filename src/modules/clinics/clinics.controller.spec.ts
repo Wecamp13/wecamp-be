@@ -119,6 +119,9 @@ describe('Clinics API', () => {
       getMany() {
         return Promise.resolve(applyQuery(query, false).items);
       },
+      getOne() {
+        return Promise.resolve(applyQuery(query, false).items[0] ?? null);
+      },
       getManyAndCount() {
         const result = applyQuery(query, true);
         return Promise.resolve([result.items, result.total]);
@@ -461,6 +464,263 @@ describe('Clinics API', () => {
     });
   });
 
+  describe('GET /api/clinics/:id', () => {
+    const unknownId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const notFound = (message: string) => ({
+      statusCode: 404,
+      message,
+      error: 'Not Found',
+    });
+
+    it('returns a visible active clinic to an anonymous caller', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}`)
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: listed(sunrise),
+        });
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${riverside.id}`)
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: listed(riverside),
+        });
+
+      expect(listed(sunrise)).not.toHaveProperty('deleted_at');
+      expect(listed(sunrise).latitude).toBe(10.75);
+      expect(listed(riverside).latitude).toBeNull();
+      expect(listed(riverside).description).toBeNull();
+      expect(queries).toEqual([
+        expect.objectContaining({
+          wheres: [
+            { sql: 'clinic.id = :id', params: { id: sunrise.id } },
+            {
+              sql: 'clinic.is_active = :isActive',
+              params: { isActive: true },
+            },
+            { sql: 'clinic.deleted_at IS NULL' },
+          ],
+          withDeleted: false,
+        }),
+        expect.objectContaining({
+          wheres: [
+            { sql: 'clinic.id = :id', params: { id: riverside.id } },
+            {
+              sql: 'clinic.is_active = :isActive',
+              params: { isActive: true },
+            },
+            { sql: 'clinic.deleted_at IS NULL' },
+          ],
+          withDeleted: false,
+        }),
+      ]);
+    });
+
+    it('returns an inactive clinic to ADMIN', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${closed.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: listed(closed),
+        });
+
+      expect(queries[0]?.wheres).toEqual([
+        { sql: 'clinic.id = :id', params: { id: closed.id } },
+        { sql: 'clinic.deleted_at IS NULL' },
+      ]);
+    });
+
+    it.each([
+      ['anonymous', undefined, undefined],
+      ['CUSTOMER', 'customer', RoleEnum.CUSTOMER],
+      ['CLINIC_ADMIN', 'staff', RoleEnum.CLINIC_ADMIN],
+    ] as const)(
+      'hides an inactive clinic from %s',
+      async (_label, subject, role) => {
+        const call = request(app.getHttpServer()).get(
+          `/api/clinics/${closed.id}`,
+        );
+        const response =
+          subject && role
+            ? call.auth(tokenFor(subject, role), { type: 'bearer' })
+            : call;
+
+        await response.expect(404, notFound('Clinic not found.'));
+
+        expect(queries.at(-1)?.wheres).toEqual([
+          { sql: 'clinic.id = :id', params: { id: closed.id } },
+          {
+            sql: 'clinic.is_active = :isActive',
+            params: { isActive: true },
+          },
+          { sql: 'clinic.deleted_at IS NULL' },
+        ]);
+      },
+    );
+
+    it.each([
+      ['anonymous', undefined, undefined],
+      ['ADMIN', 'admin', RoleEnum.ADMIN],
+      ['CUSTOMER', 'customer', RoleEnum.CUSTOMER],
+      ['CLINIC_ADMIN', 'staff', RoleEnum.CLINIC_ADMIN],
+    ] as const)(
+      'hides a soft-deleted clinic from %s',
+      async (_label, subject, role) => {
+        const call = request(app.getHttpServer()).get(
+          `/api/clinics/${deleted.id}`,
+        );
+        const response =
+          subject && role
+            ? call.auth(tokenFor(subject, role), { type: 'bearer' })
+            : call;
+
+        await response.expect(404, notFound('Clinic not found.'));
+
+        expect(queries.at(-1)?.wheres).toContainEqual({
+          sql: 'clinic.deleted_at IS NULL',
+        });
+        if (role === RoleEnum.ADMIN) {
+          expect(queries.at(-1)?.wheres).not.toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ sql: 'clinic.is_active = :isActive' }),
+            ]),
+          );
+        }
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s for an unknown clinic id',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/${unknownId}`)
+          .set('Accept-Language', language)
+          .expect(404, notFound(message));
+
+        expect(createQueryBuilder).toHaveBeenCalledOnce();
+      },
+    );
+
+    it.each([
+      ['en', 'The clinic ID is invalid.'],
+      ['vi', 'ID phòng khám không hợp lệ.'],
+    ])(
+      'rejects a non-UUID id in %s before querying clinics',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get('/api/clinics/not-a-uuid')
+          .set('Accept-Language', language)
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it('treats a missing, invalid, expired, or revoked token as anonymous', async () => {
+      redisGet.mockImplementation(async (key: string) =>
+        key === 'blacklist:jti:revoked-admin' ? '1' : null,
+      );
+      const expiredAdmin = jwt.sign({
+        sub: 'admin',
+        email: 'admin@example.com',
+        name: 'admin',
+        roles: [RoleEnum.ADMIN],
+        jti: 'expired-admin',
+        exp: Math.floor(Date.now() / 1000) - 60,
+      });
+
+      for (const authorization of [
+        undefined,
+        'not-a-jwt',
+        expiredAdmin,
+        tokenFor('admin', RoleEnum.ADMIN, 'revoked-admin'),
+      ]) {
+        const visible = request(app.getHttpServer()).get(
+          `/api/clinics/${sunrise.id}`,
+        );
+        const visibleResponse = authorization
+          ? visible.auth(authorization, { type: 'bearer' })
+          : visible;
+
+        await visibleResponse.expect(200, {
+          code: 200,
+          message: 'Success',
+          data: listed(sunrise),
+        });
+
+        const hidden = request(app.getHttpServer()).get(
+          `/api/clinics/${closed.id}`,
+        );
+        const hiddenResponse = authorization
+          ? hidden.auth(authorization, { type: 'bearer' })
+          : hidden;
+
+        await hiddenResponse.expect(404, notFound('Clinic not found.'));
+      }
+
+      expect(queries).toHaveLength(8);
+      expect(
+        queries.every((query) =>
+          query.wheres.some(
+            (where) => where.sql === 'clinic.is_active = :isActive',
+          ),
+        ),
+      ).toBe(true);
+    });
+
+    it('documents a public clinic object with 200, 400, and 404', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics/{id}']?.get;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toBeUndefined();
+      expect(operation).toMatchObject({
+        summary: 'Xem chi tiết phòng khám',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'id',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': {
+            description: 'Chi tiết phòng khám.',
+          },
+          '400': {
+            description: 'ID phòng khám không hợp lệ.',
+          },
+          '404': {
+            description: 'Không tìm thấy phòng khám.',
+          },
+        },
+      });
+      expect(
+        document.components?.schemas?.ClinicDetailsResponseDto,
+      ).toMatchObject({
+        properties: {
+          data: { $ref: '#/components/schemas/ClinicListItemDto' },
+        },
+      });
+    });
+  });
+
   function applyQuery(query: RecordedQuery, paginate: boolean) {
     let items = rows.filter(
       (item) => query.withDeleted || item.deleted_at == null,
@@ -473,6 +733,8 @@ describe('Clinics API', () => {
         );
       } else if (where.sql === 'clinic.deleted_at IS NULL') {
         items = items.filter((item) => item.deleted_at == null);
+      } else if (where.sql === 'clinic.id = :id') {
+        items = items.filter((item) => item.id === where.params?.id);
       } else if (where.sql === 'clinic.name ILIKE :name') {
         const needle = likeNeedle(where.params?.name);
         items = items.filter((item) =>

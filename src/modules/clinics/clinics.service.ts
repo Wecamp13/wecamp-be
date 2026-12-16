@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import type { Repository } from 'typeorm';
@@ -88,6 +92,32 @@ export class ClinicsService {
         total_pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async findOne(
+    id: string,
+    user?: AuthenticatedUser,
+  ): Promise<ClinicListItemDto> {
+    const includeInactive = user?.roles?.includes(RoleEnum.ADMIN) === true;
+    const qb = this.clinics.createQueryBuilder('clinic');
+
+    qb.andWhere('clinic.id = :id', { id });
+
+    // Anonymous, CUSTOMER, and CLINIC_ADMIN callers only see active clinics.
+    if (!includeInactive) {
+      qb.andWhere('clinic.is_active = :isActive', { isActive: true });
+    }
+
+    // Soft-deleted rows stay hidden for every role, including ADMIN.
+    qb.andWhere('clinic.deleted_at IS NULL');
+
+    const clinic = await qb.getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    return this.toListItem(clinic);
   }
 
   private toListItem(clinic: ClinicEntity): ClinicListItemDto {
