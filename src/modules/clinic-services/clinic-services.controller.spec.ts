@@ -23,11 +23,14 @@ describe('Clinic services API', () => {
   const secret = 'clinic-services-endpoint-test-secret';
   const jwt = new JwtService({ secret });
   const findClinic = vi.fn<(where: { id: string }) => unknown>();
-  const findServices =
-    vi.fn<(options: FindManyOptions<ClinicServiceEntity>) => unknown>();
+  const findServices = vi.fn<
+    (
+      options: FindManyOptions<ClinicServiceEntity>,
+    ) => Promise<[ClinicServiceEntity[], number]>
+  >();
   const clinicId = '10000000-0000-4000-8000-000000000001';
   const otherClinicId = '10000000-0000-4000-8000-000000000002';
-  const clinicService = {
+  const clinicService = Object.assign(new ClinicServiceEntity(), {
     id: '20000000-0000-4000-8000-000000000001',
     clinic_id: clinicId,
     name: 'Consultation',
@@ -37,17 +40,17 @@ describe('Clinic services API', () => {
     is_active: true,
     created_at: new Date('2026-01-01T00:00:00.000Z'),
     updated_at: new Date('2026-01-02T00:00:00.000Z'),
-  };
-  const inactiveService = {
+  });
+  const inactiveService = Object.assign(new ClinicServiceEntity(), {
     ...clinicService,
     id: '20000000-0000-4000-8000-000000000002',
     is_active: false,
-  };
-  const otherClinicService = {
+  });
+  const otherClinicService = Object.assign(new ClinicServiceEntity(), {
     ...clinicService,
     id: '20000000-0000-4000-8000-000000000003',
     clinic_id: otherClinicId,
-  };
+  });
   let app: INestApplication<App>;
 
   const token = () =>
@@ -78,7 +81,7 @@ describe('Clinic services API', () => {
         },
         {
           provide: getRepositoryToken(ClinicServiceEntity),
-          useValue: { find: findServices },
+          useValue: { findAndCount: findServices },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -100,16 +103,17 @@ describe('Clinic services API', () => {
       [clinicId, otherClinicId].includes(id) ? { id } : null,
     );
     findServices.mockReset();
-    findServices.mockImplementation(({ where }) => {
+    findServices.mockImplementation(async ({ where }) => {
       if (Array.isArray(where) || !where) {
         throw new Error('Expected clinic and active filters');
       }
 
-      return [clinicService, inactiveService, otherClinicService].filter(
+      const items = [clinicService, inactiveService, otherClinicService].filter(
         (service) =>
           service.clinic_id === where.clinic_id &&
           service.is_active === where.is_active,
       );
+      return [items, items.length];
     });
   });
 
@@ -125,30 +129,92 @@ describe('Clinic services API', () => {
       .expect(200, {
         code: 200,
         message: 'Success',
-        data: [
-          {
-            ...clinicService,
-            price: 50,
-            created_at: clinicService.created_at.toISOString(),
-            updated_at: clinicService.updated_at.toISOString(),
-          },
-        ],
+        data: {
+          items: [
+            {
+              id: clinicService.id,
+              clinic_id: clinicService.clinic_id,
+              name: clinicService.name,
+              description: clinicService.description,
+              price: 50,
+              duration_minutes: clinicService.duration_minutes,
+              is_active: clinicService.is_active,
+              created_at: clinicService.created_at.toISOString(),
+              updated_at: clinicService.updated_at.toISOString(),
+            },
+          ],
+          meta: { page: 1, limit: 10, total: 1, total_pages: 1 },
+        },
       });
 
     expect(findClinic).toHaveBeenCalledExactlyOnceWith({ id: clinicId });
     expect(findServices).toHaveBeenCalledExactlyOnceWith({
       where: { clinic_id: clinicId, is_active: true },
       order: { created_at: 'ASC', id: 'ASC' },
+      skip: 0,
+      take: 10,
     });
   });
 
-  it('returns an empty array when a clinic has no active services', async () => {
-    findServices.mockResolvedValue([]);
+  it('returns an empty page when a clinic has no active services', async () => {
+    findServices.mockResolvedValue([[], 0]);
 
     await request(app.getHttpServer())
       .get(`/api/clinics/${clinicId}/services`)
       .auth(token(), { type: 'bearer' })
-      .expect(200, { code: 200, message: 'Success', data: [] });
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [],
+          meta: { page: 1, limit: 10, total: 0, total_pages: 0 },
+        },
+      });
+  });
+
+  it('returns the requested page and pagination metadata', async () => {
+    findServices.mockResolvedValue([[clinicService], 21]);
+
+    await request(app.getHttpServer())
+      .get(`/api/clinics/${clinicId}/services?page=2&limit=10`)
+      .auth(token(), { type: 'bearer' })
+      .expect(200, {
+        code: 200,
+        message: 'Success',
+        data: {
+          items: [
+            {
+              id: clinicService.id,
+              clinic_id: clinicService.clinic_id,
+              name: clinicService.name,
+              description: clinicService.description,
+              price: 50,
+              duration_minutes: clinicService.duration_minutes,
+              is_active: clinicService.is_active,
+              created_at: clinicService.created_at.toISOString(),
+              updated_at: clinicService.updated_at.toISOString(),
+            },
+          ],
+          meta: { page: 2, limit: 10, total: 21, total_pages: 3 },
+        },
+      });
+
+    expect(findServices).toHaveBeenCalledExactlyOnceWith({
+      where: { clinic_id: clinicId, is_active: true },
+      order: { created_at: 'ASC', id: 'ASC' },
+      skip: 10,
+      take: 10,
+    });
+  });
+
+  it('rejects invalid pagination query values', async () => {
+    await request(app.getHttpServer())
+      .get(`/api/clinics/${clinicId}/services?page=0&limit=101`)
+      .auth(token(), { type: 'bearer' })
+      .expect(400);
+
+    expect(findClinic).not.toHaveBeenCalled();
+    expect(findServices).not.toHaveBeenCalled();
   });
 
   it('rejects malformed UUIDs before querying either repository', async () => {
@@ -205,6 +271,16 @@ describe('Clinic services API', () => {
           name: 'clinicId',
           required: true,
           schema: { type: 'string', format: 'uuid' },
+        }),
+        expect.objectContaining({
+          in: 'query',
+          name: 'page',
+          required: false,
+        }),
+        expect.objectContaining({
+          in: 'query',
+          name: 'limit',
+          required: false,
         }),
       ]),
       responses: {

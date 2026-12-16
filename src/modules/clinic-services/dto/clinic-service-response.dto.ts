@@ -30,9 +30,31 @@ export class ClinicServiceResponseDto {
   updated_at!: Date;
 }
 
+export class ClinicServiceListMetaDto {
+  @ApiProperty({ example: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 10 })
+  limit!: number;
+
+  @ApiProperty({ example: 42 })
+  total!: number;
+
+  @ApiProperty({ example: 5 })
+  total_pages!: number;
+}
+
+export class ClinicServiceListDataDto {
+  @ApiProperty({ type: ClinicServiceResponseDto, isArray: true })
+  items!: ClinicServiceResponseDto[];
+
+  @ApiProperty({ type: ClinicServiceListMetaDto })
+  meta!: ClinicServiceListMetaDto;
+}
+
 export class ClinicServiceListResponseDto extends OmitType(ApiResponseDto, [
   'data',
 ]) {
-  @ApiProperty({ type: ClinicServiceResponseDto, isArray: true })
-  data!: ClinicServiceResponseDto[];
+  @ApiProperty({ type: ClinicServiceListDataDto })
+  data!: ClinicServiceListDataDto;
 }
