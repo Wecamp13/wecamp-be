@@ -4,7 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { I18nService } from 'nestjs-i18n';
 
 @Catch(UnauthorizedException, ForbiddenException)
@@ -16,8 +16,13 @@ export class PetsAccessExceptionFilter implements ExceptionFilter {
     host: ArgumentsHost,
   ): void {
     const unauthorized = exception instanceof UnauthorizedException;
+    const isRegistration =
+      host.switchToHttp().getRequest<Request>().method === 'POST';
+    const forbiddenKey = isRegistration
+      ? 'errors.pets.registration_forbidden'
+      : 'errors.pets.forbidden';
     const message = this.i18n.t(
-      unauthorized ? 'errors.pets.unauthorized' : 'errors.pets.forbidden',
+      unauthorized ? 'errors.pets.unauthorized' : forbiddenKey,
     );
     const statusCode = exception.getStatus();
 

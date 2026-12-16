@@ -1,5 +1,7 @@
 {
   "media": {
+    "invalid_reference": "The image does not exist or is invalid for this purpose.",
+    "lookup_failed": "Unable to verify the image. Please try again later.",
     "invalid_purpose": "Invalid image upload purpose",
     "purpose_forbidden": "You are not allowed to upload images for this purpose",
     "file_required": "Please select an image to upload",
@@ -22,6 +24,7 @@
   "pets": {
     "invalid_id": "The pet ID is invalid.",
     "not_found": "Pet not found.",
+    "registration_forbidden": "Only accounts with the CUSTOMER role can register a pet.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the CUSTOMER role can view the pet list."
   },

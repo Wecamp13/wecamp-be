@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import ImageKit, { toFile } from '@imagekit/nodejs';
 import { randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
 
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
@@ -164,6 +165,39 @@ export class MediaService {
     }
 
     return undefined;
+  }
+
+  async validateImageReference(
+    fileId: string,
+    purpose: MediaPurpose,
+  ): Promise<string> {
+    const file = await this.imageKit.files
+      .get(fileId)
+      .catch((error: unknown) => {
+        const status =
+          error instanceof ImageKit.APIError ? error.status : undefined;
+        if (status === 400 || status === 404) {
+          throw new BadRequestException(
+            this.i18n.t('errors.media.invalid_reference'),
+          );
+        }
+        throw new BadGatewayException(
+          this.i18n.t('errors.media.lookup_failed'),
+        );
+      });
+
+    if (
+      file.fileType !== 'image' ||
+      !file.filePath ||
+      posix.dirname(file.filePath) !== '/' + MEDIA_PURPOSE_FOLDERS[purpose] ||
+      !file.url?.startsWith('https://') ||
+      !URL.canParse(file.url)
+    ) {
+      throw new BadRequestException(
+        this.i18n.t('errors.media.invalid_reference'),
+      );
+    }
+    return file.url;
   }
 
   async uploadImage(
