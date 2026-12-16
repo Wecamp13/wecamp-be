@@ -9,6 +9,7 @@ import type { Repository } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import type { CreateClinicDto } from './dto/create-clinic.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
@@ -94,6 +95,24 @@ export class ClinicsService {
     };
   }
 
+  async create(dto: CreateClinicDto): Promise<ClinicListItemDto> {
+    const saved = await this.clinics.save(
+      this.clinics.create({
+        name: dto.name,
+        description: dto.description ?? null,
+        phone: dto.phone ?? null,
+        email: dto.email ?? null,
+        address: dto.address ?? null,
+        city: dto.city ?? null,
+        latitude: this.toCoordinate(dto.latitude),
+        longitude: this.toCoordinate(dto.longitude),
+        logo_url: dto.logo_url ?? null,
+      }),
+    );
+
+    return this.toListItem(saved);
+  }
+
   async findOne(
     id: string,
     user?: AuthenticatedUser,
@@ -118,6 +137,14 @@ export class ClinicsService {
     }
 
     return this.toListItem(clinic);
+  }
+
+  private toCoordinate(value: number | null | undefined): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    return String(value);
   }
 
   private toListItem(clinic: ClinicEntity): ClinicListItemDto {

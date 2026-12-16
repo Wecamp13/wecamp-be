@@ -30,7 +30,19 @@
     "invalid_query": "Pagination or sort parameters are invalid.",
     "invalid_sort_field": "Invalid sort field",
     "invalid_sort_order": "Invalid sort order",
-    "not_found": "Clinic not found."
+    "not_found": "Clinic not found.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "forbidden": "Only accounts with the ADMIN role can create a clinic.",
+    "invalid_name": "Clinic name must be a non-empty string.",
+    "invalid_description": "Clinic description must be a string.",
+    "invalid_phone": "Clinic phone must be a string.",
+    "invalid_email": "Clinic email is invalid.",
+    "invalid_address": "Clinic address must be a string.",
+    "invalid_city": "Clinic city must be a string.",
+    "invalid_latitude": "Clinic latitude must be a number.",
+    "invalid_longitude": "Clinic longitude must be a number.",
+    "invalid_logo_url": "Clinic logo URL is invalid.",
+    "invalid_body": "Clinic details are invalid."
   },
   "profile": {
     "not_found": "User profile not found",

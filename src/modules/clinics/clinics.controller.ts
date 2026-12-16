@@ -1,18 +1,35 @@
-import { Controller, Get, Param, Query, Req, UseFilters } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseFilters,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator.js';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import type { RequestWithOptionalUser } from '../../common/types/request-with-user.type.js';
+import { ClinicsAccessExceptionFilter } from './clinics-access-exception.filter.js';
 import { ClinicsAuthReader } from './clinics-auth.reader.js';
 import { ClinicsQueryExceptionFilter } from './clinics-query-exception.filter.js';
 import { ClinicsService } from './clinics.service.js';
+import { CreateClinicDto } from './dto/create-clinic.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import {
   ClinicDetailsResponseDto,
@@ -80,5 +97,32 @@ export class ClinicsController {
   ): Promise<ClinicListItemDto> {
     request.user = await this.clinicsAuthReader.read(request);
     return this.clinicsService.findOne(id, request.user);
+  }
+
+  @Post()
+  @Roles(RoleEnum.ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Tạo phòng khám',
+    description:
+      'Chỉ tài khoản ADMIN. Tạo một phòng khám với hồ sơ hợp lệ. ' +
+      'Không nhận is_active; phòng khám mới luôn đang hoạt động.',
+  })
+  @ApiCreatedResponse({
+    description: 'Phòng khám đã được tạo.',
+    type: ClinicDetailsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu phòng khám không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.',
+  })
+  create(@Body() body: CreateClinicDto): Promise<ClinicListItemDto> {
+    return this.clinicsService.create(body);
   }
 }
