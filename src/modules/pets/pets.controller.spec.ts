@@ -1,5 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { INestApplication } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
+import ImageKit from '@imagekit/nodejs';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -15,11 +17,17 @@ import { TransformInterceptor } from '../../common/interceptors/transform.interc
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { IMAGEKIT_CLIENT } from '../media/media.constants.js';
+import { MediaService } from '../media/media.service.js';
 import { PetEntity } from './entities/pet.entity.js';
 import { PetsController } from './pets.controller.js';
 import { PetsService } from './pets.service.js';
 
 describe('Pets API', () => {
+  const getFile = vi.fn();
+  const save = vi.fn((pet: Partial<PetEntity>) =>
+    Promise.resolve({ ...pet, id: minimalPet.id }),
+  );
   const secret = 'pets-endpoint-test-secret';
   const jwt = new JwtService({ secret });
   const find = vi.fn<(options: FindManyOptions<PetEntity>) => unknown>();
@@ -72,12 +80,19 @@ describe('Pets API', () => {
       controllers: [PetsController],
       providers: [
         PetsService,
+        MediaService,
+        { provide: IMAGEKIT_CLIENT, useValue: { files: { get: getFile } } },
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
         {
           provide: getRepositoryToken(PetEntity),
-          useValue: { find, findOneBy },
+          useValue: {
+            find,
+            findOneBy,
+            create: (pet: Partial<PetEntity>) => pet,
+            save,
+          },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -88,6 +103,9 @@ describe('Pets API', () => {
 
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ transform: true, whitelist: true }),
+    );
     app.useGlobalInterceptors(new TransformInterceptor());
     await app.init();
   });
@@ -105,6 +123,8 @@ describe('Pets API', () => {
           (pet) => pet.id === id && pet.owner_user_id === owner_user_id,
         ) ?? null,
     );
+    getFile.mockReset();
+    save.mockClear();
     find.mockReset();
     find.mockImplementation(({ where }) => {
       if (Array.isArray(where) || !where) {
@@ -118,6 +138,208 @@ describe('Pets API', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     await app?.close();
+  });
+
+  describe('POST /api/pets', () => {
+    const body = { name: 'Luna', species: 'Cat' };
+    const image = {
+      fileType: 'image',
+      filePath: '/petcare/pets/milo.png',
+      url: completePet.avatar_url,
+    };
+    const post = () => request(app.getHttpServer()).post('/api/pets');
+    const register = (data: object, language = 'en') =>
+      post()
+        .auth(tokenFor('alice'), { type: 'bearer' })
+        .set('Accept-Language', language)
+        .send(data);
+
+    it.each(['Dog', 'Cat', 'Rabbit', 'Hamster', 'Bird', 'Fish'])(
+      'accepts the predefined species %s',
+      async (species) => {
+        const result = await register({ ...body, species }).expect(201);
+        expect(result.body.data.species).toBe(species);
+        expect(result.body.data).not.toHaveProperty('species_other');
+      },
+    );
+
+    it('stores and returns the trimmed custom name in species', async () => {
+      await register({
+        ...body,
+        species: 'Other',
+        species_other: '  Rùa  ',
+      }).expect(201, {
+        code: 201,
+        message: 'Success',
+        data: { ...minimalPet, species: 'Rùa' },
+      });
+      const { id: _id, ...profile } = minimalPet;
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        ...profile,
+        species: 'Rùa',
+        owner_user_id: 'alice',
+      });
+    });
+
+    it.each([
+      ['vi', 'Khi chọn Other'],
+      ['en', 'Enter a species name'],
+    ])(
+      'translates the missing custom name in %s',
+      async (language, message) => {
+        const result = await register(
+          { ...body, species: 'Other' },
+          language,
+        ).expect(400);
+        expect(result.body.message).toEqual([expect.stringContaining(message)]);
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('creates a minimal pet and takes ownership only from the token', async () => {
+      await register({
+        name: ' Luna ',
+        species: ' Cat ',
+      }).expect(201, { code: 201, message: 'Success', data: minimalPet });
+      const { id: _id, ...profile } = minimalPet;
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        ...profile,
+        owner_user_id: 'alice',
+      });
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['owner_user_id', 'vi', 'Trường owner_user_id không được phép gửi.'],
+      ['id', 'en', 'Field id is not allowed.'],
+      ['avatar_url', 'en', 'Field avatar_url is not allowed.'],
+      ['unexpected', 'vi', 'Trường unexpected không được phép gửi.'],
+    ])(
+      'rejects extra field %s before lookup or save',
+      async (field, language, message) => {
+        const response = await register(
+          { ...body, avatar_file_id: 'file-1', [field]: '123' },
+          language,
+        ).expect(400);
+        expect(response.body.message).toEqual([message]);
+        expect(getFile).not.toHaveBeenCalled();
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns the complete profile with the verified avatar URL', async () => {
+      getFile.mockResolvedValue(image);
+      const { id: _id, avatar_url, ...profile } = completePet;
+      await register({
+        ...profile,
+        weight: 12.4,
+        avatar_file_id: 'file-1',
+      }).expect(201, {
+        code: 201,
+        message: 'Success',
+        data: { ...completePet, id: minimalPet.id, weight: 12.4 },
+      });
+      expect(getFile).toHaveBeenCalledExactlyOnceWith('file-1');
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        ...profile,
+        avatar_url,
+        owner_user_id: 'alice',
+      });
+    });
+
+    it.each(['Male', 'Female', 'Unknown', null])(
+      'preserves gender %s',
+      async (gender) => {
+        const result = await register({
+          ...body,
+          gender,
+          avatar_file_id: null,
+        }).expect(201);
+        expect(result.body.data.gender).toBe(gender);
+      },
+    );
+
+    it.each([
+      { name: undefined },
+      { species: undefined },
+      { species: 'Mèo' },
+      { species: 'cat' },
+      { species: 'Other', species_other: '' },
+      { species: 'Other', species_other: '   ' },
+      { species: 'Other', species_other: null },
+      { species: 'Other', species_other: 123 },
+      { species: 'Cat', species_other: 'Rùa' },
+      { species: 'Cat', species_other: null },
+      { name: '  ' },
+      { species: 5 },
+      { breed: 1 },
+      { notes: [] },
+      { color: false },
+      { gender: 'Other' },
+      { date_of_birth: '2023-02-29' },
+      { date_of_birth: '2999-01-01' },
+      { date_of_birth: '2020-01-01T00:00:00Z' },
+      { weight: 0 },
+      { weight: -1 },
+      { weight: '2' },
+      { avatar_file_id: ' ' },
+      { avatar_file_id: '../file' },
+    ])('rejects invalid input %j before persistence', async (fields) => {
+      await register({ ...body, ...fields }).expect(400);
+      expect(save).not.toHaveBeenCalled();
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['vi', 'Vui lòng nhập tên thú cưng.'],
+      ['en', 'Enter a pet name.'],
+    ])('translates validation errors in %s', async (lang, message) => {
+      const result = await register({ species: 'Dog' }, lang).expect(400);
+      expect(result.body.message).toEqual([message]);
+    });
+
+    it('requires a customer before inspecting the photo', async () => {
+      const payload = { ...body, avatar_file_id: 'file-1' };
+      await post().send(payload).expect(401);
+      await post()
+        .auth('invalid', { type: 'bearer' })
+        .send(payload)
+        .expect(401);
+      await post()
+        .auth(tokenFor('staff', RoleEnum.ADMIN), { type: 'bearer' })
+        .set('Accept-Language', 'vi')
+        .send(payload)
+        .expect(403, {
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.',
+        });
+      expect(save).not.toHaveBeenCalled();
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { filePath: '/petcare/avatars/milo.png' },
+      { filePath: '/petcare/pets-other/milo.png' },
+      { fileType: 'non-image' },
+      { url: null },
+      { url: 'https://' },
+    ])('rejects an invalid image %j', async (invalid) => {
+      getFile.mockResolvedValue({ ...image, ...invalid });
+      await register({ ...body, avatar_file_id: 'file-1' }).expect(400);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('distinguishes a missing image from an unavailable provider', async () => {
+      const payload = { ...body, avatar_file_id: 'file-1' };
+      getFile.mockRejectedValueOnce(
+        new ImageKit.NotFoundError(404, {}, 'Missing', new Headers()),
+      );
+      await register(payload).expect(400);
+      getFile.mockRejectedValueOnce(new Error('unavailable'));
+      await register(payload).expect(502);
+      expect(save).not.toHaveBeenCalled();
+    });
   });
 
   it('returns only the authenticated owner’s pets with the full response shape', async () => {
@@ -194,6 +416,23 @@ describe('Pets API', () => {
       new DocumentBuilder().addBearerAuth().build(),
     );
 
+    expect(document.components?.schemas?.CreatePetDto).toMatchObject({
+      required: ['name', 'species'],
+      properties: {
+        gender: { enum: ['Male', 'Female', 'Unknown'] },
+        species: {
+          enum: ['Dog', 'Cat', 'Rabbit', 'Hamster', 'Bird', 'Fish', 'Other'],
+        },
+        species_other: { type: 'string' },
+      },
+    });
+    expect(document.paths['/api/pets']?.post?.responses).toMatchObject({
+      '201': {},
+      '400': {},
+      '401': {},
+      '403': {},
+      '502': {},
+    });
     expect(document.paths['/api/pets']?.get?.responses).toMatchObject({
       '200': {
         description:
