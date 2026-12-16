@@ -69,6 +69,8 @@ describe('Clinic services API', () => {
   const transactionClinicServiceRepository = {
     create: vi.fn(),
     save: vi.fn(),
+    update: vi.fn(),
+    findOneBy: vi.fn(),
   };
   const transactionManager = {
     getRepository: vi.fn((entity: unknown) => {
@@ -121,7 +123,10 @@ describe('Clinic services API', () => {
         },
         {
           provide: getRepositoryToken(ClinicServiceEntity),
-          useValue: { find: findServices, findOneBy: findService },
+          useValue: {
+            find: findServices,
+            findOneBy: findService,
+          },
         },
         {
           provide: getRepositoryToken(ClinicAdminEntity),
@@ -201,8 +206,16 @@ describe('Clinic services API', () => {
     transactionClinicServiceRepository.save.mockImplementation(
       async (service: Record<string, unknown>) => service,
     );
+    transactionClinicServiceRepository.update.mockResolvedValue({
+      affected: 1,
+    });
+    transactionClinicServiceRepository.findOneBy.mockResolvedValue(
+      clinicService,
+    );
     transactionClinicServiceRepository.create.mockClear();
     transactionClinicServiceRepository.save.mockClear();
+    transactionClinicServiceRepository.update.mockClear();
+    transactionClinicServiceRepository.findOneBy.mockClear();
     transaction.mockClear();
   });
 
@@ -660,6 +673,185 @@ describe('Clinic services API', () => {
 
         expect(transaction).toHaveBeenCalledOnce();
         expect(transactionClinicServiceRepository.save).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe('PATCH /api/clinics/:clinicId/services/:serviceId', () => {
+      it('allows ADMIN to partially update a service without changing omitted fields', async () => {
+        const updatedService = {
+          ...clinicService,
+          name: 'Updated consultation',
+          updated_at: new Date('2026-01-03T00:00:00.000Z'),
+        };
+        transactionClinicServiceRepository.findOneBy.mockResolvedValue(
+          updatedService,
+        );
+
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({ name: '  Updated consultation  ' })
+          .expect(200, {
+            code: 200,
+            message: 'Success',
+            data: {
+              ...clinicService,
+              name: 'Updated consultation',
+              price: 50,
+              created_at: clinicService.created_at.toISOString(),
+              updated_at: updatedService.updated_at.toISOString(),
+            },
+          });
+
+        expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
+        const [where, changes] =
+          transactionClinicServiceRepository.update.mock.calls[0];
+        expect(where).toEqual({
+          id: clinicService.id,
+          clinic_id: clinicId,
+        });
+        expect(changes).toMatchObject({
+          name: 'Updated consultation',
+          updated_at: expect.any(Date),
+        });
+        expect(changes).not.toHaveProperty('price');
+        expect(changes).not.toHaveProperty('description');
+        expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith(
+          { id: clinicService.id, clinic_id: clinicId },
+        );
+      });
+
+      it('allows an assigned CLINIC_ADMIN to clear the description and update visibility', async () => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(
+            token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
+            { type: 'bearer' },
+          )
+          .send({ description: null, is_active: false })
+          .expect(200);
+
+        expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
+          user_id: 'assigned-clinic-admin',
+          clinic_id: clinicId,
+        });
+        expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
+          { id: clinicService.id, clinic_id: clinicId },
+          expect.objectContaining({
+            description: null,
+            is_active: false,
+            updated_at: expect.any(Date),
+          }),
+        );
+      });
+
+      it('rejects unauthenticated callers', async () => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .send({ name: 'Updated' })
+          .expect(401);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects callers without an allowed role', async () => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.CUSTOMER]), { type: 'bearer' })
+          .send({ name: 'Updated' })
+          .expect(403);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects unassigned clinic admins', async () => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.CLINIC_ADMIN], 'unassigned-clinic-admin'), {
+            type: 'bearer',
+          })
+          .send({ name: 'Updated' })
+          .expect(403);
+
+        expect(transaction).not.toHaveBeenCalled();
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['invalid clinic ID', 'not-a-uuid', clinicService.id],
+        [ 'invalid service ID', clinicId, 'not-a-uuid'],
+      ])('rejects an %s', async (_label, requestedClinicId, requestedServiceId) => {
+        await request(app.getHttpServer())
+          .patch(
+            `/api/clinics/${requestedClinicId}/services/${requestedServiceId}`,
+          )
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({ name: 'Updated' })
+          .expect(400);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        {},
+        { id: clinicService.id },
+        { clinic_id: otherClinicId },
+        { name: 'Updated', id: clinicService.id },
+        { unexpected_field: true },
+        { name: '   ' },
+        { price: -1 },
+        { price: '50' },
+        { duration_minutes: 0 },
+        { duration_minutes: 1.5 },
+        { is_active: null },
+        { description: 123 },
+      ])('rejects invalid or immutable patch bodies', async (body) => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send(body)
+          .expect(400);
+
+        expect(transaction).not.toHaveBeenCalled();
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a missing service', '30000000-0000-4000-8000-000000000001'],
+        ['a service owned by another clinic', otherClinicService.id],
+      ])('returns 404 for %s', async (_label, requestedServiceId) => {
+        transactionClinicServiceRepository.update.mockResolvedValue({
+          affected: 0,
+        });
+
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${requestedServiceId}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({ name: 'Updated' })
+          .expect(404);
+
+        expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
+          { id: requestedServiceId, clinic_id: clinicId },
+          expect.objectContaining({ name: 'Updated' }),
+        );
+        expect(transactionClinicServiceRepository.findOneBy).not.toHaveBeenCalled();
+      });
+
+      it('returns 500 for an update database failure', async () => {
+        transactionClinicServiceRepository.update.mockRejectedValue(
+          new Error('database unavailable'),
+        );
+
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({ name: 'Updated' })
+          .expect(500, {
+            statusCode: 500,
+            message: 'Internal server error',
+          });
+
+        expect(transaction).toHaveBeenCalledOnce();
       });
     });
   });

@@ -1,16 +1,18 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { DataSource, Repository } from 'typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
+import type { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';
 import type { ClinicServiceResponseDto } from './dto/clinic-service-response.dto.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 
@@ -51,40 +53,7 @@ export class ClinicServicesService {
     requester: AuthenticatedUser,
   ): Promise<ClinicServiceResponseDto> {
     return this.dataSource.transaction(async (manager) => {
-      const clinic = await manager.getRepository(ClinicEntity).findOne({
-        where: { id: clinicId },
-        lock: { mode: 'pessimistic_read' },
-      });
-
-      if (!clinic) {
-        throw new NotFoundException(
-          this.i18n.t('errors.clinic_services.clinic_not_found'),
-        );
-      }
-
-      const isAdmin = requester.roles.includes(RoleEnum.ADMIN);
-      const isClinicAdmin = requester.roles.includes(RoleEnum.CLINIC_ADMIN);
-
-      if (!isAdmin && !isClinicAdmin) {
-        throw new ForbiddenException(
-          this.i18n.t('errors.clinic_services.create_forbidden'),
-        );
-      }
-
-      if (!isAdmin) {
-        const assignment = await manager
-          .getRepository(ClinicAdminEntity)
-          .findOne({
-            where: { user_id: requester.sub, clinic_id: clinicId },
-            lock: { mode: 'pessimistic_read' },
-          });
-
-        if (!assignment) {
-          throw new ForbiddenException(
-            this.i18n.t('errors.clinic_services.clinic_admin_not_assigned'),
-          );
-        }
-      }
+      await this.assertClinicWriteAccess(manager, clinicId, requester);
 
       const repository = manager.getRepository(ClinicServiceEntity);
       const service = repository.create({
@@ -98,6 +67,101 @@ export class ClinicServicesService {
 
       return this.toResponseDto(await repository.save(service));
     });
+  }
+
+  async updateForClinic(
+    clinicId: string,
+    serviceId: string,
+    dto: UpdateClinicServiceDto,
+    requester: AuthenticatedUser,
+  ): Promise<ClinicServiceResponseDto> {
+    if (Object.values(dto).every((value) => value === undefined)) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinic_services.patch_field_required'),
+      );
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertClinicWriteAccess(manager, clinicId, requester);
+
+      const updates: Partial<ClinicServiceEntity> = {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
+        ...(dto.price !== undefined ? { price: String(dto.price) } : {}),
+        ...(dto.duration_minutes !== undefined
+          ? { duration_minutes: dto.duration_minutes }
+          : {}),
+        ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
+        updated_at: new Date(),
+      };
+      const repository = manager.getRepository(ClinicServiceEntity);
+      const result = await repository.update(
+        { id: serviceId, clinic_id: clinicId },
+        updates,
+      );
+
+      if (!result.affected) {
+        throw new NotFoundException(
+          this.i18n.t('errors.clinic_services.service_not_found'),
+        );
+      }
+
+      const updatedService = await repository.findOneBy({
+        id: serviceId,
+        clinic_id: clinicId,
+      });
+
+      if (!updatedService) {
+        throw new NotFoundException(
+          this.i18n.t('errors.clinic_services.service_not_found'),
+        );
+      }
+
+      return this.toResponseDto(updatedService);
+    });
+  }
+
+  private async assertClinicWriteAccess(
+    manager: EntityManager,
+    clinicId: string,
+    requester: AuthenticatedUser,
+  ): Promise<void> {
+    const clinic = await manager.getRepository(ClinicEntity).findOne({
+      where: { id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+
+    if (!clinic) {
+      throw new NotFoundException(
+        this.i18n.t('errors.clinic_services.clinic_not_found'),
+      );
+    }
+
+    const isAdmin = requester.roles.includes(RoleEnum.ADMIN);
+    const isClinicAdmin = requester.roles.includes(RoleEnum.CLINIC_ADMIN);
+
+    if (!isAdmin && !isClinicAdmin) {
+      throw new ForbiddenException(
+        this.i18n.t('errors.clinic_services.create_forbidden'),
+      );
+    }
+
+    if (!isAdmin) {
+      const assignment = await manager
+        .getRepository(ClinicAdminEntity)
+        .findOne({
+          where: { user_id: requester.sub, clinic_id: clinicId },
+          lock: { mode: 'pessimistic_read' },
+        });
+
+      if (!assignment) {
+        throw new ForbiddenException(
+          this.i18n.t('errors.clinic_services.clinic_admin_not_assigned'),
+        );
+      }
+    }
   }
 
   async findActiveOneByClinic(

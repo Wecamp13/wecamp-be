@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../../common/types/request-with-user.typ
 import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
+import type { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesService } from './clinic-services.service.js';
 
@@ -44,6 +45,8 @@ describe('ClinicServicesService', () => {
       }),
     ),
     save: vi.fn((service: ClinicServiceEntity) => Promise.resolve(service)),
+    update: vi.fn(),
+    findOneBy: vi.fn(),
   };
   const transactionManager = {
     getRepository: vi.fn((entity: unknown) => {
@@ -86,6 +89,12 @@ describe('ClinicServicesService', () => {
     });
     transactionClinicServiceRepository.save.mockImplementation(
       async (record: ClinicServiceEntity) => record,
+    );
+    transactionClinicServiceRepository.update.mockResolvedValue({
+      affected: 1,
+    });
+    transactionClinicServiceRepository.findOneBy.mockResolvedValue(
+      activeService,
     );
     transaction.mockClear();
 
@@ -385,5 +394,150 @@ describe('ClinicServicesService', () => {
 
     expect(transaction).toHaveBeenCalledOnce();
     expect(transactionClinicServiceRepository.save).toHaveBeenCalledOnce();
+  });
+
+  it('updates only supplied fields for the requested clinic and preserves the rest', async () => {
+    const updatedAt = new Date('2026-01-03T00:00:00.000Z');
+    const updatedService = Object.assign(
+      new ClinicServiceEntity(),
+      activeService,
+      { name: 'Updated consultation', updated_at: updatedAt },
+    );
+    transactionClinicServiceRepository.findOneBy.mockResolvedValue(
+      updatedService,
+    );
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+    const dto: UpdateClinicServiceDto = { name: 'Updated consultation' };
+
+    await expect(
+      service.updateForClinic(clinicId, activeService.id, dto, admin),
+    ).resolves.toEqual({
+      id: activeService.id,
+      clinic_id: clinicId,
+      name: 'Updated consultation',
+      description: null,
+      price: 50,
+      duration_minutes: 30,
+      is_active: true,
+      created_at: now,
+      updated_at: updatedAt,
+    });
+
+    expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
+    const [where, changes] =
+      transactionClinicServiceRepository.update.mock.calls[0];
+    expect(where).toEqual({ id: activeService.id, clinic_id: clinicId });
+    expect(changes).toMatchObject({
+      name: 'Updated consultation',
+      updated_at: expect.any(Date),
+    });
+    expect(changes).not.toHaveProperty('price');
+    expect(changes).not.toHaveProperty('description');
+    expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith({
+      id: activeService.id,
+      clinic_id: clinicId,
+    });
+  });
+
+  it('checks clinic assignment before updating for a CLINIC_ADMIN', async () => {
+    const clinicAdmin: AuthenticatedUser = {
+      sub: 'clinic-admin-user',
+      email: 'clinic-admin@example.test',
+      name: 'Clinic Admin',
+      roles: [RoleEnum.CLINIC_ADMIN],
+      jti: 'clinic-admin-token',
+    };
+
+    await service.updateForClinic(
+      clinicId,
+      activeService.id,
+      { is_active: false },
+      clinicAdmin,
+    );
+
+    expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
+      where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
+      { id: activeService.id, clinic_id: clinicId },
+      expect.objectContaining({ is_active: false }),
+    );
+  });
+
+  it('rejects updates when the service is missing or belongs to another clinic', async () => {
+    transactionClinicServiceRepository.update.mockResolvedValue({
+      affected: 0,
+    });
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.updateForClinic(
+        clinicId,
+        activeService.id,
+        { name: 'Updated' },
+        admin,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(transactionClinicServiceRepository.findOneBy).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty updates before opening a transaction', async () => {
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.updateForClinic(
+        clinicId,
+        activeService.id,
+        {},
+        admin,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('propagates update failures so the transaction can roll back', async () => {
+    const error = new Error('database unavailable');
+    transactionClinicServiceRepository.update.mockRejectedValue(error);
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.updateForClinic(
+        clinicId,
+        activeService.id,
+        { name: 'Updated' },
+        admin,
+      ),
+    ).rejects.toBe(error);
+
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
   });
 });
