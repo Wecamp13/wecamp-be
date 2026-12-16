@@ -130,6 +130,25 @@ describe('Clinics API', () => {
 
     return qb;
   });
+  const createdClinicId = 'c4e8a1b0-2f67-4d93-8e15-0a6b7c9d2e41';
+  const createdAt = new Date('2026-12-16T12:00:00.000Z');
+  const create = vi.fn((values: Partial<ClinicEntity>) => ({ ...values }));
+  const save = vi.fn(async (entity: Partial<ClinicEntity>) => ({
+    id: createdClinicId,
+    description: null,
+    phone: null,
+    email: null,
+    address: null,
+    city: null,
+    latitude: null,
+    longitude: null,
+    logo_url: null,
+    deleted_at: null,
+    ...entity,
+    is_active: entity.is_active ?? true,
+    created_at: createdAt,
+    updated_at: createdAt,
+  }));
 
   let app: INestApplication<App>;
 
@@ -169,7 +188,7 @@ describe('Clinics API', () => {
         { provide: APP_GUARD, useClass: RolesGuard },
         {
           provide: getRepositoryToken(ClinicEntity),
-          useValue: { createQueryBuilder },
+          useValue: { createQueryBuilder, create, save },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -193,6 +212,8 @@ describe('Clinics API', () => {
   beforeEach(() => {
     queries.length = 0;
     createQueryBuilder.mockClear();
+    create.mockClear();
+    save.mockClear();
     redisGet.mockReset();
     redisGet.mockResolvedValue(null);
   });
@@ -771,6 +792,261 @@ describe('Clinics API', () => {
 
     return { items, total };
   }
+
+  describe('POST /api/clinics', () => {
+    const createdClinic = (
+      overrides: Partial<ReturnType<typeof listed>> = {},
+    ) => ({
+      id: createdClinicId,
+      name: 'Sunrise Pet Clinic',
+      description: null,
+      phone: null,
+      email: null,
+      address: null,
+      city: null,
+      latitude: null,
+      longitude: null,
+      logo_url: null,
+      is_active: true,
+      created_at: createdAt.toISOString(),
+      updated_at: createdAt.toISOString(),
+      ...overrides,
+    });
+
+    it('returns 201 and the clinic DTO for an ADMIN full body', async () => {
+      const body = {
+        name: 'Sunrise Pet Clinic',
+        description: 'Full-service companion animal clinic',
+        phone: '0901234567',
+        email: 'hello@sunrisepet.example',
+        address: '18 Nguyen Hue, District 1',
+        city: 'Ho Chi Minh City',
+        latitude: 10.75,
+        longitude: 106.7,
+        logo_url: 'https://placehold.co/256x256/png?text=Sunrise',
+      };
+
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send(body)
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic({
+            description: body.description,
+            phone: body.phone,
+            email: body.email,
+            address: body.address,
+            city: body.city,
+            latitude: 10.75,
+            longitude: 106.7,
+            logo_url: body.logo_url,
+          }),
+        });
+
+      expect(save).toHaveBeenCalledOnce();
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        name: body.name,
+        description: body.description,
+        phone: body.phone,
+        email: body.email,
+        address: body.address,
+        city: body.city,
+        latitude: '10.75',
+        longitude: '106.7',
+        logo_url: body.logo_url,
+      });
+      expect(save.mock.calls[0]?.[0]).not.toHaveProperty('deleted_at');
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('returns 201 for a name-only body with null optionals and is_active true', async () => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ name: 'Sunrise Pet Clinic' })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic(),
+        });
+
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        name: 'Sunrise Pet Clinic',
+        description: null,
+        phone: null,
+        email: null,
+        address: null,
+        city: null,
+        latitude: null,
+        longitude: null,
+        logo_url: null,
+      });
+      expect(save.mock.calls[0]?.[0]).not.toHaveProperty('is_active');
+    });
+
+    it('persists is_active true when the body sends is_active false', async () => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ name: 'Sunrise Pet Clinic', is_active: false })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic(),
+        });
+
+      expect(save.mock.calls[0]?.[0]).not.toHaveProperty('is_active');
+      expect(save.mock.calls[0]?.[0]?.is_active).not.toBe(false);
+    });
+
+    it('allows a body that omits email', async () => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({
+          name: 'Sunrise Pet Clinic',
+          city: 'Hue',
+          phone: '0901234567',
+        })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic({ city: 'Hue', phone: '0901234567' }),
+        });
+    });
+
+    it.each([
+      ['en', 'Clinic name must be a non-empty string.'],
+      ['vi', 'Tên phòng khám phải là chuỗi không rỗng.'],
+    ])(
+      'rejects a missing name in %s and does not save',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({})
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic email is invalid.'],
+      ['vi', 'Email phòng khám không hợp lệ.'],
+    ])(
+      'rejects an invalid email in %s and does not save',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ name: 'Sunrise Pet Clinic', email: 'not-an-email' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('rejects a missing token in %s', async (language, message) => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .set('Accept-Language', language)
+        .send({ name: 'Sunrise Pet Clinic' })
+        .expect(401, {
+          statusCode: 401,
+          message,
+          error: 'Unauthorized',
+        });
+
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.CUSTOMER,
+        'en',
+        'Only accounts with the ADMIN role can create a clinic.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'en',
+        'Only accounts with the ADMIN role can create a clinic.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.',
+      ],
+    ])(
+      'rejects %s in %s and does not save',
+      async (role, language, message) => {
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .send({ name: 'Sunrise Pet Clinic' })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('documents ADMIN create with 201, 400, 401, and 403', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics']?.post;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation).toMatchObject({
+        summary: 'Tạo phòng khám',
+        responses: {
+          '201': { description: 'Phòng khám đã được tạo.' },
+          '400': { description: 'Dữ liệu phòng khám không hợp lệ.' },
+          '401': {
+            description:
+              'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+          },
+          '403': {
+            description: 'Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.',
+          },
+        },
+      });
+      expect(operation?.responses?.['201']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ClinicDetailsResponseDto' },
+          },
+        },
+      });
+    });
+  });
 });
 
 function clinic(values: {

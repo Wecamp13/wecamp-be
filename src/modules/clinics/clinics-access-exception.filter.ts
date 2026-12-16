@@ -1,0 +1,98 @@
+import {
+  BadRequestException,
+  Catch,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
+import type { Response } from 'express';
+import { I18nService } from 'nestjs-i18n';
+
+type ClinicsHttpException =
+  | BadRequestException
+  | UnauthorizedException
+  | ForbiddenException;
+
+@Catch(BadRequestException, UnauthorizedException, ForbiddenException)
+export class ClinicsAccessExceptionFilter implements ExceptionFilter {
+  constructor(private readonly i18n: I18nService) {}
+
+  catch(exception: ClinicsHttpException, host: ArgumentsHost): void {
+    if (exception instanceof BadRequestException) {
+      this.respond(
+        host,
+        exception.getStatus(),
+        this.validationMessage(exception),
+        'Bad Request',
+      );
+      return;
+    }
+
+    const unauthorized = exception instanceof UnauthorizedException;
+    this.respond(
+      host,
+      exception.getStatus(),
+      this.i18n.t(
+        unauthorized
+          ? 'errors.clinics.unauthorized'
+          : 'errors.clinics.forbidden',
+      ),
+      unauthorized ? 'Unauthorized' : 'Forbidden',
+    );
+  }
+
+  // Create-body failures stay on this POST filter. The controller query filter
+  // replaces every non-string 400 with the pagination message.
+  private validationMessage(exception: BadRequestException): string {
+    const body = exception.getResponse();
+    const message =
+      typeof body === 'string'
+        ? body
+        : (body as { message?: unknown }).message;
+    const parts = Array.isArray(message)
+      ? message.filter((item): item is string => typeof item === 'string')
+      : typeof message === 'string'
+        ? [message]
+        : [];
+    const translated = [
+      ...new Set(parts.map((item) => this.translate(item))),
+    ];
+
+    if (translated.length === 1) {
+      return translated[0] ?? this.i18n.t('errors.clinics.invalid_body');
+    }
+
+    if (translated.length > 1) {
+      return translated.join(' ');
+    }
+
+    return this.i18n.t('errors.clinics.invalid_body');
+  }
+
+  private translate(raw: string): string {
+    const separator = raw.indexOf('|');
+    if (separator <= 0) {
+      return raw;
+    }
+
+    const key = raw.slice(0, separator);
+    if (!key.startsWith('errors.')) {
+      return raw;
+    }
+
+    return this.i18n.t(key);
+  }
+
+  private respond(
+    host: ArgumentsHost,
+    statusCode: number,
+    message: string,
+    error: string,
+  ): void {
+    host.switchToHttp().getResponse<Response>().status(statusCode).json({
+      statusCode,
+      message,
+      error,
+    });
+  }
+}
