@@ -38,6 +38,12 @@ describe('Pets API', () => {
     take: vi.fn().mockReturnThis(),
     getManyAndCount: vi.fn(),
     getOne: vi.fn(),
+    getExists: vi.fn(),
+    update: vi.fn().mockReturnThis(),
+    set: vi.fn().mockReturnThis(),
+    where: vi.fn().mockReturnThis(),
+    returning: vi.fn().mockReturnThis(),
+    execute: vi.fn(),
   };
   const createQueryBuilder = vi.fn(() => qb);
   const owner = {
@@ -338,6 +344,191 @@ describe('Pets API', () => {
     });
   });
 
+  describe('PATCH /api/pets/:id', () => {
+    const patch = (id = completePet.id) =>
+      request(app.getHttpServer()).patch('/api/pets/' + id);
+    const edit = (
+      body: object,
+      role = RoleEnum.CUSTOMER,
+      id = completePet.id,
+    ) => patch(id).auth(tokenFor('alice', role), { type: 'bearer' }).send(body);
+    const withImage = { name: 'Luna', weight: 5.2, avatar_file_id: 'file-1' };
+
+    beforeEach(() => {
+      qb.getExists.mockResolvedValue(true);
+      qb.execute.mockResolvedValue({ raw: [completePet] });
+    });
+
+    it('updates only supplied fields and checks ownership on both read and write', async () => {
+      qb.execute.mockResolvedValue({
+        raw: [{ ...completePet, name: 'Luna', weight: '5.2' }],
+      });
+      await edit({ name: ' Luna ', weight: 5.2 }).expect(200, {
+        code: 200,
+        message: 'Success',
+        data: { ...completePet, name: 'Luna', weight: 5.2 },
+      });
+      expect(qb.set).toHaveBeenCalledWith({ name: 'Luna', weight: '5.2' });
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'pet.owner_user_id = :viewerId',
+        { viewerId: 'alice' },
+      );
+      expect(qb.where).toHaveBeenCalledWith('id = :id', { id: completePet.id });
+      expect(qb.andWhere).toHaveBeenCalledWith('owner_user_id = :viewerId', {
+        viewerId: 'alice',
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('deleted_at IS NULL');
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it('allows admin edits across owners without exposing owner data', async () => {
+      qb.execute.mockResolvedValue({
+        raw: [
+          {
+            ...minimalPet,
+            id: otherOwnerPetId,
+            species: 'Rùa',
+            owner_user_id: 'bob',
+          },
+        ],
+      });
+      const response = await edit(
+        { species: 'Other', species_other: ' Rùa ' },
+        RoleEnum.ADMIN,
+        otherOwnerPetId,
+      ).expect(200);
+      expect(response.body.data).toEqual({
+        ...minimalPet,
+        id: otherOwnerPetId,
+        species: 'Rùa',
+      });
+      expect(qb.set).toHaveBeenCalledWith({ species: 'Rùa' });
+      expect(qb.andWhere).not.toHaveBeenCalledWith(
+        expect.stringContaining('owner_user_id'),
+        expect.anything(),
+      );
+    });
+
+    it('clears optional values and removes the avatar reference without calling ImageKit', async () => {
+      await edit({
+        notes: ' ',
+        weight: null,
+        gender: null,
+        avatar_file_id: null,
+      }).expect(200);
+      expect(qb.set).toHaveBeenCalledWith({
+        notes: null,
+        weight: null,
+        gender: null,
+        avatar_url: null,
+      });
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it('writes the validated avatar together with all changes in one update', async () => {
+      const url = 'https://example.com/luna.png';
+      getFile.mockResolvedValue({
+        fileType: 'image',
+        filePath: '/petcare/pets/luna.png',
+        url,
+      });
+      await edit(withImage).expect(200);
+      expect(getFile).toHaveBeenCalledWith('file-1');
+      expect(qb.set).toHaveBeenCalledWith({
+        name: 'Luna',
+        weight: '5.2',
+        avatar_url: url,
+      });
+      expect(qb.execute).toHaveBeenCalledTimes(1);
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('never writes other fields when an avatar is invalid or ImageKit fails', async () => {
+      getFile.mockResolvedValueOnce({
+        fileType: 'image',
+        filePath: '/petcare/avatars/luna.png',
+        url: completePet.avatar_url,
+      });
+      await edit(withImage).expect(400);
+      getFile.mockRejectedValueOnce(
+        new ImageKit.NotFoundError(404, {}, 'Missing', new Headers()),
+      );
+      await edit(withImage).expect(400);
+      getFile.mockRejectedValueOnce(new Error('unavailable'));
+      await edit(withImage).expect(502);
+      expect(qb.update).not.toHaveBeenCalled();
+      expect(qb.execute).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {},
+      { name: null },
+      { name: '  ' },
+      { species: null },
+      { species: 'Other' },
+      { species: 'Other', species_other: ' ' },
+      { species: 'Cat', species_other: 'Rùa' },
+      { species_other: 'Rùa' },
+      { species: 'Fox' },
+      { gender: 'Invalid' },
+      { date_of_birth: '3000-01-01' },
+      { weight: 0 },
+      { weight: -1 },
+      { avatar_file_id: '' },
+      { avatar_url: 'https://example.com/a.png' },
+      { id: otherOwnerPetId },
+      { deleted_at: null },
+      { unknown: true },
+    ])('rejects invalid changes %j', async (body) => {
+      await edit(body).expect(400);
+      expect(qb.execute).not.toHaveBeenCalled();
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it.each([RoleEnum.CUSTOMER, RoleEnum.ADMIN])(
+      'rejects owner changes by %s',
+      async (role) => {
+        await edit({ ...withImage, owner_user_id: 'bob' }, role).expect(400);
+        expect(getFile).not.toHaveBeenCalled();
+        expect(qb.execute).not.toHaveBeenCalled();
+      },
+    );
+
+    it('checks the token, role and UUID before looking up a pet', async () => {
+      await patch().send(withImage).expect(401);
+      await patch()
+        .auth('invalid', { type: 'bearer' })
+        .send(withImage)
+        .expect(401);
+      await edit(withImage, RoleEnum.CUSTOMER, 'invalid').expect(400);
+      for (const [language, message] of [
+        ['vi', 'Bạn không có quyền cập nhật thú cưng.'],
+        ['en', 'You do not have permission to update pets.'],
+      ]) {
+        const result = await edit(withImage, RoleEnum.CLINIC_ADMIN)
+          .set('Accept-Language', language)
+          .expect(403);
+        expect(result.body.message).toBe(message);
+      }
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it('hides inaccessible and missing pets before checking the avatar', async () => {
+      qb.getExists.mockResolvedValue(false);
+      await edit(withImage, RoleEnum.CUSTOMER, otherOwnerPetId).expect(404);
+      await edit(withImage, RoleEnum.ADMIN, missingPetId).expect(404);
+      expect(getFile).not.toHaveBeenCalled();
+      expect(qb.execute).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the pet became unavailable before the write', async () => {
+      qb.execute.mockResolvedValue({ raw: [] });
+      await edit({ name: 'Luna' }).expect(404);
+    });
+  });
+
   const list = (query: object = {}, role = RoleEnum.CUSTOMER) =>
     request(app.getHttpServer())
       .get('/api/pets')
@@ -519,6 +710,17 @@ describe('Pets API', () => {
       '403': {},
       '502': {},
     });
+    expect(document.paths['/api/pets/{id}']?.patch?.responses).toMatchObject({
+      '200': {},
+      '400': {},
+      '401': {},
+      '403': {},
+      '404': {},
+      '502': {},
+    });
+    expect(document.components?.schemas?.UpdatePetDto).not.toHaveProperty(
+      'required',
+    );
     expect(document.paths['/api/pets']?.get?.responses).toMatchObject({
       '200': {
         description: 'Danh sách thú cưng chưa bị xóa và thông tin phân trang.',
