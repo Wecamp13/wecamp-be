@@ -9,8 +9,8 @@ import { ClinicServicesService } from './clinic-services.service.js';
 describe('ClinicServicesService', () => {
   const clinicId = '10000000-0000-4000-8000-000000000001';
   const now = new Date('2026-01-01T00:00:00.000Z');
-  const clinic = { id: clinicId } as ClinicEntity;
-  const activeService = {
+  const clinic = Object.assign(new ClinicEntity(), { id: clinicId });
+  const activeService = Object.assign(new ClinicServiceEntity(), {
     id: '20000000-0000-4000-8000-000000000001',
     clinic_id: clinicId,
     name: 'Consultation',
@@ -20,7 +20,7 @@ describe('ClinicServicesService', () => {
     is_active: true,
     created_at: now,
     updated_at: now,
-  } as ClinicServiceEntity;
+  });
   const clinics = {
     findOneBy: vi.fn<Repository<ClinicEntity>['findOneBy']>(),
   };

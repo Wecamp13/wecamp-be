@@ -9,10 +9,12 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import type { ClinicServiceResponseDto } from './dto/clinic-service-response.dto.js';
-import { ClinicServiceListResponseDto } from './dto/clinic-service-response.dto.js';
-import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ClinicServicesService } from './clinic-services.service.js';
+import {
+  ClinicServiceListResponseDto,
+  type ClinicServiceResponseDto,
+} from './dto/clinic-service-response.dto.js';
+import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 
 @ApiTags('Clinic Services')
 @ApiBearerAuth()
