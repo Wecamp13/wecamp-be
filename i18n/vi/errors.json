@@ -42,6 +42,8 @@
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.",
     "forbidden_update": "Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.",
+    "forbidden_status": "Chỉ tài khoản có vai trò ADMIN được đổi trạng thái phòng khám.",
+    "invalid_is_active": "Trạng thái hoạt động của phòng khám phải là boolean.",
     "invalid_name": "Tên phòng khám phải là chuỗi không rỗng.",
     "invalid_description": "Mô tả phòng khám phải là chuỗi.",
     "invalid_phone": "Số điện thoại phòng khám phải là chuỗi.",

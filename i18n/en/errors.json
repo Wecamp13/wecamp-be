@@ -42,6 +42,8 @@
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the ADMIN role can create a clinic.",
     "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
+    "forbidden_status": "Only accounts with the ADMIN role can change a clinic's status.",
+    "invalid_is_active": "Clinic is_active must be a boolean.",
     "invalid_name": "Clinic name must be a non-empty string.",
     "invalid_description": "Clinic description must be a string.",
     "invalid_phone": "Clinic phone must be a string.",
