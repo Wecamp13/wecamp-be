@@ -11,6 +11,7 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import type { CreateClinicDto } from './dto/create-clinic.dto.js';
 import type { UpdateClinicDto } from './dto/update-clinic.dto.js';
+import type { UpdateClinicStatusDto } from './dto/update-clinic-status.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
@@ -127,6 +128,27 @@ export class ClinicsService {
 
     const saved = await this.clinics.save(
       Object.assign({}, clinic, this.profilePatch(dto)),
+    );
+
+    return this.toListItem(saved);
+  }
+
+  async updateStatus(
+    id: string,
+    dto: UpdateClinicStatusDto,
+  ): Promise<ClinicListItemDto> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    const saved = await this.clinics.save(
+      Object.assign({}, clinic, { is_active: dto.is_active }),
     );
 
     return this.toListItem(saved);
