@@ -1,5 +1,7 @@
 {
   "media": {
+    "invalid_reference": "Ảnh không tồn tại hoặc không đúng mục đích sử dụng.",
+    "lookup_failed": "Không thể kiểm tra ảnh. Vui lòng thử lại sau.",
     "invalid_purpose": "Mục đích tải ảnh không hợp lệ",
     "purpose_forbidden": "Bạn không có quyền tải ảnh với mục đích này",
     "file_required": "Vui lòng chọn ảnh cần tải lên",
@@ -22,6 +24,7 @@
   "pets": {
     "invalid_id": "ID thú cưng không hợp lệ.",
     "not_found": "Không tìm thấy thú cưng.",
+    "registration_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.",
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Bạn không có quyền xem thông tin thú cưng.",
     "invalid_query": "Tham số truy vấn không hợp lệ: {field}.",

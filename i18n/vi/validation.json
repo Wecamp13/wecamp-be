@@ -1,0 +1,15 @@
+{
+  "pets": {
+    "unexpected_field": "Trường {property} không được phép gửi.",
+    "name": "Vui lòng nhập tên thú cưng.",
+    "species": "Vui lòng chọn Dog, Cat, Rabbit, Hamster, Bird, Fish hoặc Other.",
+    "species_other": "Khi chọn Other, vui lòng nhập tên loài vào species_other. Với các loài khác, hãy bỏ trường này.",
+    "breed": "Giống thú cưng phải là chuỗi ký tự.",
+    "gender": "Giới tính phải là Male, Female hoặc Unknown.",
+    "date_of_birth": "Ngày sinh phải hợp lệ, có định dạng YYYY-MM-DD và không được ở tương lai.",
+    "weight": "Cân nặng phải là số dương.",
+    "color": "Màu sắc phải là chuỗi ký tự.",
+    "notes": "Ghi chú phải là chuỗi ký tự.",
+    "avatar_file_id": "Mã ảnh đại diện không hợp lệ."
+  }
+}
