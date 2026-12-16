@@ -1,0 +1,13 @@
+{
+  "clinic_services": {
+    "name_must_be_string": "Tên dịch vụ phải là chuỗi.",
+    "name_required": "Tên dịch vụ là bắt buộc.",
+    "name_too_long": "Tên dịch vụ không được vượt quá 255 ký tự.",
+    "description_must_be_string": "Mô tả dịch vụ phải là chuỗi hoặc null.",
+    "price_must_be_number": "Giá dịch vụ phải là số.",
+    "price_non_negative": "Giá dịch vụ phải lớn hơn hoặc bằng 0.",
+    "duration_must_be_integer": "Thời lượng dịch vụ phải là số nguyên.",
+    "duration_positive": "Thời lượng dịch vụ phải lớn hơn 0.",
+    "is_active_must_be_boolean": "is_active phải là giá trị boolean."
+  }
+}
