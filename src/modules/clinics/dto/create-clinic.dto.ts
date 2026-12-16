@@ -6,6 +6,8 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  Max,
+  Min,
 } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
 
@@ -23,7 +25,12 @@ export class CreateClinicDto {
   @IsString({
     message: i18nValidationMessage('errors.clinics.invalid_description'),
   })
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example:
+      'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
+  })
   description?: string | null;
 
   @IsOptional()
@@ -49,7 +56,11 @@ export class CreateClinicDto {
   @IsString({
     message: i18nValidationMessage('errors.clinics.invalid_address'),
   })
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '18 Nguyen Hue, District 1',
+  })
   address?: string | null;
 
   @IsOptional()
@@ -64,7 +75,19 @@ export class CreateClinicDto {
     {},
     { message: i18nValidationMessage('errors.clinics.invalid_latitude') },
   )
-  @ApiPropertyOptional({ type: Number, nullable: true, example: 10.75 })
+  @Min(-90, {
+    message: i18nValidationMessage('errors.clinics.invalid_latitude_range'),
+  })
+  @Max(90, {
+    message: i18nValidationMessage('errors.clinics.invalid_latitude_range'),
+  })
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 10.75,
+    minimum: -90,
+    maximum: 90,
+  })
   latitude?: number | null;
 
   @IsOptional()
@@ -72,7 +95,19 @@ export class CreateClinicDto {
     {},
     { message: i18nValidationMessage('errors.clinics.invalid_longitude') },
   )
-  @ApiPropertyOptional({ type: Number, nullable: true, example: 106.7 })
+  @Min(-180, {
+    message: i18nValidationMessage('errors.clinics.invalid_longitude_range'),
+  })
+  @Max(180, {
+    message: i18nValidationMessage('errors.clinics.invalid_longitude_range'),
+  })
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 106.7,
+    minimum: -180,
+    maximum: 180,
+  })
   longitude?: number | null;
 
   @IsOptional()

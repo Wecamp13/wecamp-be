@@ -47,7 +47,9 @@
     "invalid_address": "Clinic address must be a string.",
     "invalid_city": "Clinic city must be a string.",
     "invalid_latitude": "Clinic latitude must be a number.",
+    "invalid_latitude_range": "Clinic latitude must be between -90 and 90.",
     "invalid_longitude": "Clinic longitude must be a number.",
+    "invalid_longitude_range": "Clinic longitude must be between -180 and 180.",
     "invalid_logo_url": "Clinic logo URL is invalid.",
     "invalid_body": "Clinic details are invalid."
   },
