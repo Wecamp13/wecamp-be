@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -51,6 +52,13 @@ export class ClinicServiceEntity {
     default: () => 'now()',
   })
   updated_at!: Date;
+
+  @DeleteDateColumn({
+    name: 'deleted_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  deleted_at!: Date | null;
 
   @ManyToOne(() => ClinicEntity, (clinic) => clinic.services, {
     onDelete: 'NO ACTION',
