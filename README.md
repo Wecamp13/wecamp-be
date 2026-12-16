@@ -231,7 +231,7 @@ To start again after `docker compose down`, run `docker compose up -d postgresql
 
 ### How the schema is managed
 
-- Database changes are managed with TypeORM migrations.
+- There are **no migration files** and **no migration script** in this repository.
 - The app uses TypeORM with `autoLoadEntities: true` in `src/app.module.ts`.
 - `synchronize` is enabled only when `NODE_ENV === 'development'`.
 - There is no automatic seed run at application startup.
@@ -245,43 +245,23 @@ When `synchronize` runs, TypeORM creates these tables:
 | `user_roles`     | Join table for the many-to-many user/role relation |
 | `refresh_tokens` | `UserTokenEntity`                                  |
 | `oauth_accounts` | `OAuthAccountEntity`                               |
-| `clinics`        | `ClinicEntity`                                     |
-| `clinic_services` | `ClinicServiceEntity`                             |
 
-Most entities extend `BaseEntity`, which adds `id` (UUID), `created_at`, `updated_at`, and nullable `deleted_at` columns. `clinic_services` follows its ERD directly and does not have a `deleted_at` column.
-
-Run pending migrations or roll back the latest migration with:
-
-```bash
-pnpm migration:run
-pnpm migration:revert
-```
-
-Both commands build the application first and use the compiled TypeORM data source. Use migrations for production schema changes; do not rely on `synchronize` outside local development.
-
-The clinic service migration tests use an isolated schema in a dedicated PostgreSQL database. Set `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD`, and `TEST_DB_DATABASE`, then run:
-
-```bash
-pnpm test:db
-```
-
-The test creates and drops a uniquely named schema; never point these variables at a production database.
+Every entity extends `BaseEntity`, which adds `id` (UUID), `created_at`, `updated_at`, and nullable `deleted_at` columns.
 
 ### Correct order of operations
 
 1. Start PostgreSQL (and Redis) with Docker Compose.
 2. Install dependencies and create `.env` (see above).
-3. In local development, start the application once with `NODE_ENV=development`; TypeORM creates or updates the tables:
+3. Start the application once with `NODE_ENV=development`; TypeORM creates or updates the tables:
    ```bash
    pnpm dev
    ```
-   For a migration-managed database where the `clinics` table already exists, run `pnpm migration:run` with `NODE_ENV` set to a non-development value.
-4. Run the seed command (see [Seed Initial Data](#seed-initial-data)).
+4. Run the seed command in a second terminal (see [Seed Initial Data](#seed-initial-data)).
 5. Use the API.
 
-Starting the database container only creates the database itself. It does **not** create tables. Before running the clinic services migration, ensure the `clinics` table already exists. Before seeding, create the complete base schema by starting the app in development or applying the relevant schema migrations.
+Starting the database container only creates the database itself. It does **not** create tables. The seed command also does not create tables, so the app must have started at least once in development before seeding.
 
-> **Production warning:** `synchronize: true` can alter or drop columns and data. It is suitable only for local development; keep `NODE_ENV` set to a non-development value in production.
+> **Production warning:** `synchronize: true` can alter or drop columns and data. It is suitable only for local development in this starter. Before any real deployment, add a migration strategy and keep `NODE_ENV` set to a non-development value.
 
 The application's database connection configuration lives in `src/app.module.ts` (`TypeOrmModule.forRootAsync`). The CLI seed data source is `src/database/data-source.ts`; it reads `.env` through `dotenv/config`.
 
@@ -296,15 +276,13 @@ pnpm seed
 This runs:
 
 ```text
-pnpm build && typeorm-extension seed:run -d dist/database/data-source.js
+typeorm-extension seed:run
 ```
 
-`src/database/data-source.ts` points `typeorm-extension` at the compiled seed files, which load `MainSeeder`:
+`src/database/data-source.ts` points `typeorm-extension` at `src/database/seeds/**/*.seeder.ts`, which loads `MainSeeder`:
 
 1. **`RoleSeeder`** creates `ADMIN`, `CLINIC_ADMIN`, and `CUSTOMER` roles. If a role already exists, its description is updated.
 2. **`UserSeeder`** creates one account per role from the `SEED_*` environment variables. Existing accounts are skipped. New accounts are created with `is_email_verified = true` and `is_active = true`.
-3. **`ClinicSeeder`** creates the clinic fixtures, including Clinic A, Clinic B, and Clinic C.
-4. **`ClinicServiceSeeder`** creates services for Clinic A and Clinic B; Clinic A has active and inactive services, while Clinic C intentionally has none.
 
 ### Seed accounts
 
@@ -319,11 +297,13 @@ The login email and password are exactly the values you put in `.env`. There are
 ### Seed behavior and prerequisites
 
 - **Manual execution only** — seeding never runs automatically.
-- **Requires the schema** — ensure the clinic and other referenced tables exist before running the seeder. The clinic services migration only creates `clinic_services`; it does not create the parent `clinics` table.
+- **Requires the schema** — start the application once in development before running the seeder.
 - **Requires all six seed variables** — the seeder throws if any seed account email or password is missing, even if you only care about the admin account.
 - **Idempotent for account creation** — rerunning `pnpm seed` skips existing emails. It does **not** update the password or profile of an existing seeded account. To change a seeded account's password, update it through the API or reset the relevant data manually.
 - **No seed tracking table** — idempotency comes from the seeder code, not from `typeorm-extension` tracking. Both seeders run on every invocation; the role seeder refreshes descriptions and the user seeder skips existing users.
 - **Depends on roles** — `MainSeeder` runs `RoleSeeder` before `UserSeeder`, so the roles exist when accounts are created.
+
+> **TypeScript loader note:** `typeorm-extension` loads decorated TypeScript entities from `src/**/*.entity.ts`. Its CLI needs a TypeScript loader such as `tsx` or `ts-node` for decorated entity files, and this repository does not declare either one. If `pnpm seed` fails with a decorator or syntax error, this is the cause; see [Troubleshooting](#troubleshooting). This repository does not currently provide an alternative seed entry point.
 
 ## Run the Backend
 
@@ -383,10 +363,7 @@ The following scripts exist in `package.json`:
 | `pnpm start:dev`   | Alias of `pnpm dev`.                                                                                                               |
 | `pnpm start:debug` | Start in watch mode with the Node debugger attached.                                                                               |
 | `pnpm start:prod`  | Run the compiled output with `node dist/main` (run `pnpm build` first).                                                            |
-| `pnpm seed`        | Build and run the compiled TypeORM seeders. Modifies database contents; the seeders are safe to rerun. |
-| `pnpm migration:run` | Build and apply pending TypeORM migrations. |
-| `pnpm migration:revert` | Build and roll back the latest TypeORM migration. |
-| `pnpm test:db` | Run migration/constraint and seed-integrity tests against the dedicated `TEST_DB_*` PostgreSQL database. |
+| `pnpm seed`        | Run `typeorm-extension seed:run` against `src/database/data-source.ts`. Modifies database contents but is idempotent for accounts. |
 | `pnpm lint`        | Run oxlint with type-aware checks on `src/` and `test/`.                                                                           |
 | `pnpm test`        | Run unit tests once with Vitest.                                                                                                   |
 | `pnpm test:watch`  | Run Vitest in watch mode.                                                                                                          |
@@ -685,7 +662,7 @@ docker compose exec redis redis-cli ping
 
 ### `relation ... does not exist` or missing tables
 
-For local development, start the app once with `NODE_ENV=development` so TypeORM `synchronize` creates or updates the schema:
+The project has no migrations. Start the app once with `NODE_ENV=development` so TypeORM `synchronize` creates the schema:
 
 ```bash
 pnpm dev
@@ -699,7 +676,11 @@ Then run `pnpm seed` in another terminal. If you changed entities while the app 
 - Confirm all six `SEED_*` variables are set; the user seeder throws if any email or password is missing.
 - Run `pnpm seed` after PostgreSQL is ready.
 - Existing accounts are skipped. Rerunning the seeder does not update their passwords. Use the API to update an existing account or reset the data deliberately.
-- If the command fails, confirm that the build completed and the database schema is available.
+- If the command fails while loading decorated entities, see the next item.
+
+### Seed command fails with a TypeScript or decorator error
+
+`typeorm-extension` loads `src/**/*.entity.ts` files that use decorators. Its CLI needs a TypeScript loader (`tsx` or `ts-node`) or compiled JavaScript for decorated entities. This repository does not declare such a loader. The current `pnpm seed` script is exactly `typeorm-extension seed:run`; no alternative seed script exists here.
 
 ### Google OAuth prevents the app from starting
 
