@@ -26,7 +26,9 @@
     "not_found": "Không tìm thấy thú cưng.",
     "registration_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.",
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
-    "forbidden": "Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng."
+    "forbidden": "Bạn không có quyền xem thông tin thú cưng.",
+    "invalid_query": "Tham số truy vấn không hợp lệ: {field}.",
+    "owner_filter": "Chỉ ADMIN được lọc thú cưng theo chủ nuôi."
   },
   "clinics": {
     "invalid_id": "ID phòng khám không hợp lệ.",

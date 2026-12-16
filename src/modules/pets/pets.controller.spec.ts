@@ -1,7 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import type { INestApplication } from '@nestjs/common';
-import { ValidationPipe } from '@nestjs/common';
 import ImageKit from '@imagekit/nodejs';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -11,7 +10,6 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { FindManyOptions } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
@@ -30,9 +28,24 @@ describe('Pets API', () => {
   );
   const secret = 'pets-endpoint-test-secret';
   const jwt = new JwtService({ secret });
-  const find = vi.fn<(options: FindManyOptions<PetEntity>) => unknown>();
-  const findOneBy =
-    vi.fn<(where: { id: string; owner_user_id: string }) => unknown>();
+  const qb = {
+    leftJoin: vi.fn().mockReturnThis(),
+    addSelect: vi.fn().mockReturnThis(),
+    andWhere: vi.fn().mockReturnThis(),
+    orderBy: vi.fn().mockReturnThis(),
+    addOrderBy: vi.fn().mockReturnThis(),
+    skip: vi.fn().mockReturnThis(),
+    take: vi.fn().mockReturnThis(),
+    getManyAndCount: vi.fn(),
+    getOne: vi.fn(),
+  };
+  const createQueryBuilder = vi.fn(() => qb);
+  const owner = {
+    id: '0c442ae0-e111-44aa-baa2-428aeb77409a',
+    full_name: 'Alice',
+    email: 'alice@example.com',
+    phone: null,
+  };
   const otherOwnerPetId = '6eba551c-073c-4fb5-96c1-7c124abd64cb';
   const missingPetId = '082de563-f430-42e6-bae1-4155af2bce6c';
   const minimalPet = {
@@ -88,8 +101,7 @@ describe('Pets API', () => {
         {
           provide: getRepositoryToken(PetEntity),
           useValue: {
-            find,
-            findOneBy,
+            createQueryBuilder,
             create: (pet: Partial<PetEntity>) => pet,
             save,
           },
@@ -111,28 +123,10 @@ describe('Pets API', () => {
   });
 
   beforeEach(() => {
-    const pets = [
-      { ...completePet, owner_user_id: 'alice' },
-      { ...minimalPet, owner_user_id: 'alice' },
-      { ...minimalPet, id: otherOwnerPetId, owner_user_id: 'bob' },
-    ];
-    findOneBy.mockReset();
-    findOneBy.mockImplementation(
-      ({ id, owner_user_id }) =>
-        pets.find(
-          (pet) => pet.id === id && pet.owner_user_id === owner_user_id,
-        ) ?? null,
-    );
+    vi.clearAllMocks();
     getFile.mockReset();
-    save.mockClear();
-    find.mockReset();
-    find.mockImplementation(({ where }) => {
-      if (Array.isArray(where) || !where) {
-        throw new Error('Expected a single owner filter');
-      }
-
-      return pets.filter((pet) => pet.owner_user_id === where.owner_user_id);
-    });
+    qb.getManyAndCount.mockResolvedValue([[], 0]);
+    qb.getOne.mockResolvedValue(null);
   });
 
   afterAll(async () => {
@@ -305,15 +299,17 @@ describe('Pets API', () => {
         .auth('invalid', { type: 'bearer' })
         .send(payload)
         .expect(401);
-      await post()
-        .auth(tokenFor('staff', RoleEnum.ADMIN), { type: 'bearer' })
-        .set('Accept-Language', 'vi')
-        .send(payload)
-        .expect(403, {
-          statusCode: 403,
-          error: 'Forbidden',
-          message: 'Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.',
-        });
+      for (const role of [RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN]) {
+        await post()
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .set('Accept-Language', 'vi')
+          .send(payload)
+          .expect(403, {
+            statusCode: 403,
+            error: 'Forbidden',
+            message: 'Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.',
+          });
+      }
       expect(save).not.toHaveBeenCalled();
       expect(getFile).not.toHaveBeenCalled();
     });
@@ -342,27 +338,117 @@ describe('Pets API', () => {
     });
   });
 
-  it('returns only the authenticated owner’s pets with the full response shape', async () => {
-    await request(app.getHttpServer())
-      .get('/api/pets?owner_user_id=bob')
-      .auth(tokenFor('alice'), { type: 'bearer' })
-      .expect(200, {
-        code: 200,
-        message: 'Success',
-        data: [{ ...completePet, weight: 12.4 }, minimalPet],
-      });
+  const list = (query: object = {}, role = RoleEnum.CUSTOMER) =>
+    request(app.getHttpServer())
+      .get('/api/pets')
+      .query(query)
+      .auth(tokenFor('alice', role), { type: 'bearer' });
 
-    expect(find).toHaveBeenCalledExactlyOnceWith({
-      where: { owner_user_id: 'alice' },
-      order: { created_at: 'DESC', id: 'DESC' },
+  it('limits customer search and totals to owned pets and omits owner data', async () => {
+    qb.getManyAndCount.mockResolvedValue([
+      [{ ...completePet, owner }, minimalPet],
+      2,
+    ]);
+    await list({ search: 'Mi' }).expect(200, {
+      code: 200,
+      message: 'Success',
+      data: {
+        items: [{ ...completePet, weight: 12.4 }, minimalPet],
+        meta: { page: 1, limit: 10, total: 2, total_pages: 1 },
+      },
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith('pet.owner_user_id = :viewerId', {
+      viewerId: 'alice',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith('(pet.name ILIKE :term)', {
+      term: '%Mi%',
+    });
+    expect(qb.leftJoin).not.toHaveBeenCalled();
+    expect(qb.orderBy).toHaveBeenCalledWith('pet.created_at', 'DESC');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('pet.id', 'DESC');
+  });
+
+  it('returns an empty page when no pets match', async () => {
+    await list().expect(200, {
+      code: 200,
+      message: 'Success',
+      data: {
+        items: [],
+        meta: { page: 1, limit: 10, total: 0, total_pages: 0 },
+      },
     });
   });
 
-  it('returns an empty list for a customer without pets', async () => {
-    await request(app.getHttpServer())
-      .get('/api/pets')
-      .auth(tokenFor('empty-customer'), { type: 'bearer' })
-      .expect(200, { code: 200, message: 'Success', data: [] });
+  it('paginates admin search and exposes only the owner summary', async () => {
+    qb.getManyAndCount.mockResolvedValue([[{ ...minimalPet, owner }], 11]);
+    const res = await list(
+      {
+        page: 3,
+        limit: 5,
+        sort_by: 'name',
+        sort_order: 'ASC',
+        search: 'Alice',
+        species: 'Cat',
+        gender: 'Female',
+        owner_user_id: owner.id,
+      },
+      RoleEnum.ADMIN,
+    ).expect(200);
+    expect(res.body.data).toEqual({
+      items: [
+        { ...minimalPet, owner: { id: owner.id, full_name: owner.full_name } },
+      ],
+      meta: { total: 11, page: 3, limit: 5, total_pages: 3 },
+    });
+    expect(qb.skip).toHaveBeenCalledWith(10);
+    expect(qb.take).toHaveBeenCalledWith(5);
+    expect(qb.orderBy).toHaveBeenCalledWith('pet.name', 'ASC');
+    expect(qb.andWhere).toHaveBeenCalledWith('pet.owner_user_id = :ownerId', {
+      ownerId: owner.id,
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('owner.email ILIKE'),
+      { term: '%Alice%' },
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith('pet.gender = :gender', {
+      gender: 'Female',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('pet.species'),
+      { species: 'Cat' },
+    );
+  });
+
+  it('rejects a customer owner filter', async () => {
+    await list({ owner_user_id: owner.id }).expect(400);
+    expect(qb.getManyAndCount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { page: 0 },
+    { page: 'abc' },
+    { limit: -1 },
+    { limit: 0 },
+    { limit: 101 },
+    { limit: 1.5 },
+    { sort_by: 'password_hash' },
+    { sort_order: 'INVALID' },
+    { gender: 'Other' },
+    { owner_user_id: 'bad' },
+    { extra: 'test' },
+  ])('rejects invalid query %j', async (query) => {
+    await list(query, RoleEnum.ADMIN).expect(400);
+    expect(createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['vi', 'Tham số truy vấn không hợp lệ: limit.'],
+    ['en', 'Invalid query parameter: limit.'],
+  ])('localizes query errors in %s', async (language, message) => {
+    const result = await list({ limit: 0 })
+      .set('Accept-Language', language)
+      .expect(400);
+    expect(result.body.message).toContain(message);
   });
 
   it('rejects missing and invalid tokens before querying pets', async () => {
@@ -380,19 +466,19 @@ describe('Pets API', () => {
         message: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
         error: 'Unauthorized',
       });
-    expect(find).not.toHaveBeenCalled();
+    expect(createQueryBuilder).not.toHaveBeenCalled();
   });
 
   it.each([
     {
-      role: RoleEnum.ADMIN,
+      role: RoleEnum.CLINIC_ADMIN,
       language: 'vi',
-      message: 'Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng.',
+      message: 'Bạn không có quyền xem thông tin thú cưng.',
     },
     {
       role: RoleEnum.CLINIC_ADMIN,
       language: 'en',
-      message: 'Only accounts with the CUSTOMER role can view the pet list.',
+      message: 'You do not have permission to view pets.',
     },
   ])(
     'rejects the $role role with a message in $language before querying pets',
@@ -406,11 +492,11 @@ describe('Pets API', () => {
           message,
           error: 'Forbidden',
         });
-      expect(find).not.toHaveBeenCalled();
+      expect(createQueryBuilder).not.toHaveBeenCalled();
     },
   );
 
-  it('documents an array response with nullable profile properties', () => {
+  it('documents a paginated response with nullable profile properties', () => {
     const document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().addBearerAuth().build(),
@@ -435,26 +521,39 @@ describe('Pets API', () => {
     });
     expect(document.paths['/api/pets']?.get?.responses).toMatchObject({
       '200': {
-        description:
-          'Danh sách thú cưng của khách hàng, có thể là danh sách rỗng.',
+        description: 'Danh sách thú cưng chưa bị xóa và thông tin phân trang.',
       },
       '401': {
         description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
       },
       '403': {
-        description:
-          'Chỉ tài khoản có vai trò CUSTOMER được xem danh sách thú cưng.',
+        description: 'Bạn không có quyền xem thông tin thú cưng.',
       },
     });
-    expect(document.components?.schemas?.PetListResponseDto).toMatchObject({
+    expect(document.paths['/api/pets']?.get?.parameters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'page',
+          required: false,
+          schema: expect.objectContaining({ type: 'integer', default: 1 }),
+        }),
+        expect.objectContaining({
+          name: 'limit',
+          required: false,
+          schema: expect.objectContaining({ type: 'integer', default: 10 }),
+        }),
+      ]),
+    );
+    expect(document.components?.schemas?.PetPageDto).toMatchObject({
       properties: {
-        data: {
+        items: {
           type: 'array',
-          items: { $ref: '#/components/schemas/PetListItemDto' },
+          items: { $ref: '#/components/schemas/PetSummaryDto' },
         },
+        meta: {},
       },
     });
-    expect(document.components?.schemas?.PetListItemDto).toMatchObject({
+    expect(document.components?.schemas?.PetSummaryDto).toMatchObject({
       required: Object.keys(minimalPet),
       properties: {
         date_of_birth: { type: 'string', format: 'date', nullable: true },
@@ -468,15 +567,19 @@ describe('Pets API', () => {
     it.each([{ ...completePet, weight: 12.4 }, minimalPet])(
       'returns the single owned pet $name as a profile object',
       async (pet) => {
+        qb.getOne.mockResolvedValue({ ...pet, owner });
         await request(app.getHttpServer())
           .get(`/api/pets/${pet.id}?owner_user_id=bob`)
           .auth(tokenFor('alice'), { type: 'bearer' })
           .expect(200, { code: 200, message: 'Success', data: pet });
 
-        expect(findOneBy).toHaveBeenCalledExactlyOnceWith({
+        expect(qb.andWhere).toHaveBeenCalledWith('pet.id = :id', {
           id: pet.id,
-          owner_user_id: 'alice',
         });
+        expect(qb.andWhere).toHaveBeenCalledWith(
+          'pet.owner_user_id = :viewerId',
+          { viewerId: 'alice' },
+        );
       },
     );
 
@@ -496,7 +599,7 @@ describe('Pets API', () => {
             error: 'Bad Request',
           });
 
-        expect(findOneBy).not.toHaveBeenCalled();
+        expect(qb.getOne).not.toHaveBeenCalled();
       },
     );
 
@@ -514,10 +617,7 @@ describe('Pets API', () => {
             .expect(404, { statusCode: 404, message, error: 'Not Found' });
         }
 
-        expect(findOneBy.mock.calls).toEqual([
-          [{ id: missingPetId, owner_user_id: 'alice' }],
-          [{ id: otherOwnerPetId, owner_user_id: 'alice' }],
-        ]);
+        expect(qb.getOne).toHaveBeenCalledTimes(2);
       },
     );
 
@@ -526,9 +626,27 @@ describe('Pets API', () => {
       await request(app.getHttpServer()).get(path).expect(401);
       await request(app.getHttpServer())
         .get(path)
-        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .auth(tokenFor('staff', RoleEnum.CLINIC_ADMIN), { type: 'bearer' })
         .expect(403);
-      expect(findOneBy).not.toHaveBeenCalled();
+      expect(qb.getOne).not.toHaveBeenCalled();
+    });
+
+    it('allows an admin to view another owner’s pet with contact information', async () => {
+      qb.getOne.mockResolvedValue({
+        ...minimalPet,
+        owner: { ...owner, password_hash: 'private' },
+      });
+      await request(app.getHttpServer())
+        .get('/api/pets/' + minimalPet.id)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: { ...minimalPet, owner },
+        });
+      expect(qb.andWhere).toHaveBeenCalledExactlyOnceWith('pet.id = :id', {
+        id: minimalPet.id,
+      });
     });
 
     it('documents the UUID parameter and a single profile object', () => {
@@ -562,7 +680,7 @@ describe('Pets API', () => {
       });
       expect(document.components?.schemas?.PetDetailsResponseDto).toMatchObject(
         {
-          properties: { data: { $ref: '#/components/schemas/PetListItemDto' } },
+          properties: { data: { $ref: '#/components/schemas/PetDetailsDto' } },
         },
       );
     });
