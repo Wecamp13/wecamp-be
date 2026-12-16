@@ -1,0 +1,169 @@
+import 'dotenv/config';
+import { randomUUID } from 'node:crypto';
+import { DataSource } from 'typeorm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import ClinicServiceSeeder, {
+  clinicServiceFixtures,
+} from '../seeds/clinic-service.seed.js';
+import { ClinicEntity } from '../../modules/clinics/entities/clinic.entity.js';
+import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clinic-service.entity.js';
+import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
+
+const clinicAId = '10000000-0000-4000-8000-000000000001';
+const clinicBId = '10000000-0000-4000-8000-000000000002';
+const clinicCId = '10000000-0000-4000-8000-000000000003';
+
+describe('clinic service seed fixtures', () => {
+  it('covers active, inactive, isolated, and service-free clinics', () => {
+    const clinicAServices = clinicServiceFixtures.filter(
+      (service) => service.clinic_id === clinicAId,
+    );
+    const clinicBServices = clinicServiceFixtures.filter(
+      (service) => service.clinic_id === clinicBId,
+    );
+
+    expect(clinicAServices).toHaveLength(3);
+    expect(clinicAServices.some((service) => service.is_active)).toBe(true);
+    expect(clinicAServices.some((service) => !service.is_active)).toBe(true);
+    expect(clinicBServices).toHaveLength(2);
+    expect(
+      clinicServiceFixtures.some(
+        (service) => String(service.clinic_id) === clinicCId,
+      ),
+    ).toBe(false);
+  });
+});
+
+const testDatabase = {
+  host: process.env.TEST_DB_HOST,
+  port: Number(process.env.TEST_DB_PORT ?? 5432),
+  username: process.env.TEST_DB_USERNAME,
+  password: process.env.TEST_DB_PASSWORD,
+  database: process.env.TEST_DB_DATABASE,
+};
+const hasTestDatabase = Boolean(
+  testDatabase.host && testDatabase.username && testDatabase.database,
+);
+
+describe.skipIf(!hasTestDatabase)(
+  'clinic services database migration',
+  () => {
+    let dataSource!: DataSource;
+    let schemaName: string;
+
+    beforeAll(async () => {
+      schemaName = `clinic_services_test_${randomUUID().replaceAll('-', '')}`;
+
+      const bootstrapDataSource = new DataSource({
+        type: 'postgres',
+        ...testDatabase,
+      });
+      await bootstrapDataSource.initialize();
+      await bootstrapDataSource.query(`CREATE SCHEMA "${schemaName}"`);
+      await bootstrapDataSource.destroy();
+
+      dataSource = new DataSource({
+        type: 'postgres',
+        ...testDatabase,
+        entities: [ClinicEntity, ClinicServiceEntity],
+        synchronize: false,
+        extra: { options: `-c search_path=${schemaName}` },
+      });
+      await dataSource.initialize();
+      await dataSource.query(`
+        CREATE TABLE "clinics" (
+          "id" uuid PRIMARY KEY,
+          "name" character varying NOT NULL
+        )
+      `);
+    });
+
+    afterAll(async () => {
+      if (dataSource?.isInitialized) {
+        await dataSource.query(`DROP SCHEMA "${schemaName}" CASCADE`);
+        await dataSource.destroy();
+      }
+    });
+
+    it('applies constraints, seeds valid services, and rolls back cleanly', async () => {
+      await dataSource.query(
+        'INSERT INTO "clinics" ("id", "name") VALUES ($1, $2), ($3, $4), ($5, $6)',
+        [
+          clinicAId,
+          'Clinic A',
+          clinicBId,
+          'Clinic B',
+          clinicCId,
+          'Clinic C',
+        ],
+      );
+
+      const queryRunner = dataSource.createQueryRunner();
+      await queryRunner.connect();
+      const migration = new CreateClinicServices1767225600000();
+
+      try {
+        await migration.up(queryRunner);
+        await new ClinicServiceSeeder().run(dataSource);
+
+        const seededRows: Array<{
+          clinic_id: string;
+          is_active: boolean;
+        }> = await queryRunner.query(
+          'SELECT "clinic_id", "is_active" FROM "clinic_services"',
+        );
+        expect(seededRows).toHaveLength(5);
+        expect(
+          seededRows.filter((service) => service.clinic_id === clinicAId),
+        ).toHaveLength(3);
+        expect(
+          seededRows.filter((service) => service.clinic_id === clinicBId),
+        ).toHaveLength(2);
+        expect(
+          seededRows.some((service) => service.clinic_id === clinicCId),
+        ).toBe(false);
+
+        await expect(
+          queryRunner.query(
+            `INSERT INTO "clinic_services"
+              ("clinic_id", "name", "price", "duration_minutes")
+              VALUES ($1, 'Invalid clinic', 10, 10)`,
+            ['90000000-0000-4000-8000-000000000001'],
+          ),
+        ).rejects.toThrow();
+
+        await expect(
+          queryRunner.query(
+            `INSERT INTO "clinic_services"
+              ("clinic_id", "name", "price", "duration_minutes")
+              VALUES ($1, 'Negative price', -1, 10)`,
+            [clinicAId],
+          ),
+        ).rejects.toThrow();
+
+        await expect(
+          queryRunner.query(
+            `INSERT INTO "clinic_services"
+              ("clinic_id", "name", "price", "duration_minutes")
+              VALUES ($1, 'Zero duration', 10, 0)`,
+            [clinicAId],
+          ),
+        ).rejects.toThrow();
+
+        await expect(
+          queryRunner.query(
+            `INSERT INTO "clinic_services"
+              ("clinic_id", "name", "price", "duration_minutes")
+              VALUES ($1, 'Negative duration', 10, -1)`,
+            [clinicAId],
+          ),
+        ).rejects.toThrow();
+
+        await migration.down(queryRunner);
+        expect(await queryRunner.hasTable('clinic_services')).toBe(false);
+      } finally {
+        await queryRunner.release();
+      }
+    });
+  },
+);

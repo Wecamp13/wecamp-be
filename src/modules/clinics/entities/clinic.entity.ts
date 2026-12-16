@@ -1,5 +1,7 @@
-import { Column, Entity } from 'typeorm';
+import { Column, Entity, OneToMany } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity.js';
+import { ClinicServiceEntity } from '../../clinic-services/entities/clinic-service.entity.js';
 
 @Entity('clinics')
 export class ClinicEntity extends BaseEntity {
@@ -32,4 +34,7 @@ export class ClinicEntity extends BaseEntity {
 
   @Column({ type: 'boolean', default: true })
   is_active!: boolean;
+
+  @OneToMany(() => ClinicServiceEntity, (service) => service.clinic)
+  services!: Relation<ClinicServiceEntity[]>;
 }
