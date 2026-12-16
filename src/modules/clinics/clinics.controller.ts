@@ -1,8 +1,10 @@
-import { Controller, Get, Query, Req, UseFilters } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseFilters } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator.js';
@@ -12,8 +14,12 @@ import { ClinicsAuthReader } from './clinics-auth.reader.js';
 import { ClinicsQueryExceptionFilter } from './clinics-query-exception.filter.js';
 import { ClinicsService } from './clinics.service.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
-import { ClinicListResponseDto } from './dto/clinic-list-item.dto.js';
+import {
+  ClinicDetailsResponseDto,
+  ClinicListResponseDto,
+} from './dto/clinic-list-item.dto.js';
 import { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
+import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 
 @ApiTags('Clinics')
 @UseFilters(ClinicsQueryExceptionFilter)
@@ -46,5 +52,33 @@ export class ClinicsController {
   ): Promise<PaginationResult<ClinicListItemDto>> {
     request.user = await this.clinicsAuthReader.read(request);
     return this.clinicsService.findAll(query, request.user);
+  }
+
+  @Public()
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Xem chi tiết phòng khám',
+    description:
+      'Công khai. Token Bearer hợp lệ của ADMIN thấy cả phòng khám ngừng hoạt động. ' +
+      'Người gọi ẩn danh, CUSTOMER, CLINIC_ADMIN, hoặc token thiếu hay không hợp lệ chỉ thấy phòng khám đang hoạt động. ' +
+      'Phòng khám đã xóa hoặc không tồn tại trả về 404.',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({
+    description: 'Chi tiết phòng khám.',
+    type: ClinicDetailsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'ID phòng khám không hợp lệ.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy phòng khám.',
+  })
+  async findOne(
+    @Param('id', ParseClinicIdPipe) id: string,
+    @Req() request: RequestWithOptionalUser,
+  ): Promise<ClinicListItemDto> {
+    request.user = await this.clinicsAuthReader.read(request);
+    return this.clinicsService.findOne(id, request.user);
   }
 }
