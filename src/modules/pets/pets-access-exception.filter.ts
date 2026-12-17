@@ -16,11 +16,12 @@ export class PetsAccessExceptionFilter implements ExceptionFilter {
     host: ArgumentsHost,
   ): void {
     const unauthorized = exception instanceof UnauthorizedException;
-    const isRegistration =
-      host.switchToHttp().getRequest<Request>().method === 'POST';
-    const forbiddenKey = isRegistration
-      ? 'errors.pets.registration_forbidden'
-      : 'errors.pets.forbidden';
+    const method = host.switchToHttp().getRequest<Request>().method;
+    const forbiddenKey =
+      {
+        POST: 'errors.pets.registration_forbidden',
+        PATCH: 'errors.pets.update_forbidden',
+      }[method] ?? 'errors.pets.forbidden';
     const message = this.i18n.t(
       unauthorized ? 'errors.pets.unauthorized' : forbiddenKey,
     );

@@ -22,6 +22,8 @@
     "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
   },
   "pets": {
+    "update_forbidden": "Bạn không có quyền cập nhật thú cưng.",
+    "empty_update": "Vui lòng gửi ít nhất một trường cần cập nhật.",
     "invalid_id": "ID thú cưng không hợp lệ.",
     "not_found": "Không tìm thấy thú cưng.",
     "registration_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.",

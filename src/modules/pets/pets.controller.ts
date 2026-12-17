@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -39,11 +40,31 @@ import {
   CreatedPetResponseDto,
   PetDetailsResponseDto,
   PetListResponseDto,
+  UpdatedPetResponseDto,
 } from './dto/pet-list-item.dto.js';
 import { QueryPetDto } from './dto/query-pet.dto.js';
+import { UpdatePetDto } from './dto/update-pet.dto.js';
 import { ParsePetIdPipe } from './parse-pet-id.pipe.js';
 import { PetsAccessExceptionFilter } from './pets-access-exception.filter.js';
 import { PetsService } from './pets.service.js';
+
+function petBodyPipe(expectedType: typeof CreatePetDto | typeof UpdatePetDto) {
+  return new ValidationPipe({
+    expectedType,
+    transform: true,
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    exceptionFactory: (errors) => {
+      for (const error of errors) {
+        if (error.constraints?.whitelistValidation) {
+          error.constraints.whitelistValidation =
+            'validation.pets.unexpected_field';
+        }
+      }
+      return i18nValidationErrorFactory(errors);
+    },
+  });
+}
 
 @ApiTags('Pets')
 @ApiBearerAuth()
@@ -91,26 +112,60 @@ export class PetsController {
   create(
     @Req() request: RequestWithUser,
     // Readonly emits Object metadata so only the localized pipe validates this DTO.
-    @Body(
-      new ValidationPipe({
-        expectedType: CreatePetDto,
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        exceptionFactory: (errors) => {
-          for (const error of errors) {
-            if (error.constraints?.whitelistValidation) {
-              error.constraints.whitelistValidation =
-                'validation.pets.unexpected_field';
-            }
-          }
-          return i18nValidationErrorFactory(errors);
-        },
-      }),
-    )
+    @Body(petBodyPipe(CreatePetDto))
     dto: Readonly<CreatePetDto>,
   ): Promise<CreatedPetResponseDto['data']> {
     return this.petsService.create(request.user.sub, dto);
+  }
+
+  @Patch(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary:
+      'Cập nhật thú cưng của mình (CUSTOMER) hoặc của bất kỳ chủ nuôi nào (ADMIN).',
+    description:
+      'Gửi ít nhất một trường. Trường bỏ qua sẽ giữ nguyên. Gửi null để xóa thông tin tùy chọn. Không được đổi chủ nuôi. Nếu ảnh không hợp lệ, toàn bộ thay đổi bị từ chối.',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiBody({
+    type: UpdatePetDto,
+    examples: {
+      profile: {
+        summary: 'Đổi tên và cân nặng',
+        value: { name: 'Milo', weight: 5.2 },
+      },
+      other: {
+        summary: 'Đổi loài',
+        value: { species: PetSpecies.OTHER, species_other: 'Rùa' },
+      },
+      removeAvatar: {
+        summary: 'Gỡ ảnh đại diện',
+        value: { avatar_file_id: null },
+      },
+    },
+  })
+  @ApiOkResponse({
+    type: UpdatedPetResponseDto,
+    description: 'Hồ sơ thú cưng sau khi cập nhật.',
+  })
+  @ApiBadRequestResponse({
+    description: 'ID, thông tin cập nhật hoặc ảnh đại diện không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Bạn không có quyền cập nhật thú cưng.',
+  })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy thú cưng.' })
+  @ApiBadGatewayResponse({ description: 'Không thể kiểm tra ảnh đại diện.' })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  update(
+    @Param('id', ParsePetIdPipe) id: string,
+    @Req() request: RequestWithUser,
+    @Body(petBodyPipe(UpdatePetDto)) dto: Readonly<UpdatePetDto>,
+  ): Promise<UpdatedPetResponseDto['data']> {
+    return this.petsService.update(id, request.user, dto);
   }
 
   @Get()
