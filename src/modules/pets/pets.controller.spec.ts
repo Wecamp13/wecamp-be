@@ -33,6 +33,9 @@ describe('Pets API', () => {
   const jwt = new JwtService({ secret });
 
   const qb = {
+    softDelete: vi.fn().mockReturnThis(),
+    where: vi.fn().mockReturnThis(),
+    execute: vi.fn(),
     leftJoin: vi.fn().mockReturnThis(),
     addSelect: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
@@ -392,6 +395,103 @@ describe('Pets API', () => {
     });
   });
 
+  describe('DELETE /api/pets/:id', () => {
+    const remove = (id: string, role = RoleEnum.CUSTOMER) =>
+      request(app.getHttpServer())
+        .delete('/api/pets/' + id)
+        .auth(tokenFor('alice', role), { type: 'bearer' });
+
+    beforeEach(() => {
+      qb.execute.mockReset().mockResolvedValue({ affected: 1 });
+    });
+
+    it('soft-deletes only the authenticated customer’s pet in one write', async () => {
+      await remove(completePet.id)
+        .query({ owner_user_id: 'bob' })
+        .expect(200, { code: 200, message: 'Success', data: null });
+
+      expect(qb.softDelete).toHaveBeenCalledOnce();
+
+      expect(qb.where).toHaveBeenCalledWith({
+        id: completePet.id,
+        owner_user_id: 'alice',
+      });
+
+      expect(qb.execute).toHaveBeenCalledOnce();
+      expect(qb.getOne).not.toHaveBeenCalled();
+      expect(getFile).not.toHaveBeenCalled();
+    });
+
+    it('allows an admin to soft-delete a pet across owners', async () => {
+      await remove(otherOwnerPetId, RoleEnum.ADMIN).expect(200);
+
+      expect(qb.softDelete).toHaveBeenCalledOnce();
+
+      expect(qb.where).toHaveBeenCalledWith({
+        id: otherOwnerPetId,
+      });
+
+      expect(qb.execute).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['en', 'Pet not found.'],
+      ['vi', 'Không tìm thấy thú cưng.'],
+    ])(
+      'hides missing and inaccessible pets in %s',
+      async (language, message) => {
+        qb.execute.mockResolvedValue({ affected: 0 });
+
+        for (const id of [missingPetId, otherOwnerPetId]) {
+          await remove(id).set('Accept-Language', language).expect(404, {
+            statusCode: 404,
+            error: 'Not Found',
+            message,
+          });
+        }
+      },
+    );
+
+    it('returns 404 for a repeated deletion even by an admin', async () => {
+      qb.execute
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockResolvedValueOnce({ affected: 0 });
+
+      await remove(minimalPet.id).expect(200);
+      await remove(minimalPet.id, RoleEnum.ADMIN).expect(404);
+    });
+
+    it('rejects malformed IDs, missing and invalid credentials before writing', async () => {
+      const path = '/api/pets/' + minimalPet.id;
+
+      await remove('invalid-id').expect(400);
+      await request(app.getHttpServer()).delete(path).expect(401);
+
+      await request(app.getHttpServer())
+        .delete(path)
+        .auth('invalid', { type: 'bearer' })
+        .expect(401);
+
+      await request(app.getHttpServer())
+        .delete(path)
+        .auth(tokenFor(''), { type: 'bearer' })
+        .expect(403);
+
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You do not have permission to delete pets.'],
+      ['vi', 'Bạn không có quyền xóa thú cưng.'],
+    ])('denies clinic admins in %s', async (language, message) => {
+      await remove(minimalPet.id, RoleEnum.CLINIC_ADMIN)
+        .set('Accept-Language', language)
+        .expect(403, { statusCode: 403, error: 'Forbidden', message });
+
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+  });
+
   const list = (query: object = {}, role = RoleEnum.CUSTOMER) =>
     request(app.getHttpServer())
       .get('/api/pets')
@@ -589,6 +689,25 @@ describe('Pets API', () => {
         },
       });
 
+      // SCRUM-121: DELETE endpoint documentation
+      expect(document.paths['/api/pets/{id}']?.delete).toMatchObject({
+        parameters: [
+          expect.objectContaining({
+            name: 'id',
+            in: 'path',
+            required: true,
+          }),
+        ],
+        responses: {
+          '200': {},
+          '400': {},
+          '401': {},
+          '403': {},
+          '404': {},
+        },
+      });
+
+      // SCRUM-150: POST endpoint documentation
       expect(document.paths['/api/pets']?.post?.responses).toMatchObject({
         '201': {},
         '400': {},
@@ -597,6 +716,7 @@ describe('Pets API', () => {
         '502': {},
       });
 
+      // SCRUM-150: Paginated GET endpoint documentation
       expect(document.paths['/api/pets']?.get?.responses).toMatchObject({
         '200': {
           description:

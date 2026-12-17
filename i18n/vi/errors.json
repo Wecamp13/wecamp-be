@@ -25,6 +25,7 @@
     "invalid_id": "ID thú cưng không hợp lệ.",
     "not_found": "Không tìm thấy thú cưng.",
     "registration_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.",
+    "delete_forbidden": "Bạn không có quyền xóa thú cưng.",
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Bạn không có quyền xem thông tin thú cưng.",
     "invalid_query": "Tham số truy vấn không hợp lệ: {field}.",

@@ -194,6 +194,28 @@ export class PetsService {
     return profile;
   }
 
+  async remove(id: string, viewer: Viewer): Promise<null> {
+    const isAdmin = viewer.roles.includes(RoleEnum.ADMIN);
+    if (
+      !viewer.sub ||
+      (!isAdmin && !viewer.roles.includes(RoleEnum.CUSTOMER))
+    ) {
+      throw new ForbiddenException(this.i18n.t('errors.pets.delete_forbidden'));
+    }
+
+    // TypeORM adds deleted_at IS NULL to the same write as the ownership check.
+    const result = await this.pets
+      .createQueryBuilder()
+      .softDelete()
+      .where(isAdmin ? { id } : { id, owner_user_id: viewer.sub })
+      .execute();
+
+    if (!result.affected) {
+      throw new NotFoundException(this.i18n.t('errors.pets.not_found'));
+    }
+    return null;
+  }
+
   private toPetProfile(pet: PetEntity): PetListItemDto {
     return {
       id: pet.id,
