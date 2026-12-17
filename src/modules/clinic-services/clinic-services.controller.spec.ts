@@ -28,6 +28,9 @@ describe('Clinic services API', () => {
       options: FindManyOptions<ClinicServiceEntity>,
     ) => Promise<[ClinicServiceEntity[], number]>
   >();
+  const findService = vi.fn<
+    (where: { id: string; clinic_id: string }) => Promise<ClinicServiceEntity | null>
+  >();
   const clinicId = '10000000-0000-4000-8000-000000000001';
   const otherClinicId = '10000000-0000-4000-8000-000000000002';
   const clinicService = Object.assign(new ClinicServiceEntity(), {
@@ -81,7 +84,10 @@ describe('Clinic services API', () => {
         },
         {
           provide: getRepositoryToken(ClinicServiceEntity),
-          useValue: { findAndCount: findServices },
+          useValue: {
+            findAndCount: findServices,
+            findOneBy: findService,
+          },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -100,7 +106,9 @@ describe('Clinic services API', () => {
   beforeEach(() => {
     findClinic.mockReset();
     findClinic.mockImplementation(({ id }) =>
-      [clinicId, otherClinicId].includes(id) ? { id } : null,
+      [clinicId, otherClinicId].includes(id)
+        ? { id, is_active: true }
+        : null,
     );
     findServices.mockReset();
     findServices.mockImplementation(async ({ where }) => {
@@ -115,6 +123,12 @@ describe('Clinic services API', () => {
       );
       return [items, items.length];
     });
+    findService.mockReset();
+    findService.mockImplementation(({ id, clinic_id }) =>
+      [clinicService, inactiveService, otherClinicService].find(
+        (service) => service.id === id && service.clinic_id === clinic_id,
+      ) ?? null,
+    );
   });
 
   afterAll(async () => {
@@ -289,6 +303,171 @@ describe('Clinic services API', () => {
         '401': {},
         '404': {},
       },
+    });
+  });
+
+  describe('GET /api/clinics/:clinicId/services/:serviceId', () => {
+    it('returns the full details of an active service in the requested clinic', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+        .auth(token(), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            id: clinicService.id,
+            clinic_id: clinicService.clinic_id,
+            name: clinicService.name,
+            description: clinicService.description,
+            price: 50,
+            duration_minutes: clinicService.duration_minutes,
+            is_active: clinicService.is_active,
+            created_at: clinicService.created_at.toISOString(),
+            updated_at: clinicService.updated_at.toISOString(),
+          },
+        });
+
+      expect(findClinic).toHaveBeenCalledExactlyOnceWith({ id: clinicId });
+      expect(findService).toHaveBeenCalledExactlyOnceWith({
+        id: clinicService.id,
+        clinic_id: clinicId,
+      });
+    });
+
+    it.each([
+      {
+        requestedClinicId: 'invalid-clinic-id',
+        requestedServiceId: clinicService.id,
+        message: 'The clinic ID is invalid.',
+      },
+      {
+        requestedClinicId: clinicId,
+        requestedServiceId: 'invalid-service-id',
+        message: 'The service ID is invalid.',
+      },
+    ])(
+      'rejects malformed path UUIDs before querying repositories',
+      async ({ requestedClinicId, requestedServiceId, message }) => {
+        await request(app.getHttpServer())
+          .get(
+            `/api/clinics/${requestedClinicId}/services/${requestedServiceId}`,
+          )
+          .auth(token(), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(findClinic).not.toHaveBeenCalled();
+        expect(findService).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['a missing service', '30000000-0000-4000-8000-000000000001'],
+      ['a service owned by another clinic', otherClinicService.id],
+    ])('returns 404 for %s', async (_description, requestedServiceId) => {
+      await request(app.getHttpServer())
+        .get(
+          `/api/clinics/${clinicId}/services/${requestedServiceId}`,
+        )
+        .auth(token(), { type: 'bearer' })
+        .expect(404, {
+          statusCode: 404,
+          message: 'Service not found.',
+          error: 'Not Found',
+        });
+
+      expect(findService).toHaveBeenCalledExactlyOnceWith({
+        id: requestedServiceId,
+        clinic_id: clinicId,
+      });
+    });
+
+    it('returns 404 for inactive services', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${clinicId}/services/${inactiveService.id}`)
+        .auth(token(), { type: 'bearer' })
+        .expect(404, {
+          statusCode: 404,
+          message: 'Service not found.',
+          error: 'Not Found',
+        });
+    });
+
+    it('returns 404 without querying services when the clinic is inactive', async () => {
+      findClinic.mockResolvedValue({ id: clinicId, is_active: false });
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+        .auth(token(), { type: 'bearer' })
+        .expect(404, {
+          statusCode: 404,
+          message: 'Clinic not found.',
+          error: 'Not Found',
+        });
+
+      expect(findService).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the parent clinic does not exist', async () => {
+      findClinic.mockResolvedValue(null);
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+        .auth(token(), { type: 'bearer' })
+        .expect(404, {
+          statusCode: 404,
+          message: 'Clinic not found.',
+          error: 'Not Found',
+        });
+
+      expect(findService).not.toHaveBeenCalled();
+    });
+
+    it('returns the standard 500 error payload for service repository failures', async () => {
+      findService.mockRejectedValue(new Error('database unavailable'));
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+        .auth(token(), { type: 'bearer' })
+        .expect(500, {
+          statusCode: 500,
+          message: 'Internal server error',
+        });
+    });
+
+    it('documents both UUID parameters and the service details response', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+
+      expect(
+        document.paths['/api/clinics/{clinicId}/services/{serviceId}']?.get,
+      ).toMatchObject({
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'clinicId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+          expect.objectContaining({
+            in: 'path',
+            name: 'serviceId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': {},
+          '400': {},
+          '401': {},
+          '404': {},
+        },
+      });
     });
   });
 });

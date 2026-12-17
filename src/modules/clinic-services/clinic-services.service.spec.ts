@@ -9,7 +9,10 @@ import { ClinicServicesService } from './clinic-services.service.js';
 describe('ClinicServicesService', () => {
   const clinicId = '10000000-0000-4000-8000-000000000001';
   const now = new Date('2026-01-01T00:00:00.000Z');
-  const clinic = Object.assign(new ClinicEntity(), { id: clinicId });
+  const clinic = Object.assign(new ClinicEntity(), {
+    id: clinicId,
+    is_active: true,
+  });
   const activeService = Object.assign(new ClinicServiceEntity(), {
     id: '20000000-0000-4000-8000-000000000001',
     clinic_id: clinicId,
@@ -26,6 +29,8 @@ describe('ClinicServicesService', () => {
   };
   const clinicServices = {
     findAndCount: vi.fn<Repository<ClinicServiceEntity>['findAndCount']>(),
+    find: vi.fn<Repository<ClinicServiceEntity>['find']>(),
+    findOneBy: vi.fn<Repository<ClinicServiceEntity>['findOneBy']>(),
   };
   const i18n = { t: vi.fn((key: string) => key) };
   let service: ClinicServicesService;
@@ -34,6 +39,8 @@ describe('ClinicServicesService', () => {
     vi.clearAllMocks();
     clinics.findOneBy.mockResolvedValue(clinic);
     clinicServices.findAndCount.mockResolvedValue([[activeService], 1]);
+    clinicServices.find.mockResolvedValue([activeService]);
+    clinicServices.findOneBy.mockResolvedValue(activeService);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -130,6 +137,105 @@ describe('ClinicServicesService', () => {
 
     await expect(
       service.findActiveByClinic(clinicId, { page: 1, limit: 10 }),
+    ).rejects.toBe(error);
+  });
+
+  it('finds a service by both IDs and maps the full active service response', async () => {
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
+    ).resolves.toEqual({
+      id: activeService.id,
+      clinic_id: clinicId,
+      name: 'Consultation',
+      description: null,
+      price: 50,
+      duration_minutes: 30,
+      is_active: true,
+      created_at: now,
+      updated_at: now,
+    });
+
+    expect(clinics.findOneBy).toHaveBeenCalledExactlyOnceWith({ id: clinicId });
+    expect(clinicServices.findOneBy).toHaveBeenCalledExactlyOnceWith({
+      id: activeService.id,
+      clinic_id: clinicId,
+    });
+  });
+
+  it('returns not found when the service does not exist in the requested clinic', async () => {
+    clinicServices.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: {
+        statusCode: 404,
+        message: 'errors.clinic_services.service_not_found',
+        error: 'Not Found',
+      },
+    });
+  });
+
+  it('hides inactive services as not found', async () => {
+    clinicServices.findOneBy.mockResolvedValue(
+      Object.assign(new ClinicServiceEntity(), activeService, {
+        is_active: false,
+      }),
+    );
+
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: {
+        statusCode: 404,
+        message: 'errors.clinic_services.service_not_found',
+        error: 'Not Found',
+      },
+    });
+  });
+
+  it('hides inactive clinics without querying their services', async () => {
+    clinics.findOneBy.mockResolvedValue(
+      Object.assign(new ClinicEntity(), clinic, { is_active: false }),
+    );
+
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: {
+        statusCode: 404,
+        message: 'errors.clinic_services.clinic_not_found',
+        error: 'Not Found',
+      },
+    });
+    expect(clinicServices.findOneBy).not.toHaveBeenCalled();
+  });
+
+  it('returns not found when the parent clinic does not exist', async () => {
+    clinics.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: {
+        statusCode: 404,
+        message: 'errors.clinic_services.clinic_not_found',
+        error: 'Not Found',
+      },
+    });
+    expect(clinicServices.findOneBy).not.toHaveBeenCalled();
+  });
+
+  it('propagates service repository failures', async () => {
+    const error = new Error('database unavailable');
+    clinicServices.findOneBy.mockRejectedValue(error);
+
+    await expect(
+      service.findActiveOneByClinic(clinicId, activeService.id),
     ).rejects.toBe(error);
   });
 });

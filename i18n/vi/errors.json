@@ -65,7 +65,9 @@
   },
   "clinic_services": {
     "invalid_id": "ID phòng khám không hợp lệ.",
-    "clinic_not_found": "Không tìm thấy phòng khám."
+    "invalid_service_id": "ID dịch vụ không hợp lệ.",
+    "clinic_not_found": "Không tìm thấy phòng khám.",
+    "service_not_found": "Không tìm thấy dịch vụ."
   },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",

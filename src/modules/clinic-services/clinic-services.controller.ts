@@ -13,11 +13,13 @@ import {
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { ClinicServicesService } from './clinic-services.service.js';
 import {
+  ClinicServiceDetailsResponseDto,
   ClinicServiceListResponseDto,
   type ClinicServiceResponseDto,
 } from './dto/clinic-service-response.dto.js';
 import { ClinicServicesQueryDto } from './dto/clinic-services-query.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
+import { ParseClinicServiceIdPipe } from './parse-clinic-service-id.pipe.js';
 
 @ApiTags('Clinic Services')
 @ApiBearerAuth()
@@ -54,5 +56,33 @@ export class ClinicServicesController {
     @Query() query: ClinicServicesQueryDto,
   ): Promise<PaginationResult<ClinicServiceResponseDto>> {
     return this.clinicServices.findActiveByClinic(clinicId, query);
+  }
+
+  @Get(':clinicId/services/:serviceId')
+  @ApiOperation({ summary: 'Get an active service for a clinic' })
+  @ApiParam({
+    name: 'clinicId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'serviceId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({
+    description: 'Full details of the active service belonging to the clinic.',
+    type: ClinicServiceDetailsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'The clinic ID or service ID is not a valid UUID.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
+  @ApiNotFoundResponse({
+    description: 'The clinic or service was not found or is not visible.',
+  })
+  findActiveOneByClinic(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
+  ): Promise<ClinicServiceResponseDto> {
+    return this.clinicServices.findActiveOneByClinic(clinicId, serviceId);
   }
 }
