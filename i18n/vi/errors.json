@@ -63,6 +63,10 @@
     "clinic_admin_already_assigned": "Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.",
     "invalid_body": "Thông tin phòng khám không hợp lệ."
   },
+  "clinic_services": {
+    "invalid_id": "ID phòng khám không hợp lệ.",
+    "clinic_not_found": "Không tìm thấy phòng khám."
+  },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
     "phone_already_exists": "Số điện thoại này đã được sử dụng",

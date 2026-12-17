@@ -31,6 +31,18 @@ export default class ClinicSeeder implements Seeder {
           id: '2d9e5b70-1c84-4a63-b7f2-6e0a9c3d5814',
           name: 'Riverside Animal Care',
         },
+        {
+          id: '10000000-0000-4000-8000-000000000001',
+          name: 'Clinic A',
+        },
+        {
+          id: '10000000-0000-4000-8000-000000000002',
+          name: 'Clinic B',
+        },
+        {
+          id: '10000000-0000-4000-8000-000000000003',
+          name: 'Clinic C',
+        },
       ])
       .orIgnore()
       .execute();
