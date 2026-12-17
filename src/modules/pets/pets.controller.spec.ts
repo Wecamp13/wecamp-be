@@ -34,10 +34,9 @@ describe('Pets API', () => {
 
   const qb = {
     softDelete: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    execute: vi.fn(),
     leftJoin: vi.fn().mockReturnThis(),
     addSelect: vi.fn().mockReturnThis(),
+    where: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
     orderBy: vi.fn().mockReturnThis(),
     addOrderBy: vi.fn().mockReturnThis(),
@@ -49,6 +48,7 @@ describe('Pets API', () => {
     update: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
     returning: vi.fn().mockReturnThis(),
+    execute: vi.fn(),
   };
 
   const createQueryBuilder = vi.fn(() => qb);
