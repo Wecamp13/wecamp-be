@@ -8,7 +8,8 @@
     "file_too_large": "Image size must not exceed 10 MB",
     "unsupported_format": "Unsupported image format. Only JPEG, PNG and WebP are allowed",
     "invalid_content": "The uploaded file is not a valid image",
-    "upload_failed": "Failed to upload image. Please try again later"
+    "upload_failed": "Failed to upload image. Please try again later",
+    "unauthorized": "You are not authenticated"
   },
   "roles": {
     "invalid_sort_field": "Invalid sort field",
@@ -64,6 +65,8 @@
     "old_password_incorrect": "The current password is incorrect"
   },
   "auth": {
+    "unauthorized": "You are not authenticated",
+    "forbidden": "You do not have permission to access this resource",
     "passwords_do_not_match": "The passwords do not match",
     "email_already_exists": "This email address is already in use",
     "default_role_not_configured": "The default user role is not configured",

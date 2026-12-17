@@ -1,0 +1,35 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+
+@Catch(HttpException)
+export class HttpExceptionFilter implements ExceptionFilter {
+  catch(exception: HttpException, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse<Response>();
+    const statusCode = exception.getStatus();
+    const exceptionResponse = exception.getResponse();
+
+    const message =
+      typeof exceptionResponse === 'string'
+        ? exceptionResponse
+        : ((exceptionResponse as { message?: string | string[] }).message ??
+          exception.message);
+
+    const error =
+      typeof exceptionResponse === 'object' && 'error' in exceptionResponse
+        ? (exceptionResponse as { error?: string }).error
+        : (HttpStatus[statusCode] ?? 'Error');
+
+    response.status(statusCode).json({
+      statusCode,
+      message,
+      error,
+    });
+  }
+}

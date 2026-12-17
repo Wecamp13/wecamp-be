@@ -8,7 +8,8 @@
     "file_too_large": "Kích thước ảnh không được vượt quá 10 MB",
     "unsupported_format": "Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPEG, PNG và WebP",
     "invalid_content": "Nội dung tệp không phải là ảnh hợp lệ",
-    "upload_failed": "Không thể tải ảnh lên. Vui lòng thử lại sau"
+    "upload_failed": "Không thể tải ảnh lên. Vui lòng thử lại sau",
+    "unauthorized": "Bạn chưa được xác thực"
   },
   "roles": {
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
@@ -64,6 +65,8 @@
     "old_password_incorrect": "Mật khẩu hiện tại không chính xác"
   },
   "auth": {
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ",
+    "forbidden": "Bạn không có quyền truy cập tài nguyên này",
     "passwords_do_not_match": "Mật khẩu và mật khẩu xác nhận không khớp",
     "email_already_exists": "Email này đã được sử dụng",
     "default_role_not_configured": "Vai trò mặc định của người dùng chưa được cấu hình",
