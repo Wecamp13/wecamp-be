@@ -1,0 +1,289 @@
+import { In } from 'typeorm';
+import type { DataSource } from 'typeorm';
+import type { Seeder } from 'typeorm-extension';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { AppointmentEntity } from '../../modules/appointments/entities/appointment.entity.js';
+import { AppointmentStatusHistoryEntity } from '../../modules/appointments/entities/appointment-status-history.entity.js';
+import { AppointmentStatusEnum as S } from '../../modules/appointments/enums/appointment-status.enum.js';
+import { UserEntity } from '../../modules/users/entities/user.entity.js';
+
+// Must match the fixed ids in pet.seed.ts and clinic.seed.ts.
+const PET_MILO = 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf';
+const PET_LUNA = '88de8ff0-7bee-4e0c-a38d-534a163ea652';
+const CLINIC_SUNRISE = 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10';
+const CLINIC_RIVERSIDE = '2d9e5b70-1c84-4a63-b7f2-6e0a9c3d5814';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Calendar day in the app timezone (TZ), not UTC: toISOString() would give
+// yesterday's date between 00:00 and 07:00 in Asia/Ho_Chi_Minh.
+// en-CA formats dates as YYYY-MM-DD.
+function dateOffset(days: number): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.TZ || undefined,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(Date.now() + days * DAY_MS));
+}
+
+function timeOffset(days: number, minutes = 0): Date {
+  return new Date(Date.now() + days * DAY_MS + minutes * 60 * 1000);
+}
+
+async function findUserId(
+  dataSource: DataSource,
+  envKey: string,
+  role: RoleEnum,
+): Promise<string> {
+  const email = process.env[envKey];
+  if (!email) {
+    throw new Error(`${envKey} must be defined`);
+  }
+
+  const user = await dataSource.getRepository(UserEntity).findOne({
+    select: { id: true },
+    where: { email, roles: { name: role } },
+  });
+  if (!user) {
+    throw new Error(
+      `Run UserSeeder with a ${role} account before AppointmentSeeder`,
+    );
+  }
+  return user.id;
+}
+
+export default class AppointmentSeeder implements Seeder {
+  async run(dataSource: DataSource): Promise<void> {
+    const customerId = await findUserId(
+      dataSource,
+      'SEED_CUSTOMER_EMAIL',
+      RoleEnum.CUSTOMER,
+    );
+    const clinicAdminId = await findUserId(
+      dataSource,
+      'SEED_PARTNER_EMAIL',
+      RoleEnum.CLINIC_ADMIN,
+    );
+
+    // TODO(SCRUM-123): set clinic_service_id once clinic_services seed data exists.
+    const checkup = {
+      clinic_service_id: null,
+      service_name_snapshot: 'General Check-up',
+      service_price_snapshot: '200000.00',
+      service_duration_snapshot: 30,
+    };
+    const vaccination = {
+      clinic_service_id: null,
+      service_name_snapshot: 'Vaccination',
+      service_price_snapshot: '350000.00',
+      service_duration_snapshot: 20,
+    };
+
+    const appointments: Partial<AppointmentEntity>[] = [
+      {
+        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c01',
+        pet_id: PET_MILO,
+        clinic_id: CLINIC_SUNRISE,
+        requested_by: customerId,
+        appointment_date: dateOffset(3),
+        ...checkup,
+        symptoms: 'Scratching ears frequently.',
+        notes: 'Prefer a morning visit.',
+        status: S.PENDING,
+        created_at: timeOffset(-1),
+      },
+      {
+        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c02',
+        pet_id: PET_LUNA,
+        clinic_id: CLINIC_SUNRISE,
+        requested_by: customerId,
+        appointment_date: dateOffset(5),
+        ...vaccination,
+        notes: 'Annual vaccination.',
+        status: S.CONFIRMED,
+        reviewed_by: clinicAdminId,
+        reviewed_at: timeOffset(-2, 30),
+        created_at: timeOffset(-2),
+      },
+      {
+        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c03',
+        pet_id: PET_MILO,
+        clinic_id: CLINIC_RIVERSIDE,
+        requested_by: customerId,
+        appointment_date: dateOffset(2),
+        ...checkup,
+        symptoms: 'Loss of appetite.',
+        status: S.REJECTED,
+        reviewed_by: clinicAdminId,
+        reviewed_at: timeOffset(-3, 30),
+        rejection_reason: 'The clinic is fully booked on that day.',
+        created_at: timeOffset(-3),
+      },
+      {
+        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c04',
+        pet_id: PET_LUNA,
+        clinic_id: CLINIC_RIVERSIDE,
+        requested_by: customerId,
+        appointment_date: dateOffset(4),
+        ...vaccination,
+        status: S.CANCELLED,
+        cancellation_reason: 'Schedule conflict.',
+        created_at: timeOffset(-4),
+      },
+      {
+        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c05',
+        pet_id: PET_MILO,
+        clinic_id: CLINIC_SUNRISE,
+        requested_by: customerId,
+        appointment_date: dateOffset(-7),
+        ...checkup,
+        symptoms: 'Routine check-up.',
+        status: S.COMPLETED,
+        reviewed_by: clinicAdminId,
+        reviewed_at: timeOffset(-10, 30),
+        created_at: timeOffset(-10),
+      },
+    ];
+
+    const [pending, confirmed, rejected, cancelled, completed] = appointments;
+    const history = (
+      id: string,
+      appointment: Partial<AppointmentEntity>,
+      old_status: S | null,
+      new_status: S,
+      changed_by: string,
+      minutesAfterCreate: number,
+      reason: string | null = null,
+    ): Partial<AppointmentStatusHistoryEntity> => ({
+      id,
+      appointment_id: appointment.id,
+      old_status,
+      new_status,
+      changed_by,
+      reason,
+      created_at: new Date(
+        (appointment.created_at as Date).getTime() + minutesAfterCreate * 60000,
+      ),
+    });
+
+    const histories = [
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d01',
+        pending,
+        null,
+        S.PENDING,
+        customerId,
+        0,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d02',
+        confirmed,
+        null,
+        S.PENDING,
+        customerId,
+        0,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d03',
+        confirmed,
+        S.PENDING,
+        S.CONFIRMED,
+        clinicAdminId,
+        30,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d04',
+        rejected,
+        null,
+        S.PENDING,
+        customerId,
+        0,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d05',
+        rejected,
+        S.PENDING,
+        S.REJECTED,
+        clinicAdminId,
+        30,
+        rejected.rejection_reason,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d06',
+        cancelled,
+        null,
+        S.PENDING,
+        customerId,
+        0,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d07',
+        cancelled,
+        S.PENDING,
+        S.CANCELLED,
+        customerId,
+        60,
+        cancelled.cancellation_reason,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d08',
+        completed,
+        null,
+        S.PENDING,
+        customerId,
+        0,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d09',
+        completed,
+        S.PENDING,
+        S.CONFIRMED,
+        clinicAdminId,
+        30,
+      ),
+      history(
+        '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d10',
+        completed,
+        S.CONFIRMED,
+        S.COMPLETED,
+        clinicAdminId,
+        7 * 24 * 60,
+      ),
+    ];
+
+    await dataSource.transaction(async (manager) => {
+      const appointmentRepo = manager.getRepository(AppointmentEntity);
+
+      // Skip only rows whose fixed id already exists. orIgnore() is not used here:
+      // it would also silently skip a row that hits the partial unique index
+      // (an active booking for the same pet, clinic and date), and the history
+      // insert below would then fail with a misleading foreign key error.
+      const existing = await appointmentRepo.find({
+        select: { id: true },
+        where: { id: In(appointments.map((a) => a.id as string)) },
+      });
+      const existingIds = new Set(existing.map((a) => a.id));
+      const missing = appointments.filter(
+        (a) => !existingIds.has(a.id as string),
+      );
+
+      if (missing.length > 0) {
+        await appointmentRepo
+          .createQueryBuilder()
+          .insert()
+          .values(missing)
+          .execute();
+      }
+
+      // History rows only have a primary key to conflict on, so orIgnore is safe.
+      await manager
+        .getRepository(AppointmentStatusHistoryEntity)
+        .createQueryBuilder()
+        .insert()
+        .values(histories)
+        .orIgnore()
+        .execute();
+    });
+  }
+}
