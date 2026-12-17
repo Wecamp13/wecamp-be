@@ -1,20 +1,28 @@
 import { fileURLToPath } from 'node:url';
-import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
+import {
+  AcceptLanguageResolver,
+  I18nModule,
+  I18nValidationExceptionFilter,
+  I18nValidationPipe,
+} from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { FindManyOptions } from 'typeorm';
+import { DataSource, type FindManyOptions } from 'typeorm';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
+import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesController } from './clinic-services.controller.js';
 import { ClinicServicesService } from './clinic-services.service.js';
@@ -31,6 +39,8 @@ describe('Clinic services API', () => {
   const findService = vi.fn<
     (where: { id: string; clinic_id: string }) => Promise<ClinicServiceEntity | null>
   >();
+  const findClinicAdmin =
+    vi.fn<(where: { user_id: string; clinic_id: string }) => unknown>();
   const clinicId = '10000000-0000-4000-8000-000000000001';
   const otherClinicId = '10000000-0000-4000-8000-000000000002';
   const clinicService = Object.assign(new ClinicServiceEntity(), {
@@ -54,10 +64,41 @@ describe('Clinic services API', () => {
     id: '20000000-0000-4000-8000-000000000003',
     clinic_id: otherClinicId,
   });
+  const transactionClinicRepository = {
+    findOne: vi.fn(),
+  };
+  const transactionClinicAdminRepository = {
+    findOne: vi.fn(),
+  };
+  const transactionClinicServiceRepository = {
+    create: vi.fn(),
+    save: vi.fn(),
+  };
+  const transactionManager = {
+    getRepository: vi.fn((entity: unknown) => {
+      if (entity === ClinicEntity) {
+        return transactionClinicRepository;
+      }
+
+      if (entity === ClinicAdminEntity) {
+        return transactionClinicAdminRepository;
+      }
+
+      return transactionClinicServiceRepository;
+    }),
+  };
+  const transaction = vi.fn(
+    async (
+      callback: (manager: typeof transactionManager) => Promise<unknown>,
+    ) => callback(transactionManager),
+  );
+  const dataSource = { transaction };
   let app: INestApplication<App>;
 
-  const token = () =>
-    jwt.sign({ sub: 'clinic-services-test-user', roles: [], jti: 'test-token' });
+  const token = (
+    roles: RoleEnum[] = [],
+    sub = 'clinic-services-test-user',
+  ) => jwt.sign({ sub, roles, jti: 'test-token' });
 
   beforeAll(async () => {
     vi.stubEnv('JWT_SECRET', secret);
@@ -90,6 +131,12 @@ describe('Clinic services API', () => {
           },
         },
         {
+          provide: getRepositoryToken(ClinicAdminEntity),
+          useValue: { findOneBy: findClinicAdmin },
+        },
+        ClinicAssignmentGuard,
+        { provide: DataSource, useValue: dataSource },
+        {
           provide: 'REDIS_CLIENT',
           useValue: { get: vi.fn().mockResolvedValue(null) },
         },
@@ -98,7 +145,12 @@ describe('Clinic services API', () => {
 
     app = module.createNestApplication({ logger: false });
     app.setGlobalPrefix('api');
-    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
+    app.useGlobalPipes(
+      new I18nValidationPipe({ transform: true, whitelist: true }),
+    );
+    app.useGlobalFilters(
+      new I18nValidationExceptionFilter({ detailedErrors: false }),
+    );
     app.useGlobalInterceptors(new TransformInterceptor());
     await app.init();
   });
@@ -108,6 +160,12 @@ describe('Clinic services API', () => {
     findClinic.mockImplementation(({ id }) =>
       [clinicId, otherClinicId].includes(id)
         ? { id, is_active: true }
+        : null,
+    );
+    findClinicAdmin.mockReset();
+    findClinicAdmin.mockImplementation(({ user_id, clinic_id }) =>
+      user_id === 'assigned-clinic-admin' && clinic_id === clinicId
+        ? { user_id, clinic_id }
         : null,
     );
     findServices.mockReset();
@@ -129,6 +187,33 @@ describe('Clinic services API', () => {
         (service) => service.id === id && service.clinic_id === clinic_id,
       ) ?? null,
     );
+    transactionClinicRepository.findOne.mockReset();
+    transactionClinicRepository.findOne.mockResolvedValue({
+      id: clinicId,
+      is_active: true,
+    });
+    transactionClinicAdminRepository.findOne.mockReset();
+    transactionClinicAdminRepository.findOne.mockImplementation(
+      ({ where }) =>
+        where.user_id === 'assigned-clinic-admin' &&
+        where.clinic_id === clinicId
+          ? { user_id: where.user_id, clinic_id: where.clinic_id }
+          : null,
+    );
+    transactionClinicServiceRepository.create.mockImplementation(
+      (values: Record<string, unknown>) => ({
+        ...values,
+        id: '20000000-0000-4000-8000-000000000010',
+        created_at: new Date('2026-01-03T00:00:00.000Z'),
+        updated_at: new Date('2026-01-03T00:00:00.000Z'),
+      }),
+    );
+    transactionClinicServiceRepository.save.mockImplementation(
+      async (service: Record<string, unknown>) => service,
+    );
+    transactionClinicServiceRepository.create.mockClear();
+    transactionClinicServiceRepository.save.mockClear();
+    transaction.mockClear();
   });
 
   afterAll(async () => {
@@ -467,6 +552,201 @@ describe('Clinic services API', () => {
           '401': {},
           '404': {},
         },
+      });
+    });
+
+    describe('POST /api/clinics/:clinicId/services', () => {
+      it('allows ADMIN to create a service linked to the clinic path', async () => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({
+            name: '  General consultation  ',
+            description: null,
+            price: 50,
+            duration_minutes: 30,
+            clinic_id: otherClinicId,
+          })
+          .expect(201, {
+            code: 201,
+            message: 'Success',
+            data: {
+              id: '20000000-0000-4000-8000-000000000010',
+              clinic_id: clinicId,
+              name: 'General consultation',
+              description: null,
+              price: 50,
+              duration_minutes: 30,
+              is_active: true,
+              created_at: '2026-01-03T00:00:00.000Z',
+              updated_at: '2026-01-03T00:00:00.000Z',
+            },
+          });
+
+        expect(transaction).toHaveBeenCalledOnce();
+        expect(transactionClinicServiceRepository.create).toHaveBeenCalledWith({
+          clinic_id: clinicId,
+          name: 'General consultation',
+          description: null,
+          price: '50',
+          duration_minutes: 30,
+          is_active: true,
+        });
+        expect(transactionClinicAdminRepository.findOne).not.toHaveBeenCalled();
+      });
+
+      it('allows a CLINIC_ADMIN assigned to the requested clinic', async () => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(
+            token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
+            { type: 'bearer' },
+          )
+          .send({
+            name: 'Grooming',
+            price: 25,
+            duration_minutes: 45,
+            is_active: false,
+          })
+          .expect(201);
+
+        expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
+          user_id: 'assigned-clinic-admin',
+          clinic_id: clinicId,
+        });
+        expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
+          where: { user_id: 'assigned-clinic-admin', clinic_id: clinicId },
+          lock: { mode: 'pessimistic_read' },
+        });
+      });
+
+      it('rejects unauthenticated callers', async () => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(401);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects callers without an allowed role', async () => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.CUSTOMER]), { type: 'bearer' })
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(403);
+
+        expect(findClinicAdmin).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects unassigned clinic admins before opening a transaction', async () => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.CLINIC_ADMIN], 'unassigned-clinic-admin'), {
+            type: 'bearer',
+          })
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(403);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [{ price: 10, duration_minutes: 15 }],
+        [{ name: '   ', price: 10, duration_minutes: 15 }],
+        [{ name: 'Consultation', price: -1, duration_minutes: 15 }],
+        [{ name: 'Consultation', price: '10', duration_minutes: 15 }],
+        [{ name: 'Consultation', price: 10, duration_minutes: 0 }],
+        [{ name: 'Consultation', price: 10, duration_minutes: 1.5 }],
+        [
+          {
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+            is_active: 'true',
+          },
+        ],
+        [
+          {
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+            is_active: null,
+          },
+        ],
+      ])('rejects invalid service payloads before persistence', async (body) => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send(body)
+          .expect(400);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects malformed clinic IDs', async () => {
+        await request(app.getHttpServer())
+          .post('/api/clinics/not-a-uuid/services')
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(400);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('returns 404 for a missing clinic', async () => {
+        transactionClinicRepository.findOne.mockResolvedValue(null);
+
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(404);
+
+        expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+      });
+
+      it('returns 500 and propagates save failures through the transaction', async () => {
+        transactionClinicServiceRepository.save.mockRejectedValue(
+          new Error('database unavailable'),
+        );
+
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${clinicId}/services`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .send({
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+          })
+          .expect(500, {
+            statusCode: 500,
+            message: 'Internal server error',
+          });
+
+        expect(transaction).toHaveBeenCalledOnce();
+        expect(transactionClinicServiceRepository.save).toHaveBeenCalledOnce();
       });
     });
   });

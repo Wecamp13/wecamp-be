@@ -1,8 +1,12 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { Repository } from 'typeorm';
+import { DataSource, type Repository } from 'typeorm';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
+import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesService } from './clinic-services.service.js';
 
@@ -24,6 +28,42 @@ describe('ClinicServicesService', () => {
     created_at: now,
     updated_at: now,
   });
+  const transactionClinicRepository = {
+    findOne: vi.fn(),
+  };
+  const transactionClinicAdminRepository = {
+    findOne: vi.fn(),
+  };
+  const transactionClinicServiceRepository = {
+    create: vi.fn((values: Partial<ClinicServiceEntity>) =>
+      Object.assign(new ClinicServiceEntity(), {
+        id: '20000000-0000-4000-8000-000000000010',
+        created_at: now,
+        updated_at: now,
+        ...values,
+      }),
+    ),
+    save: vi.fn((service: ClinicServiceEntity) => Promise.resolve(service)),
+  };
+  const transactionManager = {
+    getRepository: vi.fn((entity: unknown) => {
+      if (entity === ClinicEntity) {
+        return transactionClinicRepository;
+      }
+
+      if (entity === ClinicAdminEntity) {
+        return transactionClinicAdminRepository;
+      }
+
+      return transactionClinicServiceRepository;
+    }),
+  };
+  const transaction = vi.fn(
+    async (
+      callback: (manager: typeof transactionManager) => Promise<unknown>,
+    ) => callback(transactionManager),
+  );
+  const dataSource = { transaction };
   const clinics = {
     findOneBy: vi.fn<Repository<ClinicEntity>['findOneBy']>(),
   };
@@ -41,6 +81,15 @@ describe('ClinicServicesService', () => {
     clinicServices.findAndCount.mockResolvedValue([[activeService], 1]);
     clinicServices.find.mockResolvedValue([activeService]);
     clinicServices.findOneBy.mockResolvedValue(activeService);
+    transactionClinicRepository.findOne.mockResolvedValue(clinic);
+    transactionClinicAdminRepository.findOne.mockResolvedValue({
+      user_id: 'clinic-admin-user',
+      clinic_id: clinicId,
+    });
+    transactionClinicServiceRepository.save.mockImplementation(
+      async (record: ClinicServiceEntity) => record,
+    );
+    transaction.mockClear();
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -50,6 +99,7 @@ describe('ClinicServicesService', () => {
           provide: getRepositoryToken(ClinicServiceEntity),
           useValue: clinicServices,
         },
+        { provide: DataSource, useValue: dataSource },
         { provide: I18nService, useValue: i18n },
       ],
     }).compile();
@@ -237,5 +287,139 @@ describe('ClinicServicesService', () => {
     await expect(
       service.findActiveOneByClinic(clinicId, activeService.id),
     ).rejects.toBe(error);
+  });
+
+  it('creates an ADMIN service using the clinic path and transaction defaults', async () => {
+    const dto: CreateClinicServiceDto = {
+      name: 'General consultation',
+      price: 45.5,
+      duration_minutes: 30,
+    };
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(service.createForClinic(clinicId, dto, admin)).resolves.toMatchObject({
+      clinic_id: clinicId,
+      name: dto.name,
+      description: null,
+      price: dto.price,
+      duration_minutes: dto.duration_minutes,
+      is_active: true,
+    });
+
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(transactionClinicServiceRepository.create).toHaveBeenCalledWith({
+      clinic_id: clinicId,
+      name: dto.name,
+      description: null,
+      price: '45.5',
+      duration_minutes: 30,
+      is_active: true,
+    });
+    expect(transactionClinicServiceRepository.save).toHaveBeenCalledOnce();
+    expect(transactionClinicAdminRepository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('creates a clinic-admin service only after checking the assigned clinic', async () => {
+    const dto: CreateClinicServiceDto = {
+      name: 'Grooming',
+      description: 'Basic grooming',
+      price: 25,
+      duration_minutes: 45,
+      is_active: false,
+    };
+    const clinicAdmin: AuthenticatedUser = {
+      sub: 'clinic-admin-user',
+      email: 'clinic-admin@example.test',
+      name: 'Clinic Admin',
+      roles: [RoleEnum.CLINIC_ADMIN],
+      jti: 'clinic-admin-token',
+    };
+
+    await service.createForClinic(clinicId, dto, clinicAdmin);
+
+    expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
+      where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    expect(transactionClinicServiceRepository.create).toHaveBeenCalledWith({
+      clinic_id: clinicId,
+      name: 'Grooming',
+      description: 'Basic grooming',
+      price: '25',
+      duration_minutes: 45,
+      is_active: false,
+    });
+  });
+
+  it('rejects unassigned clinic admins without persisting a service', async () => {
+    transactionClinicAdminRepository.findOne.mockResolvedValue(null);
+    const clinicAdmin: AuthenticatedUser = {
+      sub: 'unassigned-clinic-admin',
+      email: 'unassigned@example.test',
+      name: 'Unassigned',
+      roles: [RoleEnum.CLINIC_ADMIN],
+      jti: 'unassigned-token',
+    };
+
+    await expect(
+      service.createForClinic(
+        clinicId,
+        { name: 'Consultation', price: 10, duration_minutes: 15 },
+        clinicAdmin,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing clinics before persisting a service', async () => {
+    transactionClinicRepository.findOne.mockResolvedValue(null);
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.createForClinic(
+        clinicId,
+        { name: 'Consultation', price: 10, duration_minutes: 15 },
+        admin,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(transactionClinicAdminRepository.findOne).not.toHaveBeenCalled();
+    expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('propagates persistence failures so the transaction can roll back', async () => {
+    const error = new Error('database unavailable');
+    transactionClinicServiceRepository.save.mockRejectedValue(error);
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.createForClinic(
+        clinicId,
+        { name: 'Consultation', price: 10, duration_minutes: 15 },
+        admin,
+      ),
+    ).rejects.toBe(error);
+
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(transactionClinicServiceRepository.save).toHaveBeenCalledOnce();
   });
 });

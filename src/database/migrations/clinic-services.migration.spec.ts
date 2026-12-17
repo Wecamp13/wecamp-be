@@ -7,6 +7,7 @@ import ClinicServiceSeeder, {
 } from '../seeds/clinic-service.seed.js';
 import { ClinicEntity } from '../../modules/clinics/entities/clinic.entity.js';
 import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clinic-service.entity.js';
+import { CreateClinicAdmins1767226200000 } from './1767226200000-create-clinic-admins.js';
 import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
 
 const clinicAId = '10000000-0000-4000-8000-000000000001';
@@ -74,6 +75,11 @@ describe.skipIf(!hasTestDatabase)(
         CREATE TABLE "clinics" (
           "id" uuid PRIMARY KEY,
           "name" character varying NOT NULL
+        )
+      `);
+      await dataSource.query(`
+        CREATE TABLE "users" (
+          "id" uuid PRIMARY KEY
         )
       `);
     });
@@ -180,6 +186,45 @@ describe.skipIf(!hasTestDatabase)(
 
         await migration.down(queryRunner);
         expect(await queryRunner.hasTable('clinic_services')).toBe(false);
+      } finally {
+        await queryRunner.release();
+      }
+    });
+
+    it('migrates clinic-admin assignments with composite keys and foreign keys', async () => {
+      const queryRunner = dataSource.createQueryRunner();
+      await queryRunner.connect();
+      const migration = new CreateClinicAdmins1767226200000();
+
+      try {
+        await migration.up(queryRunner);
+        await queryRunner.query('INSERT INTO "users" ("id") VALUES ($1)', [
+          '40000000-0000-4000-8000-000000000001',
+        ]);
+        await queryRunner.query(
+          'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
+          ['40000000-0000-4000-8000-000000000001', clinicAId],
+        );
+
+        await expect(
+          queryRunner.query(
+            'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
+            ['40000000-0000-4000-8000-000000000002', clinicAId],
+          ),
+        ).rejects.toThrow();
+
+        await expect(
+          queryRunner.query(
+            'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
+            [
+              '40000000-0000-4000-8000-000000000001',
+              '90000000-0000-4000-8000-000000000001',
+            ],
+          ),
+        ).rejects.toThrow();
+
+        await migration.down(queryRunner);
+        expect(await queryRunner.hasTable('clinic_admins')).toBe(false);
       } finally {
         await queryRunner.release();
       }

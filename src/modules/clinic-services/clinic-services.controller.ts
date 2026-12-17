@@ -1,7 +1,18 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -11,7 +22,11 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import { ClinicServicesService } from './clinic-services.service.js';
+import { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
 import {
   ClinicServiceDetailsResponseDto,
   ClinicServiceListResponseDto,
@@ -20,6 +35,7 @@ import {
 import { ClinicServicesQueryDto } from './dto/clinic-services-query.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ParseClinicServiceIdPipe } from './parse-clinic-service-id.pipe.js';
+import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 
 @ApiTags('Clinic Services')
 @ApiBearerAuth()
@@ -84,5 +100,37 @@ export class ClinicServicesController {
     @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
   ): Promise<ClinicServiceResponseDto> {
     return this.clinicServices.findActiveOneByClinic(clinicId, serviceId);
+  }
+
+  @Post(':clinicId/services')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
+  @UseGuards(ClinicAssignmentGuard)
+  @ApiOperation({ summary: 'Create a service for a clinic' })
+  @ApiParam({
+    name: 'clinicId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiCreatedResponse({
+    description: 'The service was created for the specified clinic.',
+    type: ClinicServiceDetailsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'The clinic ID or service fields are invalid.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
+  @ApiForbiddenResponse({
+    description: 'The caller is not an ADMIN or assigned CLINIC_ADMIN.',
+  })
+  @ApiNotFoundResponse({ description: 'The clinic was not found.' })
+  create(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Body() dto: CreateClinicServiceDto,
+    @Req() request: RequestWithUser,
+  ): Promise<ClinicServiceResponseDto> {
+    return this.clinicServices.createForClinic(
+      clinicId,
+      dto,
+      request.user,
+    );
   }
 }
