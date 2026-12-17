@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -27,6 +28,7 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import { ClinicServicesService } from './clinic-services.service.js';
 import { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
+import { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';
 import {
   ClinicServiceDetailsResponseDto,
   ClinicServiceListResponseDto,
@@ -36,6 +38,7 @@ import { ClinicServicesQueryDto } from './dto/clinic-services-query.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ParseClinicServiceIdPipe } from './parse-clinic-service-id.pipe.js';
 import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
+import { PatchClinicServiceBodyGuard } from './guards/patch-clinic-service-body.guard.js';
 
 @ApiTags('Clinic Services')
 @ApiBearerAuth()
@@ -129,6 +132,47 @@ export class ClinicServicesController {
   ): Promise<ClinicServiceResponseDto> {
     return this.clinicServices.createForClinic(
       clinicId,
+      dto,
+      request.user,
+    );
+  }
+
+  @Patch(':clinicId/services/:serviceId')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
+  @UseGuards(ClinicAssignmentGuard, PatchClinicServiceBodyGuard)
+  @ApiOperation({ summary: 'Update editable service fields for a clinic' })
+  @ApiParam({
+    name: 'clinicId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'serviceId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({
+    description: 'The updated service belonging to the clinic.',
+    type: ClinicServiceDetailsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description:
+      'A path ID or service field is invalid, or the body contains immutable fields.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
+  @ApiForbiddenResponse({
+    description: 'The caller is not an ADMIN or assigned CLINIC_ADMIN.',
+  })
+  @ApiNotFoundResponse({
+    description: 'The service was not found in the requested clinic.',
+  })
+  update(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
+    @Body() dto: UpdateClinicServiceDto,
+    @Req() request: RequestWithUser,
+  ): Promise<ClinicServiceResponseDto> {
+    return this.clinicServices.updateForClinic(
+      clinicId,
+      serviceId,
       dto,
       request.user,
     );

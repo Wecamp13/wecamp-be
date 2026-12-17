@@ -69,7 +69,9 @@
     "clinic_not_found": "Không tìm thấy phòng khám.",
     "service_not_found": "Không tìm thấy dịch vụ.",
     "create_forbidden": "Chỉ ADMIN hoặc CLINIC_ADMIN được phân công mới có thể tạo dịch vụ.",
-    "clinic_admin_not_assigned": "Bạn không được phân công quản lý phòng khám này."
+    "clinic_admin_not_assigned": "Bạn không được phân công quản lý phòng khám này.",
+    "patch_body_invalid": "Nội dung PATCH chỉ được chứa các trường dịch vụ có thể chỉnh sửa.",
+    "patch_field_required": "Cần cung cấp ít nhất một trường dịch vụ có thể chỉnh sửa."
   },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
