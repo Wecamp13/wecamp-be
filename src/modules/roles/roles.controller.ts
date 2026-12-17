@@ -21,6 +21,7 @@ import { QueryRoleDto } from './dto/query-role.dto.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 
+@ApiTags('Roles')
 @Controller('roles')
 @ApiBearerAuth()
 @Roles(RoleEnum.ADMIN)
