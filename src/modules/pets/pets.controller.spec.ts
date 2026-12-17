@@ -30,8 +30,6 @@ describe('Pets API', () => {
   const jwt = new JwtService({ secret });
   const qb = {
     softDelete: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    execute: vi.fn(),
     leftJoin: vi.fn().mockReturnThis(),
     addSelect: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
@@ -426,6 +424,8 @@ describe('Pets API', () => {
         .set('Accept-Language', language)
         .expect(403, { statusCode: 403, error: 'Forbidden', message });
       expect(createQueryBuilder).not.toHaveBeenCalled();
+  }); // Đóng it.each
+});
   describe('PATCH /api/pets/:id', () => {
     const patch = (id = completePet.id) =>
       request(app.getHttpServer()).patch('/api/pets/' + id);
