@@ -38,6 +38,7 @@
     "not_found": "Clinic not found.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the ADMIN role can create a clinic.",
+    "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
     "invalid_name": "Clinic name must be a non-empty string.",
     "invalid_description": "Clinic description must be a string.",
     "invalid_phone": "Clinic phone must be a string.",
@@ -45,7 +46,9 @@
     "invalid_address": "Clinic address must be a string.",
     "invalid_city": "Clinic city must be a string.",
     "invalid_latitude": "Clinic latitude must be a number.",
+    "invalid_latitude_range": "Clinic latitude must be between -90 and 90.",
     "invalid_longitude": "Clinic longitude must be a number.",
+    "invalid_longitude_range": "Clinic longitude must be between -180 and 180.",
     "invalid_logo_url": "Clinic logo URL is invalid.",
     "invalid_body": "Clinic details are invalid."
   },

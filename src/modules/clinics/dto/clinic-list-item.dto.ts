@@ -8,7 +8,12 @@ export class ClinicListItemDto {
   @ApiProperty({ example: 'Sunrise Pet Clinic' })
   name!: string;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example:
+      'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
+  })
   description!: string | null;
 
   @ApiProperty({ type: String, nullable: true })
@@ -17,16 +22,32 @@ export class ClinicListItemDto {
   @ApiProperty({ type: String, nullable: true })
   email!: string | null;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '18 Nguyen Hue, District 1',
+  })
   address!: string | null;
 
   @ApiProperty({ type: String, nullable: true })
   city!: string | null;
 
-  @ApiProperty({ type: Number, nullable: true, example: 10.75 })
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 10.75,
+    minimum: -90,
+    maximum: 90,
+  })
   latitude!: number | null;
 
-  @ApiProperty({ type: Number, nullable: true, example: 106.7 })
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 106.7,
+    minimum: -180,
+    maximum: 180,
+  })
   longitude!: number | null;
 
   @ApiProperty({ type: String, format: 'uri', nullable: true })

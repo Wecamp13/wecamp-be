@@ -38,6 +38,7 @@
     "not_found": "Không tìm thấy phòng khám.",
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.",
+    "forbidden_update": "Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.",
     "invalid_name": "Tên phòng khám phải là chuỗi không rỗng.",
     "invalid_description": "Mô tả phòng khám phải là chuỗi.",
     "invalid_phone": "Số điện thoại phòng khám phải là chuỗi.",
@@ -45,7 +46,9 @@
     "invalid_address": "Địa chỉ phòng khám phải là chuỗi.",
     "invalid_city": "Thành phố phòng khám phải là chuỗi.",
     "invalid_latitude": "Vĩ độ phòng khám phải là số.",
+    "invalid_latitude_range": "Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.",
     "invalid_longitude": "Kinh độ phòng khám phải là số.",
+    "invalid_longitude_range": "Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.",
     "invalid_logo_url": "URL logo phòng khám không hợp lệ.",
     "invalid_body": "Thông tin phòng khám không hợp lệ."
   },
