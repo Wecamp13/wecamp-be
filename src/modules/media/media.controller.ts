@@ -32,7 +32,14 @@ export class MediaController {
   constructor(private readonly mediaService: MediaService) {}
 
   @Post('images')
-  @ApiOperation({ summary: 'Upload an image' })
+  @ApiOperation({
+    summary: 'Tải ảnh lên hệ thống',
+    description: `
+Hỗ trợ 3 loại ảnh thông qua trường \`purpose\`:
+- **AVATAR**: Ảnh đại diện người dùng - (ADMIN || CLINIC_ADMIN || CUSTOMER)
+- **CLINIC_IMAGE**: Ảnh phòng khám - (ADMIN || CLINIC_ADMIN)
+- **AVATAR_PET**: Ảnh đại diện thú cưng - (ADMIN || CUSTOMER)`,
+  })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -47,17 +54,27 @@ export class MediaController {
   @ApiResponse({
     status: HttpStatus.CREATED,
     type: UploadImageResponseDto,
+    description: 'Tải ảnh lên thành công.',
   })
-  @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Invalid image' })
-  @ApiResponse({ status: HttpStatus.UNAUTHORIZED, description: 'Unauthorized' })
-  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'Forbidden' })
+  @ApiResponse({
+    status: HttpStatus.BAD_REQUEST,
+    description: 'Ảnh tải lên không hợp lệ.',
+  })
+  @ApiResponse({
+    status: HttpStatus.UNAUTHORIZED,
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'Bạn không có quyền thực hiện thao tác này.',
+  })
   @ApiResponse({
     status: HttpStatus.PAYLOAD_TOO_LARGE,
-    description: 'Image is too large',
+    description: 'Dung lượng ảnh vượt quá giới hạn cho phép.',
   })
   @ApiResponse({
     status: HttpStatus.BAD_GATEWAY,
-    description: 'Image upload failed',
+    description: 'Không thể tải ảnh lên dịch vụ lưu trữ.',
   })
   @UseInterceptors(
     FileInterceptor('file', {
