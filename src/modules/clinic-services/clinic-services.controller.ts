@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -13,6 +14,7 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiConflictResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -174,6 +176,42 @@ export class ClinicServicesController {
       clinicId,
       serviceId,
       dto,
+      request.user,
+    );
+  }
+
+  @Delete(':clinicId/services/:serviceId')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
+  @UseGuards(ClinicAssignmentGuard)
+  @ApiOperation({ summary: 'Soft-delete a service belonging to a clinic' })
+  @ApiParam({
+    name: 'clinicId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiParam({
+    name: 'serviceId',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiBadRequestResponse({ description: 'A path ID is not a valid UUID.' })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
+  @ApiForbiddenResponse({
+    description: 'The caller is not an ADMIN or assigned CLINIC_ADMIN.',
+  })
+  @ApiNotFoundResponse({
+    description: 'The service was not found in the requested clinic.',
+  })
+  @ApiConflictResponse({
+    description:
+      'Deletion is blocked until the upcoming appointment policy is defined.',
+  })
+  delete(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
+    @Req() request: RequestWithUser,
+  ): Promise<never> {
+    return this.clinicServices.deleteForClinic(
+      clinicId,
+      serviceId,
       request.user,
     );
   }

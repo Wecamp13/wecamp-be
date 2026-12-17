@@ -71,7 +71,8 @@
     "create_forbidden": "Only ADMIN or an assigned CLINIC_ADMIN can create clinic services.",
     "clinic_admin_not_assigned": "You are not assigned to manage this clinic.",
     "patch_body_invalid": "The PATCH body must contain editable service fields only.",
-    "patch_field_required": "At least one editable service field is required."
+    "patch_field_required": "At least one editable service field is required.",
+    "appointment_policy_not_configured": "Service deletion is blocked until the upcoming appointment policy is defined."
   },
   "profile": {
     "not_found": "User profile not found",

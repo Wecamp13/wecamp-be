@@ -73,6 +73,7 @@ describe('Clinic services API', () => {
   const transactionClinicServiceRepository = {
     create: vi.fn(),
     save: vi.fn(),
+    findOne: vi.fn(),
     update: vi.fn(),
     findOneBy: vi.fn(),
   };
@@ -184,7 +185,7 @@ describe('Clinic services API', () => {
       return [items, items.length];
     });
     findService.mockReset();
-    findService.mockImplementation(({ id, clinic_id }) =>
+    findService.mockImplementation(async ({ id, clinic_id }) =>
       [clinicService, inactiveService, otherClinicService].find(
         (service) => service.id === id && service.clinic_id === clinic_id,
       ) ?? null,
@@ -213,6 +214,9 @@ describe('Clinic services API', () => {
     transactionClinicServiceRepository.save.mockImplementation(
       async (service: Record<string, unknown>) => service,
     );
+    transactionClinicServiceRepository.findOne.mockResolvedValue(
+      clinicService,
+    );
     transactionClinicServiceRepository.update.mockResolvedValue({
       affected: 1,
     });
@@ -221,6 +225,7 @@ describe('Clinic services API', () => {
     );
     transactionClinicServiceRepository.create.mockClear();
     transactionClinicServiceRepository.save.mockClear();
+    transactionClinicServiceRepository.findOne.mockClear();
     transactionClinicServiceRepository.update.mockClear();
     transactionClinicServiceRepository.findOneBy.mockClear();
     transaction.mockClear();
@@ -794,9 +799,10 @@ describe('Clinic services API', () => {
         expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
         const [where, changes] =
           transactionClinicServiceRepository.update.mock.calls[0];
-        expect(where).toEqual({
+        expect(where).toMatchObject({
           id: clinicService.id,
           clinic_id: clinicId,
+          deleted_at: expect.anything(),
         });
         expect(changes).toMatchObject({
           name: 'Updated consultation',
@@ -805,7 +811,11 @@ describe('Clinic services API', () => {
         expect(changes).not.toHaveProperty('price');
         expect(changes).not.toHaveProperty('description');
         expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith(
-          { id: clinicService.id, clinic_id: clinicId },
+          {
+            id: clinicService.id,
+            clinic_id: clinicId,
+            deleted_at: expect.anything(),
+          },
         );
       });
 
@@ -824,7 +834,11 @@ describe('Clinic services API', () => {
           clinic_id: clinicId,
         });
         expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
-          { id: clinicService.id, clinic_id: clinicId },
+          {
+            id: clinicService.id,
+            clinic_id: clinicId,
+            deleted_at: expect.anything(),
+          },
           expect.objectContaining({
             description: null,
             is_active: false,
@@ -919,7 +933,11 @@ describe('Clinic services API', () => {
           .expect(404);
 
         expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
-          { id: requestedServiceId, clinic_id: clinicId },
+          {
+            id: requestedServiceId,
+            clinic_id: clinicId,
+            deleted_at: expect.anything(),
+          },
           expect.objectContaining({ name: 'Updated' }),
         );
         expect(transactionClinicServiceRepository.findOneBy).not.toHaveBeenCalled();
@@ -940,6 +958,137 @@ describe('Clinic services API', () => {
           });
 
         expect(transaction).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe('DELETE /api/clinics/:clinicId/services/:serviceId', () => {
+      it('requires an authenticated ADMIN and blocks deletion until appointment policy exists', async () => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .expect(409, {
+            statusCode: 409,
+            message:
+              'Service deletion is blocked until the upcoming appointment policy is defined.',
+            error: 'Conflict',
+          });
+
+        expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              id: clinicService.id,
+              clinic_id: clinicId,
+              deleted_at: expect.anything(),
+            }),
+            lock: { mode: 'pessimistic_write' },
+          }),
+        );
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+        expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+      });
+
+      it('checks assignment for CLINIC_ADMIN and preserves service and appointment data', async () => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(
+            token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
+            { type: 'bearer' },
+          )
+          .expect(409);
+
+        expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
+          user_id: 'assigned-clinic-admin',
+          clinic_id: clinicId,
+        });
+        expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
+          where: { user_id: 'assigned-clinic-admin', clinic_id: clinicId },
+          lock: { mode: 'pessimistic_read' },
+        });
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+      });
+
+      it('rejects unauthenticated callers', async () => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .expect(401);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects callers without an allowed role', async () => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.CUSTOMER]), { type: 'bearer' })
+          .expect(403);
+
+        expect(transaction).not.toHaveBeenCalled();
+      });
+
+      it('rejects unassigned clinic admins', async () => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.CLINIC_ADMIN], 'unassigned-clinic-admin'), {
+            type: 'bearer',
+          })
+          .expect(403);
+
+        expect(transaction).not.toHaveBeenCalled();
+        expect(transactionClinicServiceRepository.findOne).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['invalid clinic ID', 'not-a-uuid', clinicService.id],
+        ['invalid service ID', clinicId, 'not-a-uuid'],
+      ])(
+        'rejects an %s',
+        async (_label, requestedClinicId, requestedServiceId) => {
+          await request(app.getHttpServer())
+            .delete(
+              `/api/clinics/${requestedClinicId}/services/${requestedServiceId}`,
+            )
+            .auth(token([RoleEnum.ADMIN], 'system-admin'), {
+              type: 'bearer',
+            })
+            .expect(400);
+
+          expect(transaction).not.toHaveBeenCalled();
+        },
+      );
+
+      it('returns 404 when no active service belongs to the requested clinic', async () => {
+        transactionClinicServiceRepository.findOne.mockResolvedValue(null);
+
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .expect(404);
+
+        expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              id: clinicService.id,
+              clinic_id: clinicId,
+              deleted_at: expect.anything(),
+            }),
+          }),
+        );
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+      });
+
+      it('returns 500 for service lookup failures', async () => {
+        transactionClinicServiceRepository.findOne.mockRejectedValue(
+          new Error('database unavailable'),
+        );
+
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .expect(500, {
+            statusCode: 500,
+            message: 'Internal server error',
+          });
+
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
       });
     });
   });

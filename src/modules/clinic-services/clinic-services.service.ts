@@ -1,12 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { DataSource, EntityManager, Repository } from 'typeorm';
+import {
+  IsNull,
+  type DataSource,
+  type EntityManager,
+  type Repository,
+} from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
@@ -111,7 +117,7 @@ export class ClinicServicesService {
       };
       const repository = manager.getRepository(ClinicServiceEntity);
       const result = await repository.update(
-        { id: serviceId, clinic_id: clinicId },
+        { id: serviceId, clinic_id: clinicId, deleted_at: IsNull() },
         updates,
       );
 
@@ -124,6 +130,7 @@ export class ClinicServicesService {
       const updatedService = await repository.findOneBy({
         id: serviceId,
         clinic_id: clinicId,
+        deleted_at: IsNull(),
       });
 
       if (!updatedService) {
@@ -133,6 +140,33 @@ export class ClinicServicesService {
       }
 
       return this.toResponseDto(updatedService);
+    });
+  }
+
+  async deleteForClinic(
+    clinicId: string,
+    serviceId: string,
+    requester: AuthenticatedUser,
+  ): Promise<never> {
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertClinicWriteAccess(manager, clinicId, requester);
+
+      const service = await manager.getRepository(ClinicServiceEntity).findOne({
+        where: { id: serviceId, clinic_id: clinicId, deleted_at: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!service) {
+        throw new NotFoundException(
+          this.i18n.t('errors.clinic_services.service_not_found'),
+        );
+      }
+
+      throw new ConflictException(
+        this.i18n.t(
+          'errors.clinic_services.appointment_policy_not_configured',
+        ),
+      );
     });
   }
 

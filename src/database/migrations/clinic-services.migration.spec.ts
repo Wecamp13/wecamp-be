@@ -7,6 +7,7 @@ import ClinicServiceSeeder, {
 } from '../seeds/clinic-service.seed.js';
 import { ClinicEntity } from '../../modules/clinics/entities/clinic.entity.js';
 import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clinic-service.entity.js';
+import { AddClinicServiceDeletedAt1767226800000 } from './1767226800000-add-clinic-service-deleted-at.js';
 import { CreateClinicAdmins1767226200000 } from './1767226200000-create-clinic-admins.js';
 import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
 
@@ -107,9 +108,14 @@ describe.skipIf(!hasTestDatabase)(
       const queryRunner = dataSource.createQueryRunner();
       await queryRunner.connect();
       const migration = new CreateClinicServices1767225600000();
+      const deletedAtMigration = new AddClinicServiceDeletedAt1767226800000();
 
       try {
         await migration.up(queryRunner);
+        await deletedAtMigration.up(queryRunner);
+        expect(await queryRunner.hasColumn('clinic_services', 'deleted_at')).toBe(
+          true,
+        );
         await new ClinicServiceSeeder().run(dataSource);
 
         const seededRows: Array<{
@@ -148,6 +154,21 @@ describe.skipIf(!hasTestDatabase)(
         expect(clinicBActiveServices).toHaveLength(2);
         expect(clinicCActiveServices).toEqual([]);
 
+        const serviceToSoftDelete = await dataSource
+          .getRepository(ClinicServiceEntity)
+          .findOneBy({ clinic_id: clinicAId, is_active: true });
+        if (!serviceToSoftDelete) {
+          throw new Error('Expected an active seeded service in Clinic A');
+        }
+        await dataSource
+          .getRepository(ClinicServiceEntity)
+          .softDelete({ id: serviceToSoftDelete.id });
+        await expect(
+          dataSource
+            .getRepository(ClinicServiceEntity)
+            .findOneBy({ id: serviceToSoftDelete.id }),
+        ).resolves.toBeNull();
+
         await expect(
           queryRunner.query(
             `INSERT INTO "clinic_services"
@@ -184,6 +205,10 @@ describe.skipIf(!hasTestDatabase)(
           ),
         ).rejects.toThrow();
 
+        await deletedAtMigration.down(queryRunner);
+        expect(
+          await queryRunner.hasColumn('clinic_services', 'deleted_at'),
+        ).toBe(false);
         await migration.down(queryRunner);
         expect(await queryRunner.hasTable('clinic_services')).toBe(false);
       } finally {

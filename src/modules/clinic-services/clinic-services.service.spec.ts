@@ -45,6 +45,7 @@ describe('ClinicServicesService', () => {
       }),
     ),
     save: vi.fn((service: ClinicServiceEntity) => Promise.resolve(service)),
+    findOne: vi.fn(),
     update: vi.fn(),
     findOneBy: vi.fn(),
   };
@@ -95,6 +96,7 @@ describe('ClinicServicesService', () => {
     transactionClinicServiceRepository.update.mockResolvedValue({
       affected: 1,
     });
+    transactionClinicServiceRepository.findOne.mockResolvedValue(activeService);
     transactionClinicServiceRepository.findOneBy.mockResolvedValue(
       activeService,
     );
@@ -468,7 +470,11 @@ describe('ClinicServicesService', () => {
     expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
     const [where, changes] =
       transactionClinicServiceRepository.update.mock.calls[0];
-    expect(where).toEqual({ id: activeService.id, clinic_id: clinicId });
+    expect(where).toMatchObject({
+      id: activeService.id,
+      clinic_id: clinicId,
+      deleted_at: expect.anything(),
+    });
     expect(changes).toMatchObject({
       name: 'Updated consultation',
       updated_at: expect.any(Date),
@@ -478,6 +484,7 @@ describe('ClinicServicesService', () => {
     expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith({
       id: activeService.id,
       clinic_id: clinicId,
+      deleted_at: expect.anything(),
     });
   });
 
@@ -502,7 +509,11 @@ describe('ClinicServicesService', () => {
       lock: { mode: 'pessimistic_read' },
     });
     expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
-      { id: activeService.id, clinic_id: clinicId },
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
       expect.objectContaining({ is_active: false }),
     );
   });
@@ -575,5 +586,91 @@ describe('ClinicServicesService', () => {
 
     expect(transaction).toHaveBeenCalledOnce();
     expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
+  });
+
+  it('fails closed until the upcoming appointment policy is defined', async () => {
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, admin),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        statusCode: 409,
+        message: 'errors.clinic_services.appointment_policy_not_configured',
+        error: 'Conflict',
+      },
+    });
+
+    expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith({
+      where: {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('returns not found for missing or soft-deleted services', async () => {
+    transactionClinicServiceRepository.findOne.mockResolvedValue(null);
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, admin),
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('checks clinic assignment before blocking a clinic admin delete', async () => {
+    const clinicAdmin: AuthenticatedUser = {
+      sub: 'clinic-admin-user',
+      email: 'clinic-admin@example.test',
+      name: 'Clinic Admin',
+      roles: [RoleEnum.CLINIC_ADMIN],
+      jti: 'clinic-admin-token',
+    };
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, clinicAdmin),
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
+      where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+  });
+
+  it('propagates service lookup failures without modifying appointment history', async () => {
+    const error = new Error('database unavailable');
+    transactionClinicServiceRepository.findOne.mockRejectedValue(error);
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, admin),
+    ).rejects.toBe(error);
+
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
   });
 });
