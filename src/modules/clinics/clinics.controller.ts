@@ -25,7 +25,10 @@ import { Public } from '../../common/decorators/public.decorator.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
-import type { RequestWithOptionalUser } from '../../common/types/request-with-user.type.js';
+import type {
+  RequestWithOptionalUser,
+  RequestWithUser,
+} from '../../common/types/request-with-user.type.js';
 import { ClinicsAccessExceptionFilter } from './clinics-access-exception.filter.js';
 import { ClinicsAuthReader } from './clinics-auth.reader.js';
 import { ClinicsQueryExceptionFilter } from './clinics-query-exception.filter.js';
@@ -40,9 +43,9 @@ import {
 } from './dto/clinic-list-item.dto.js';
 import { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
+import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 
 @ApiTags('Clinics')
-@UseFilters(ClinicsQueryExceptionFilter)
 @Controller('clinics')
 export class ClinicsController {
   constructor(
@@ -52,6 +55,7 @@ export class ClinicsController {
 
   @Public()
   @Get()
+  @UseFilters(ClinicsQueryExceptionFilter)
   @ApiOperation({
     summary: 'Lấy danh sách phòng khám',
     description:
@@ -76,6 +80,7 @@ export class ClinicsController {
 
   @Public()
   @Get(':id')
+  @UseFilters(ClinicsQueryExceptionFilter)
   @ApiOperation({
     summary: 'Xem chi tiết phòng khám',
     description:
@@ -200,5 +205,12 @@ export class ClinicsController {
     @Body() body: UpdateClinicStatusDto,
   ): Promise<ClinicListItemDto> {
     return this.clinicsService.updateStatus(id, body);
+  }
+
+  @Post('register')
+  @Roles(RoleEnum.CUSTOMER)
+  @ApiBearerAuth()
+  register(@Req() req: RequestWithUser, @Body() body: ClinicRegisterDto) {
+    return this.clinicsService.register(req.user.sub, body);
   }
 }

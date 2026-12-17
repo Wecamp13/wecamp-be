@@ -13,6 +13,7 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import { ChangePasswordProfile } from './dto/change-password-profile.js';
 
+@ApiTags('Profile')
 @Controller('profile')
 @ApiBearerAuth()
 @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)

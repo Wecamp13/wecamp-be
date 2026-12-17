@@ -19,6 +19,8 @@ import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
+import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
+import { RoleEntity } from '../roles/entities/role.entity.js';
 
 const CLINIC_SORT_FIELDS = ['name', 'city', 'created_at'];
 
@@ -276,6 +278,140 @@ export class ClinicsService {
     }
 
     return this.toListItem(clinic);
+  }
+
+  async register(userId: string, dto: ClinicRegisterDto) {
+    // Transaction:
+    // 1. validate customer and check existing clinic assignment
+    // 2. find CLINIC_ADMIN role
+    // 3. add CLINIC_ADMIN role to USER_ROLES (if not exists)
+    // 4. create a new CLINICS record
+    // 5. create CLINIC_ADMINS record linking userId with clinicId
+
+    const result = await this.clinics.manager.transaction(async (manager) => {
+      const userRepo = manager.getRepository(UserEntity);
+      const roleRepo = manager.getRepository(RoleEntity);
+      const clinicRepo = manager.getRepository(ClinicEntity);
+      const clinicAdminRepo = manager.getRepository(ClinicAdminEntity);
+
+      // 1. Find user and acquire pessimistic write lock
+      const user = await userRepo
+        .createQueryBuilder('user')
+        .where('user.id = :userId', { userId })
+        .setLock('pessimistic_write')
+        .getOne();
+
+      if (!user) {
+        throw new NotFoundException(this.i18n.t('errors.users.not_found'));
+      }
+
+      // 2. Load user roles
+      const userWithRoles = await userRepo.findOne({
+        where: { id: userId },
+        relations: {
+          roles: true,
+        },
+      });
+
+      if (!userWithRoles) {
+        throw new NotFoundException(this.i18n.t('errors.users.not_found'));
+      }
+
+      // 3. Validate user status
+      if (!userWithRoles.is_active) {
+        throw new BadRequestException(
+          this.i18n.t('errors.clinics.user_inactive'),
+        );
+      }
+
+      // 4. Validate CUSTOMER role
+      const hasCustomerRole = userWithRoles.roles?.some(
+        (role) => role.name === RoleEnum.CUSTOMER,
+      );
+
+      if (!hasCustomerRole) {
+        throw new BadRequestException(
+          this.i18n.t('errors.clinics.customer_role_required'),
+        );
+      }
+
+      // 5. Check existing CLINIC_ADMIN role
+      const hasClinicAdminRole = userWithRoles.roles?.some(
+        (role) => role.name === RoleEnum.CLINIC_ADMIN,
+      );
+
+      if (hasClinicAdminRole) {
+        throw new ConflictException(
+          this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+        );
+      }
+
+      // 6. Check existing clinic assignment
+      const existingAssignment = await clinicAdminRepo.findOne({
+        where: { user_id: userId },
+      });
+
+      if (existingAssignment) {
+        throw new ConflictException(
+          this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+        );
+      }
+
+      // 7. Find CLINIC_ADMIN role
+      const clinicAdminRole = await roleRepo.findOne({
+        where: { name: RoleEnum.CLINIC_ADMIN },
+      });
+
+      if (!clinicAdminRole) {
+        throw new NotFoundException(
+          this.i18n.t('errors.clinics.clinic_admin_role_not_found'),
+        );
+      }
+
+      // 8. Add CLINIC_ADMIN role
+      userWithRoles.roles = [...(userWithRoles.roles ?? []), clinicAdminRole];
+
+      await userRepo.save(userWithRoles);
+
+      // 9. Create clinic
+      const clinic = clinicRepo.create({
+        name: dto.name,
+        description: dto.description ?? null,
+        phone: dto.phone ?? null,
+        email: dto.email ?? null,
+        address: dto.address ?? null,
+        city: dto.city ?? null,
+        latitude: this.toCoordinate(dto.latitude),
+        longitude: this.toCoordinate(dto.longitude),
+        logo_url: dto.logo_url ?? null,
+      });
+
+      const createdClinic = await clinicRepo.save(clinic);
+
+      // 10. Assign user as clinic admin
+      const clinicAdmin = clinicAdminRepo.create({
+        user_id: userId,
+        clinic_id: createdClinic.id,
+      });
+
+      await clinicAdminRepo.save(clinicAdmin);
+
+      // 11. Return clinic and clinic admin information
+      return {
+        clinic: createdClinic,
+        clinic_admin: {
+          id: userWithRoles.id,
+          email: userWithRoles.email,
+          full_name: userWithRoles.full_name,
+        },
+      };
+    });
+
+    const clinicItem = this.toListItem(result.clinic);
+
+    return Object.assign(clinicItem, {
+      clinic_admin: result.clinic_admin,
+    });
   }
 
   private profilePatch(dto: UpdateClinicDto): Partial<ClinicEntity> {

@@ -61,7 +61,11 @@
     "clinic_admin_not_found": "One or more clinic administrators were not found.",
     "clinic_admin_role_invalid": "Every clinic administrator must have the CLINIC_ADMIN role.",
     "clinic_admin_already_assigned": "One or more clinic administrators are already assigned to another clinic.",
-    "invalid_body": "Clinic details are invalid."
+    "invalid_body": "Clinic details are invalid.",
+    "user_not_found": "User not found",
+    "user_inactive": "User account is inactive",
+    "customer_role_required": "Only customers can register a clinic",
+    "clinic_admin_role_not_found": "Clinic administrator role not found"
   },
   "profile": {
     "not_found": "User profile not found",

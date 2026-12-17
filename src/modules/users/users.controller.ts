@@ -25,6 +25,7 @@ import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { ChangeStatusDto } from './dto/change-status-user.dto.js';
 
+@ApiTags('Users')
 @Controller('users')
 @ApiBearerAuth()
 @Roles(RoleEnum.ADMIN)
