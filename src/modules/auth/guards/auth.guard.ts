@@ -1,11 +1,19 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from '../../../common/decorators/public.decorator.js';
+import { I18nService } from 'nestjs-i18n';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private readonly reflector: Reflector) {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly i18n: I18nService,
+  ) {
     super();
   }
 
@@ -20,5 +28,17 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     }
 
     return super.canActivate(context);
+  }
+
+  handleRequest<TUser = any>(
+    err: unknown,
+    user: TUser | false | null,
+    info: unknown,
+  ): TUser {
+    if (err || !user) {
+      throw new UnauthorizedException(this.i18n.t('errors.auth.unauthorized'));
+    }
+
+    return user;
   }
 }
