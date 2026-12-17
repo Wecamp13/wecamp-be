@@ -15,8 +15,10 @@ import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
 import { ClinicsAuthReader } from './clinics-auth.reader.js';
+import { UserEntity } from '../users/entities/user.entity.js';
 import { ClinicsController } from './clinics.controller.js';
 import { ClinicsService } from './clinics.service.js';
+import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 
 describe('Clinics API', () => {
@@ -149,6 +151,38 @@ describe('Clinics API', () => {
     created_at: entity.created_at ?? createdAt,
     updated_at: entity.updated_at ?? createdAt,
   }));
+  const adminCreate = vi.fn((values: Partial<ClinicAdminEntity>) => ({
+    ...values,
+  }));
+  const adminSave = vi.fn(async (entities: Partial<ClinicAdminEntity>[]) =>
+    entities.map((entity) => ({ ...entity })),
+  );
+  const adminFind = vi.fn();
+  const userFind = vi.fn();
+  const clinicRepository = {
+    createQueryBuilder,
+    create,
+    save,
+    manager: { transaction: vi.fn() },
+  };
+  const transactionManager = {
+    getRepository: vi.fn((entity: unknown) => {
+      if (entity === ClinicEntity) {
+        return clinicRepository;
+      }
+      if (entity === ClinicAdminEntity) {
+        return { create: adminCreate, save: adminSave, find: adminFind };
+      }
+      if (entity === UserEntity) {
+        return { find: userFind };
+      }
+      throw new Error('Unexpected repository requested');
+    }),
+  };
+  clinicRepository.manager.transaction.mockImplementation(
+    async (callback: (manager: typeof transactionManager) => unknown) =>
+      callback(transactionManager),
+  );
 
   let app: INestApplication<App>;
 
@@ -188,7 +222,7 @@ describe('Clinics API', () => {
         { provide: APP_GUARD, useClass: RolesGuard },
         {
           provide: getRepositoryToken(ClinicEntity),
-          useValue: { createQueryBuilder, create, save },
+          useValue: clinicRepository,
         },
         {
           provide: 'REDIS_CLIENT',
@@ -214,6 +248,14 @@ describe('Clinics API', () => {
     createQueryBuilder.mockClear();
     create.mockClear();
     save.mockClear();
+    adminCreate.mockClear();
+    adminSave.mockClear();
+    adminFind.mockReset();
+    userFind.mockReset();
+    clinicRepository.manager.transaction.mockClear();
+    transactionManager.getRepository.mockClear();
+    adminFind.mockResolvedValue([]);
+    userFind.mockResolvedValue([]);
     redisGet.mockReset();
     redisGet.mockResolvedValue(null);
   });
@@ -1098,6 +1140,207 @@ describe('Clinics API', () => {
             error: 'Forbidden',
           });
 
+        expect(save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('creates a clinic without administrators when the list is empty', async () => {
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ name: 'Sunrise Pet Clinic', clinic_admin_ids: [] })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic(),
+        });
+
+      expect(save).toHaveBeenCalledOnce();
+      expect(userFind).not.toHaveBeenCalled();
+      expect(adminSave).not.toHaveBeenCalled();
+    });
+
+    it('creates a clinic and assigns multiple clinic administrators', async () => {
+      const firstAdminId = '11111111-1111-4111-8111-111111111111';
+      const secondAdminId = '22222222-2222-4222-8222-222222222222';
+      userFind.mockResolvedValue([
+        { id: firstAdminId, roles: [{ name: RoleEnum.CLINIC_ADMIN }] },
+        { id: secondAdminId, roles: [{ name: RoleEnum.CLINIC_ADMIN }] },
+      ]);
+
+      await request(app.getHttpServer())
+        .post('/api/clinics')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({
+          name: 'Sunrise Pet Clinic',
+          clinic_admin_ids: [firstAdminId, secondAdminId],
+        })
+        .expect(201, {
+          code: 201,
+          message: 'Success',
+          data: createdClinic(),
+        });
+
+      expect(clinicRepository.manager.transaction).toHaveBeenCalledOnce();
+      expect(save).toHaveBeenCalledOnce();
+      expect(adminSave).toHaveBeenCalledWith([
+        { user_id: firstAdminId, clinic_id: createdClinicId },
+        { user_id: secondAdminId, clinic_id: createdClinicId },
+      ]);
+    });
+
+    it.each([
+      ['en', 'One or more clinic administrators were not found.'],
+      ['vi', 'Không tìm thấy một hoặc nhiều quản trị viên phòng khám.'],
+    ])(
+      'rejects a missing administrator in %s and does not save the clinic',
+      async (language, message) => {
+        const adminId = '11111111-1111-4111-8111-111111111111';
+        userFind.mockResolvedValue([]);
+
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({
+            name: 'Sunrise Pet Clinic',
+            clinic_admin_ids: [adminId],
+          })
+          .expect(404, {
+            statusCode: 404,
+            message,
+            error: 'Not Found',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Every clinic administrator must have the CLINIC_ADMIN role.'],
+      ['vi', 'Tất cả quản trị viên phòng khám phải có vai trò CLINIC_ADMIN.'],
+    ])(
+      'rejects an administrator without the CLINIC_ADMIN role in %s and does not save',
+      async (language, message) => {
+        const adminId = '11111111-1111-4111-8111-111111111111';
+        userFind.mockResolvedValue([
+          { id: adminId, roles: [{ name: RoleEnum.CUSTOMER }] },
+        ]);
+
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({
+            name: 'Sunrise Pet Clinic',
+            clinic_admin_ids: [adminId],
+          })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        'One or more clinic administrators are already assigned to another clinic.',
+      ],
+      [
+        'vi',
+        'Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.',
+      ],
+    ])(
+      'rejects an administrator already assigned to another clinic in %s and does not save',
+      async (language, message) => {
+        const adminId = '11111111-1111-4111-8111-111111111111';
+        userFind.mockResolvedValue([
+          { id: adminId, roles: [{ name: RoleEnum.CLINIC_ADMIN }] },
+        ]);
+        adminFind.mockResolvedValue([
+          { user_id: adminId, clinic_id: sunrise.id },
+        ]);
+
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({
+            name: 'Sunrise Pet Clinic',
+            clinic_admin_ids: [adminId],
+          })
+          .expect(409, {
+            statusCode: 409,
+            message,
+            error: 'Conflict',
+          });
+
+        expect(save).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Duplicate clinic administrator IDs are not allowed.'],
+      ['vi', 'Danh sách ID quản trị viên phòng khám không được trùng lặp.'],
+    ])(
+      'rejects duplicate administrator IDs in %s before the transaction',
+      async (language, message) => {
+        const adminId = '11111111-1111-4111-8111-111111111111';
+
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({
+            name: 'Sunrise Pet Clinic',
+            clinic_admin_ids: [adminId, adminId],
+          })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(clinicRepository.manager.transaction).not.toHaveBeenCalled();
+        expect(save).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        'Clinic administrator IDs must be an array of valid UUIDs.',
+      ],
+      [
+        'vi',
+        'Danh sách ID quản trị viên phòng khám phải là mảng các UUID hợp lệ.',
+      ],
+    ])(
+      'rejects invalid administrator IDs in %s before saving',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .post('/api/clinics')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({
+            name: 'Sunrise Pet Clinic',
+            clinic_admin_ids: ['not-a-uuid'],
+          })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(clinicRepository.manager.transaction).not.toHaveBeenCalled();
         expect(save).not.toHaveBeenCalled();
       },
     );

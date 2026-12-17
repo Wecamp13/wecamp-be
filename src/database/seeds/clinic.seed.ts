@@ -1,6 +1,11 @@
 import type { DataSource } from 'typeorm';
 import type { Seeder } from 'typeorm-extension';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { ClinicAdminEntity } from '../../modules/clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../../modules/clinics/entities/clinic.entity.js';
+import { UserEntity } from '../../modules/users/entities/user.entity.js';
+
+const CLINIC_SUNRISE = 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10';
 
 export default class ClinicSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
@@ -10,7 +15,7 @@ export default class ClinicSeeder implements Seeder {
       .insert()
       .values([
         {
-          id: 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10',
+          id: CLINIC_SUNRISE,
           name: 'Sunrise Pet Clinic',
           description:
             'Full-service companion animal clinic offering wellness exams, vaccinations, and surgery.',
@@ -27,6 +32,30 @@ export default class ClinicSeeder implements Seeder {
           name: 'Riverside Animal Care',
         },
       ])
+      .orIgnore()
+      .execute();
+
+    const partnerEmail = process.env.SEED_PARTNER_EMAIL;
+    if (!partnerEmail) {
+      throw new Error('SEED_PARTNER_EMAIL must be defined');
+    }
+
+    const clinicAdmin = await dataSource.getRepository(UserEntity).findOne({
+      select: { id: true },
+      where: { email: partnerEmail, roles: { name: RoleEnum.CLINIC_ADMIN } },
+    });
+
+    if (!clinicAdmin) {
+      throw new Error(
+        'Run UserSeeder with a CLINIC_ADMIN account before ClinicSeeder',
+      );
+    }
+
+    await dataSource
+      .getRepository(ClinicAdminEntity)
+      .createQueryBuilder()
+      .insert()
+      .values([{ user_id: clinicAdmin.id, clinic_id: CLINIC_SUNRISE }])
       .orIgnore()
       .execute();
   }
