@@ -27,6 +27,7 @@
     "invalid_id": "The pet ID is invalid.",
     "not_found": "Pet not found.",
     "registration_forbidden": "Only accounts with the CUSTOMER role can register a pet.",
+    "delete_forbidden": "You do not have permission to delete pets.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "You do not have permission to view pets.",
     "invalid_query": "Invalid query parameter: {field}.",

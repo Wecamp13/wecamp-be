@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -232,5 +233,38 @@ export class PetsController {
     @Req() request: RequestWithUser,
   ): Promise<PetDetailsResponseDto['data']> {
     return this.petsService.findOne(id, request.user);
+  }
+
+  @Delete(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary: 'Xóa mềm thú cưng. CUSTOMER chỉ được xóa thú cưng của mình.',
+    description:
+      'ADMIN có thể xóa thú cưng của mọi chủ nuôi. Lịch hẹn, bệnh án và lịch sử chăm sóc vẫn được giữ nguyên.',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({
+    description: 'Xóa thú cưng thành công.',
+    schema: {
+      type: 'object',
+      required: ['code', 'message', 'data'],
+      properties: {
+        code: { type: 'integer', example: 200 },
+        message: { type: 'string', example: 'Success' },
+        data: { type: 'object', nullable: true, example: null },
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'ID thú cưng không hợp lệ.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({ description: 'Bạn không có quyền xóa thú cưng.' })
+  @ApiNotFoundResponse({ description: 'Không tìm thấy thú cưng.' })
+  remove(
+    @Param('id', ParsePetIdPipe) id: string,
+    @Req() request: RequestWithUser,
+  ): Promise<null> {
+    return this.petsService.remove(id, request.user);
   }
 }

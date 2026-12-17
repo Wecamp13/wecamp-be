@@ -20,6 +20,7 @@ export class PetsAccessExceptionFilter implements ExceptionFilter {
     const forbiddenKey =
       {
         POST: 'errors.pets.registration_forbidden',
+        DELETE: 'errors.pets.delete_forbidden',
         PATCH: 'errors.pets.update_forbidden',
       }[method] ?? 'errors.pets.forbidden';
     const message = this.i18n.t(
