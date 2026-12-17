@@ -407,10 +407,11 @@ export class ClinicsService {
       };
     });
 
-    return {
-      ...this.toListItem(result.clinic),
+    const clinicItem = this.toListItem(result.clinic);
+
+    return Object.assign(clinicItem, {
       clinic_admin: result.clinic_admin,
-    };
+    });
   }
 
   private profilePatch(dto: UpdateClinicDto): Partial<ClinicEntity> {
