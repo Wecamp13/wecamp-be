@@ -39,13 +39,20 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
     );
   }
 
-  // Create stays on the original key. PATCH must not reuse the create wording.
+  // POST create keeps forbidden. PATCH profile update keeps forbidden_update.
+  // PATCH /:id/status names the status action so a 403 does not reuse either.
   private forbiddenKey(host: ArgumentsHost): string {
-    const method = host.switchToHttp().getRequest<Request>().method;
+    const request = host.switchToHttp().getRequest<Request>();
 
-    return method === 'PATCH'
-      ? 'errors.clinics.forbidden_update'
-      : 'errors.clinics.forbidden';
+    if (request.method !== 'PATCH') {
+      return 'errors.clinics.forbidden';
+    }
+
+    const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
+
+    return path.endsWith('/status')
+      ? 'errors.clinics.forbidden_status'
+      : 'errors.clinics.forbidden_update';
   }
 
   // Body failures on POST and PATCH stay on this filter. The controller query
