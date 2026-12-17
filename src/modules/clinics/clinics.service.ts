@@ -1,19 +1,23 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { Repository } from 'typeorm';
+import { In, QueryFailedError } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { UserEntity } from '../users/entities/user.entity.js';
 import type { CreateClinicDto } from './dto/create-clinic.dto.js';
 import type { UpdateClinicDto } from './dto/update-clinic.dto.js';
 import type { UpdateClinicStatusDto } from './dto/update-clinic-status.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
+import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 
 const CLINIC_SORT_FIELDS = ['name', 'city', 'created_at'];
@@ -98,21 +102,115 @@ export class ClinicsService {
   }
 
   async create(dto: CreateClinicDto): Promise<ClinicListItemDto> {
-    const saved = await this.clinics.save(
-      this.clinics.create({
-        name: dto.name,
-        description: dto.description ?? null,
-        phone: dto.phone ?? null,
-        email: dto.email ?? null,
-        address: dto.address ?? null,
-        city: dto.city ?? null,
-        latitude: this.toCoordinate(dto.latitude),
-        longitude: this.toCoordinate(dto.longitude),
-        logo_url: dto.logo_url ?? null,
-      }),
-    );
+    const clinicAdminIds = dto.clinic_admin_ids ?? [];
 
-    return this.toListItem(saved);
+    try {
+      const saved = await this.clinics.manager.transaction(async (manager) => {
+        if (clinicAdminIds.length > 0) {
+          await this.validateClinicAdmins(manager, clinicAdminIds);
+        }
+
+        const clinicRepo = manager.getRepository(ClinicEntity);
+        const savedClinic = await clinicRepo.save(
+          clinicRepo.create({
+            name: dto.name,
+            description: dto.description ?? null,
+            phone: dto.phone ?? null,
+            email: dto.email ?? null,
+            address: dto.address ?? null,
+            city: dto.city ?? null,
+            latitude: this.toCoordinate(dto.latitude),
+            longitude: this.toCoordinate(dto.longitude),
+            logo_url: dto.logo_url ?? null,
+          }),
+        );
+
+        if (clinicAdminIds.length > 0) {
+          const clinicAdminRepo = manager.getRepository(ClinicAdminEntity);
+          const clinicAdmins = clinicAdminIds.map((userId) =>
+            clinicAdminRepo.create({
+              user_id: userId,
+              clinic_id: savedClinic.id,
+            }),
+          );
+
+          await clinicAdminRepo.save(clinicAdmins);
+        }
+
+        return savedClinic;
+      });
+
+      return this.toListItem(saved);
+    } catch (error) {
+      this.rethrowConstraintViolation(error);
+      throw error;
+    }
+  }
+
+  private async validateClinicAdmins(
+    manager: EntityManager,
+    clinicAdminIds: string[],
+  ): Promise<void> {
+    if (new Set(clinicAdminIds).size !== clinicAdminIds.length) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.duplicate_clinic_admin_ids'),
+      );
+    }
+
+    const users = await manager.getRepository(UserEntity).find({
+      where: { id: In(clinicAdminIds) },
+      relations: { roles: true },
+    });
+    const usersById = new Map(users.map((user) => [user.id, user]));
+
+    if (clinicAdminIds.some((id) => !usersById.has(id))) {
+      throw new NotFoundException(
+        this.i18n.t('errors.clinics.clinic_admin_not_found'),
+      );
+    }
+
+    const hasInvalidRole = clinicAdminIds.some((id) => {
+      const user = usersById.get(id);
+      return !user?.roles?.some((role) => role.name === RoleEnum.CLINIC_ADMIN);
+    });
+
+    if (hasInvalidRole) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.clinic_admin_role_invalid'),
+      );
+    }
+
+    const existingAssignments = await manager
+      .getRepository(ClinicAdminEntity)
+      .find({
+        where: { user_id: In(clinicAdminIds) },
+      });
+
+    if (existingAssignments.length > 0) {
+      throw new ConflictException(
+        this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+      );
+    }
+  }
+
+  private rethrowConstraintViolation(error: unknown): void {
+    if (!(error instanceof QueryFailedError)) {
+      return;
+    }
+
+    const code = (error.driverError as { code?: string } | undefined)?.code;
+
+    if (code === '23505') {
+      throw new ConflictException(
+        this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+      );
+    }
+
+    if (code === '23503') {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_clinic_admin_ids'),
+      );
+    }
   }
 
   async update(id: string, dto: UpdateClinicDto): Promise<ClinicListItemDto> {

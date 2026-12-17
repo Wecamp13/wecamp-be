@@ -1,11 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayUnique,
+  IsArray,
   IsEmail,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   Max,
   Min,
 } from 'class-validator';
@@ -117,4 +120,28 @@ export class CreateClinicDto {
   )
   @ApiPropertyOptional({ type: String, format: 'uri', nullable: true })
   logo_url?: string | null;
+
+  @IsOptional()
+  @IsArray({
+    message: i18nValidationMessage('errors.clinics.invalid_clinic_admin_ids'),
+  })
+  @IsUUID('4', {
+    each: true,
+    message: i18nValidationMessage('errors.clinics.invalid_clinic_admin_ids'),
+  })
+  @ArrayUnique({
+    message: i18nValidationMessage(
+      'errors.clinics.duplicate_clinic_admin_ids',
+    ),
+  })
+  @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description: 'User IDs assigned as administrators of this clinic.',
+    example: [
+      '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      '7fa85f64-5717-4562-b3fc-2c963f66afa6',
+    ],
+  })
+  clinic_admin_ids?: string[];
 }
