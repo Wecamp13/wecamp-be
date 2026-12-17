@@ -61,7 +61,11 @@
     "clinic_admin_not_found": "Không tìm thấy một hoặc nhiều quản trị viên phòng khám.",
     "clinic_admin_role_invalid": "Tất cả quản trị viên phòng khám phải có vai trò CLINIC_ADMIN.",
     "clinic_admin_already_assigned": "Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.",
-    "invalid_body": "Thông tin phòng khám không hợp lệ."
+    "invalid_body": "Thông tin phòng khám không hợp lệ.",
+    "user_not_found": "Không tìm thấy người dùng",
+    "user_inactive": "Tài khoản người dùng đã bị vô hiệu hóa",
+    "customer_role_required": "Chỉ khách hàng mới có thể đăng ký phòng khám",
+    "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám"
   },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
