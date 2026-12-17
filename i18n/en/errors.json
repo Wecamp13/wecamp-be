@@ -56,6 +56,11 @@
     "invalid_longitude": "Clinic longitude must be a number.",
     "invalid_longitude_range": "Clinic longitude must be between -180 and 180.",
     "invalid_logo_url": "Clinic logo URL is invalid.",
+    "invalid_clinic_admin_ids": "Clinic administrator IDs must be an array of valid UUIDs.",
+    "duplicate_clinic_admin_ids": "Duplicate clinic administrator IDs are not allowed.",
+    "clinic_admin_not_found": "One or more clinic administrators were not found.",
+    "clinic_admin_role_invalid": "Every clinic administrator must have the CLINIC_ADMIN role.",
+    "clinic_admin_already_assigned": "One or more clinic administrators are already assigned to another clinic.",
     "invalid_body": "Clinic details are invalid."
   },
   "profile": {
