@@ -6,5 +6,6 @@ import { ImageKitProvider } from './providers/imagekit.provider.js';
 @Module({
   controllers: [MediaController],
   providers: [MediaService, ImageKitProvider],
+  exports: [MediaService],
 })
 export class MediaModule {}

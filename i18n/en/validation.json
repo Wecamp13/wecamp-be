@@ -1,0 +1,15 @@
+{
+  "pets": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "name": "Enter a pet name.",
+    "species": "Select Dog, Cat, Rabbit, Hamster, Bird, Fish or Other.",
+    "species_other": "Enter a species name in species_other when selecting Other. Otherwise, omit this field.",
+    "breed": "Breed must be text.",
+    "gender": "Gender must be Male, Female or Unknown.",
+    "date_of_birth": "Enter a valid birth date in YYYY-MM-DD format that is not in the future.",
+    "weight": "Weight must be a positive number.",
+    "color": "Color must be text.",
+    "notes": "Notes must be text.",
+    "avatar_file_id": "The avatar file ID is invalid."
+  }
+}

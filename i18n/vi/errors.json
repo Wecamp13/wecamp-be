@@ -1,12 +1,15 @@
 {
   "media": {
+    "invalid_reference": "Ảnh không tồn tại hoặc không đúng mục đích sử dụng.",
+    "lookup_failed": "Không thể kiểm tra ảnh. Vui lòng thử lại sau.",
     "invalid_purpose": "Mục đích tải ảnh không hợp lệ",
     "purpose_forbidden": "Bạn không có quyền tải ảnh với mục đích này",
     "file_required": "Vui lòng chọn ảnh cần tải lên",
     "file_too_large": "Kích thước ảnh không được vượt quá 10 MB",
     "unsupported_format": "Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPEG, PNG và WebP",
     "invalid_content": "Nội dung tệp không phải là ảnh hợp lệ",
-    "upload_failed": "Không thể tải ảnh lên. Vui lòng thử lại sau"
+    "upload_failed": "Không thể tải ảnh lên. Vui lòng thử lại sau",
+    "unauthorized": "Bạn chưa được xác thực"
   },
   "roles": {
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
@@ -19,6 +22,51 @@
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
     "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
   },
+  "pets": {
+    "update_forbidden": "Bạn không có quyền cập nhật thú cưng.",
+    "empty_update": "Vui lòng gửi ít nhất một trường cần cập nhật.",
+    "invalid_id": "ID thú cưng không hợp lệ.",
+    "not_found": "Không tìm thấy thú cưng.",
+    "registration_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đăng ký thú cưng.",
+    "delete_forbidden": "Bạn không có quyền xóa thú cưng.",
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "forbidden": "Bạn không có quyền xem thông tin thú cưng.",
+    "invalid_query": "Tham số truy vấn không hợp lệ: {field}.",
+    "owner_filter": "Chỉ ADMIN được lọc thú cưng theo chủ nuôi."
+  },
+  "clinics": {
+    "invalid_id": "ID phòng khám không hợp lệ.",
+    "invalid_query": "Tham số phân trang hoặc sắp xếp không hợp lệ.",
+    "invalid_sort_field": "Trường sắp xếp không hợp lệ",
+    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ",
+    "not_found": "Không tìm thấy phòng khám.",
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "forbidden": "Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.",
+    "forbidden_update": "Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.",
+    "forbidden_status": "Chỉ tài khoản có vai trò ADMIN được đổi trạng thái phòng khám.",
+    "invalid_is_active": "Trạng thái hoạt động của phòng khám phải là boolean.",
+    "invalid_name": "Tên phòng khám phải là chuỗi không rỗng.",
+    "invalid_description": "Mô tả phòng khám phải là chuỗi.",
+    "invalid_phone": "Số điện thoại phòng khám phải là chuỗi.",
+    "invalid_email": "Email phòng khám không hợp lệ.",
+    "invalid_address": "Địa chỉ phòng khám phải là chuỗi.",
+    "invalid_city": "Thành phố phòng khám phải là chuỗi.",
+    "invalid_latitude": "Vĩ độ phòng khám phải là số.",
+    "invalid_latitude_range": "Vĩ độ phòng khám phải nằm trong khoảng -90 đến 90.",
+    "invalid_longitude": "Kinh độ phòng khám phải là số.",
+    "invalid_longitude_range": "Kinh độ phòng khám phải nằm trong khoảng -180 đến 180.",
+    "invalid_logo_url": "URL logo phòng khám không hợp lệ.",
+    "invalid_clinic_admin_ids": "Danh sách ID quản trị viên phòng khám phải là mảng các UUID hợp lệ.",
+    "duplicate_clinic_admin_ids": "Danh sách ID quản trị viên phòng khám không được trùng lặp.",
+    "clinic_admin_not_found": "Không tìm thấy một hoặc nhiều quản trị viên phòng khám.",
+    "clinic_admin_role_invalid": "Tất cả quản trị viên phòng khám phải có vai trò CLINIC_ADMIN.",
+    "clinic_admin_already_assigned": "Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.",
+    "invalid_body": "Thông tin phòng khám không hợp lệ.",
+    "user_not_found": "Không tìm thấy người dùng",
+    "user_inactive": "Tài khoản người dùng đã bị vô hiệu hóa",
+    "customer_role_required": "Chỉ khách hàng mới có thể đăng ký phòng khám",
+    "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám"
+  },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
     "phone_already_exists": "Số điện thoại này đã được sử dụng",
@@ -26,6 +74,8 @@
     "old_password_incorrect": "Mật khẩu hiện tại không chính xác"
   },
   "auth": {
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ",
+    "forbidden": "Bạn không có quyền truy cập tài nguyên này",
     "passwords_do_not_match": "Mật khẩu và mật khẩu xác nhận không khớp",
     "email_already_exists": "Email này đã được sử dụng",
     "default_role_not_configured": "Vai trò mặc định của người dùng chưa được cấu hình",
@@ -39,5 +89,10 @@
     "oauth_email_missing": "Nhà cung cấp OAuth không cung cấp địa chỉ email",
     "user_roles_not_configured": "Vai trò của người dùng chưa được cấu hình",
     "refresh_token_expiration_missing": "Refresh token không có thông tin thời gian hết hạn"
+  },
+  "appointments": {
+    "not_found": "Không tìm thấy lịch hẹn.",
+    "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
+    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn."
   }
 }

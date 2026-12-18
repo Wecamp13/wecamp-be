@@ -1,12 +1,15 @@
 {
   "media": {
+    "invalid_reference": "The image does not exist or is invalid for this purpose.",
+    "lookup_failed": "Unable to verify the image. Please try again later.",
     "invalid_purpose": "Invalid image upload purpose",
     "purpose_forbidden": "You are not allowed to upload images for this purpose",
     "file_required": "Please select an image to upload",
     "file_too_large": "Image size must not exceed 10 MB",
     "unsupported_format": "Unsupported image format. Only JPEG, PNG and WebP are allowed",
     "invalid_content": "The uploaded file is not a valid image",
-    "upload_failed": "Failed to upload image. Please try again later"
+    "upload_failed": "Failed to upload image. Please try again later",
+    "unauthorized": "You are not authenticated"
   },
   "roles": {
     "invalid_sort_field": "Invalid sort field",
@@ -19,6 +22,51 @@
     "invalid_sort_field": "Invalid sort field",
     "invalid_sort_order": "Invalid sort order"
   },
+  "pets": {
+    "update_forbidden": "You do not have permission to update pets.",
+    "empty_update": "Provide at least one field to update.",
+    "invalid_id": "The pet ID is invalid.",
+    "not_found": "Pet not found.",
+    "registration_forbidden": "Only accounts with the CUSTOMER role can register a pet.",
+    "delete_forbidden": "You do not have permission to delete pets.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "forbidden": "You do not have permission to view pets.",
+    "invalid_query": "Invalid query parameter: {field}.",
+    "owner_filter": "Only ADMIN can filter pets by owner."
+  },
+  "clinics": {
+    "invalid_id": "The clinic ID is invalid.",
+    "invalid_query": "Pagination or sort parameters are invalid.",
+    "invalid_sort_field": "Invalid sort field",
+    "invalid_sort_order": "Invalid sort order",
+    "not_found": "Clinic not found.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "forbidden": "Only accounts with the ADMIN role can create a clinic.",
+    "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
+    "forbidden_status": "Only accounts with the ADMIN role can change a clinic's status.",
+    "invalid_is_active": "Clinic is_active must be a boolean.",
+    "invalid_name": "Clinic name must be a non-empty string.",
+    "invalid_description": "Clinic description must be a string.",
+    "invalid_phone": "Clinic phone must be a string.",
+    "invalid_email": "Clinic email is invalid.",
+    "invalid_address": "Clinic address must be a string.",
+    "invalid_city": "Clinic city must be a string.",
+    "invalid_latitude": "Clinic latitude must be a number.",
+    "invalid_latitude_range": "Clinic latitude must be between -90 and 90.",
+    "invalid_longitude": "Clinic longitude must be a number.",
+    "invalid_longitude_range": "Clinic longitude must be between -180 and 180.",
+    "invalid_logo_url": "Clinic logo URL is invalid.",
+    "invalid_clinic_admin_ids": "Clinic administrator IDs must be an array of valid UUIDs.",
+    "duplicate_clinic_admin_ids": "Duplicate clinic administrator IDs are not allowed.",
+    "clinic_admin_not_found": "One or more clinic administrators were not found.",
+    "clinic_admin_role_invalid": "Every clinic administrator must have the CLINIC_ADMIN role.",
+    "clinic_admin_already_assigned": "One or more clinic administrators are already assigned to another clinic.",
+    "invalid_body": "Clinic details are invalid.",
+    "user_not_found": "User not found",
+    "user_inactive": "User account is inactive",
+    "customer_role_required": "Only customers can register a clinic",
+    "clinic_admin_role_not_found": "Clinic administrator role not found"
+  },
   "profile": {
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",
@@ -26,6 +74,8 @@
     "old_password_incorrect": "The current password is incorrect"
   },
   "auth": {
+    "unauthorized": "You are not authenticated",
+    "forbidden": "You do not have permission to access this resource",
     "passwords_do_not_match": "The passwords do not match",
     "email_already_exists": "This email address is already in use",
     "default_role_not_configured": "The default user role is not configured",
@@ -39,5 +89,10 @@
     "oauth_email_missing": "The OAuth provider did not provide an email address",
     "user_roles_not_configured": "User roles are not configured",
     "refresh_token_expiration_missing": "The refresh token is missing its expiration time"
+  },
+  "appointments": {
+    "not_found": "Appointment not found.",
+    "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
+    "rejection_reason_required": "A reason is required to reject an appointment."
   }
 }
