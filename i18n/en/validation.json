@@ -11,5 +11,14 @@
     "color": "Color must be text.",
     "notes": "Notes must be text.",
     "avatar_file_id": "The avatar file ID is invalid."
+  },
+  "appointments": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "pet_id": "Select a valid pet.",
+    "clinic_id": "Select a valid clinic.",
+    "clinic_service_id": "Select a valid clinic service.",
+    "appointment_date": "Enter a valid appointment date in YYYY-MM-DD format that is today or later.",
+    "symptoms": "Symptoms must be text of at most 1000 characters.",
+    "notes": "Notes must be text of at most 1000 characters."
   }
 }

@@ -93,6 +93,14 @@
   "appointments": {
     "not_found": "Không tìm thấy lịch hẹn.",
     "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
-    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn."
+    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn.",
+    "pet_not_found": "Không tìm thấy thú cưng.",
+    "clinic_not_found": "Không tìm thấy phòng khám.",
+    "clinic_inactive": "Phòng khám hiện không nhận lịch hẹn.",
+    "service_not_in_clinic": "Dịch vụ đã chọn không thuộc phòng khám này.",
+    "service_inactive": "Dịch vụ đã chọn hiện không còn cung cấp.",
+    "duplicate": "Thú cưng đã có lịch hẹn đang chờ duyệt hoặc đã xác nhận tại phòng khám này vào ngày đã chọn.",
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "create_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đặt lịch hẹn."
   }
 }

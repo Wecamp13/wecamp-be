@@ -93,6 +93,14 @@
   "appointments": {
     "not_found": "Appointment not found.",
     "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
-    "rejection_reason_required": "A reason is required to reject an appointment."
+    "rejection_reason_required": "A reason is required to reject an appointment.",
+    "pet_not_found": "Pet not found.",
+    "clinic_not_found": "Clinic not found.",
+    "clinic_inactive": "This clinic is not accepting appointments right now.",
+    "service_not_in_clinic": "The selected service is not offered by this clinic.",
+    "service_inactive": "The selected service is no longer available.",
+    "duplicate": "This pet already has a pending or confirmed appointment at this clinic on the selected date.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment."
   }
 }
