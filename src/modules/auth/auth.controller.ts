@@ -39,18 +39,6 @@ export class AuthController {
   @ApiOperation({
     summary: 'Đăng nhập bằng email và mật khẩu',
   })
-  @ApiBody({
-    type: LoginDto,
-    examples: {
-      standard: {
-        summary: 'Đăng nhập thành công',
-        value: {
-          email: 'customer@example.com',
-          password: 'Password123!',
-        },
-      },
-    },
-  })
   @ApiOkResponse({
     description: 'Đăng nhập thành công, trả về thông tin user và tokens.',
   })
@@ -68,19 +56,6 @@ export class AuthController {
   @Public()
   @ApiOperation({
     summary: 'Đăng ký tài khoản CUSTOMER mới',
-  })
-  @ApiBody({
-    type: RegisterDto,
-    examples: {
-      standard: {
-        summary: 'Đăng ký tài khoản',
-        value: {
-          email: 'customer@example.com',
-          password: 'Password123!',
-          full_name: 'Nguyen Van A',
-        },
-      },
-    },
   })
   @ApiCreatedResponse({
     description: 'Đăng ký tài khoản thành công.',
@@ -102,17 +77,6 @@ export class AuthController {
     description:
       'Sử dụng refresh token hợp lệ để cấp access token mới và refresh token mới.',
   })
-  @ApiBody({
-    type: RefreshDto,
-    examples: {
-      standard: {
-        summary: 'Làm mới token',
-        value: {
-          refresh_token: 'your_refresh_token',
-        },
-      },
-    },
-  })
   @ApiOkResponse({
     description: 'Làm mới token thành công.',
   })
@@ -132,17 +96,6 @@ export class AuthController {
     summary: 'Đăng xuất tài khoản',
     description:
       'Thu hồi phiên đăng nhập thông qua refresh token và access token hiện tại nếu được cung cấp.',
-  })
-  @ApiBody({
-    type: LogoutDto,
-    examples: {
-      standard: {
-        summary: 'Đăng xuất',
-        value: {
-          refresh_token: 'your_refresh_token',
-        },
-      },
-    },
   })
   @ApiOkResponse({
     description: 'Đăng xuất thành công.',
