@@ -1,0 +1,36 @@
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { AppointmentStatusEnum } from './enums/appointment-status.enum.js';
+
+type TransitionTable = Partial<
+  Record<
+    AppointmentStatusEnum,
+    Partial<Record<AppointmentStatusEnum, readonly RoleEnum[]>>
+  >
+>;
+
+// Who may move an appointment from one status to another.
+// The product owner has not yet signed off this matrix.
+// A CUSTOMER entry only applies to the customer who requested the appointment.
+// REJECTED, CANCELLED and COMPLETED are final, so they have no outgoing transitions.
+export const ALLOWED_TRANSITIONS: TransitionTable = {
+  [AppointmentStatusEnum.PENDING]: {
+    [AppointmentStatusEnum.CONFIRMED]: [RoleEnum.CLINIC_ADMIN, RoleEnum.ADMIN],
+    [AppointmentStatusEnum.REJECTED]: [RoleEnum.CLINIC_ADMIN, RoleEnum.ADMIN],
+    [AppointmentStatusEnum.CANCELLED]: [RoleEnum.CUSTOMER, RoleEnum.ADMIN],
+  },
+  [AppointmentStatusEnum.CONFIRMED]: {
+    [AppointmentStatusEnum.CANCELLED]: [
+      RoleEnum.CUSTOMER,
+      RoleEnum.CLINIC_ADMIN,
+      RoleEnum.ADMIN,
+    ],
+    [AppointmentStatusEnum.COMPLETED]: [RoleEnum.CLINIC_ADMIN, RoleEnum.ADMIN],
+  },
+};
+
+export function allowedRolesFor(
+  from: AppointmentStatusEnum,
+  to: AppointmentStatusEnum,
+): readonly RoleEnum[] {
+  return ALLOWED_TRANSITIONS[from]?.[to] ?? [];
+}

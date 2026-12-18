@@ -89,5 +89,10 @@
     "oauth_email_missing": "Nhà cung cấp OAuth không cung cấp địa chỉ email",
     "user_roles_not_configured": "Vai trò của người dùng chưa được cấu hình",
     "refresh_token_expiration_missing": "Refresh token không có thông tin thời gian hết hạn"
+  },
+  "appointments": {
+    "not_found": "Không tìm thấy lịch hẹn.",
+    "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
+    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn."
   }
 }
