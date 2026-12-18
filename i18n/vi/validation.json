@@ -11,5 +11,14 @@
     "color": "Màu sắc phải là chuỗi ký tự.",
     "notes": "Ghi chú phải là chuỗi ký tự.",
     "avatar_file_id": "Mã ảnh đại diện không hợp lệ."
+  },
+  "appointments": {
+    "unexpected_field": "Trường {property} không được phép gửi.",
+    "pet_id": "Vui lòng chọn thú cưng hợp lệ.",
+    "clinic_id": "Vui lòng chọn phòng khám hợp lệ.",
+    "clinic_service_id": "Vui lòng chọn dịch vụ hợp lệ của phòng khám.",
+    "appointment_date": "Vui lòng nhập ngày hẹn hợp lệ theo định dạng YYYY-MM-DD, từ hôm nay trở đi.",
+    "symptoms": "Triệu chứng phải là văn bản, tối đa 1000 ký tự.",
+    "notes": "Ghi chú phải là văn bản, tối đa 1000 ký tự."
   }
 }

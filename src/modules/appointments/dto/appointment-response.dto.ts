@@ -1,0 +1,97 @@
+import { ApiProperty, OmitType } from '@nestjs/swagger';
+import { ApiResponseDto } from '../../../common/base/dto/api-response.dto.js';
+import { AppointmentStatusEnum } from '../enums/appointment-status.enum.js';
+import { APPOINTMENT_DATE_EXAMPLE } from './create-appointment.dto.js';
+
+class AppointmentRefDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty()
+  name!: string;
+}
+
+class AppointmentPetDto extends AppointmentRefDto {
+  @ApiProperty({ example: 'Dog' })
+  species!: string;
+}
+
+class AppointmentUserDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty()
+  full_name!: string;
+}
+
+// The standard appointment object returned by every appointment endpoint.
+export class AppointmentDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ enum: AppointmentStatusEnum })
+  status!: AppointmentStatusEnum;
+
+  @ApiProperty({
+    type: String,
+    format: 'date',
+    example: APPOINTMENT_DATE_EXAMPLE,
+  })
+  appointment_date!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  symptoms!: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  notes!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'General Check-up' })
+  service_name_snapshot!: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 200000 })
+  service_price_snapshot!: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 30 })
+  service_duration_snapshot!: number | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  rejection_reason!: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  cancellation_reason!: string | null;
+
+  @ApiProperty({ type: Date, nullable: true })
+  reviewed_at!: Date | null;
+
+  @ApiProperty()
+  created_at!: Date;
+
+  @ApiProperty()
+  updated_at!: Date;
+
+  @ApiProperty({ type: AppointmentPetDto })
+  pet!: AppointmentPetDto;
+
+  @ApiProperty({ type: AppointmentRefDto })
+  clinic!: AppointmentRefDto;
+
+  @ApiProperty({ type: AppointmentRefDto, nullable: true })
+  clinic_service!: AppointmentRefDto | null;
+
+  @ApiProperty({ type: AppointmentUserDto })
+  requested_by!: AppointmentUserDto;
+
+  @ApiProperty({ type: AppointmentUserDto, nullable: true })
+  reviewed_by!: AppointmentUserDto | null;
+}
+
+export class CreatedAppointmentResponseDto extends OmitType(ApiResponseDto, [
+  'code',
+  'data',
+]) {
+  @ApiProperty({ example: 201 })
+  code!: number;
+
+  @ApiProperty({ type: AppointmentDto })
+  data!: AppointmentDto;
+}

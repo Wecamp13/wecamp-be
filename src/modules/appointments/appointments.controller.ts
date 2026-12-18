@@ -1,0 +1,120 @@
+import {
+  Body,
+  Controller,
+  Post,
+  Req,
+  UseFilters,
+  ValidationPipe,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiBody,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+} from '@nestjs/swagger';
+import {
+  I18nValidationExceptionFilter,
+  i18nValidationErrorFactory,
+} from 'nestjs-i18n';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
+import { AppointmentsAccessExceptionFilter } from './appointments-access-exception.filter.js';
+import { AppointmentsService } from './appointments.service.js';
+import {
+  type AppointmentDto,
+  CreatedAppointmentResponseDto,
+} from './dto/appointment-response.dto.js';
+import {
+  APPOINTMENT_DATE_EXAMPLE,
+  CreateAppointmentDto,
+} from './dto/create-appointment.dto.js';
+
+const createBodyPipe = new ValidationPipe({
+  expectedType: CreateAppointmentDto,
+  transform: true,
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  exceptionFactory: (errors) => {
+    for (const error of errors) {
+      if (error.constraints?.whitelistValidation) {
+        error.constraints.whitelistValidation =
+          'validation.appointments.unexpected_field';
+      }
+    }
+    return i18nValidationErrorFactory(errors);
+  },
+});
+
+@ApiTags('Appointments')
+@ApiBearerAuth()
+@Controller('appointments')
+export class AppointmentsController {
+  constructor(private readonly appointmentsService: AppointmentsService) {}
+
+  @Post()
+  @Roles(RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary: 'Khách hàng gửi yêu cầu đặt lịch khám cho thú cưng của mình',
+    description:
+      'Lịch hẹn được tạo ở trạng thái PENDING. Tên, giá và thời lượng của dịch vụ được chụp lại tại thời điểm đặt. Người đặt lấy từ tài khoản đang đăng nhập. Một thú cưng không thể có hai lịch PENDING hoặc CONFIRMED ở cùng phòng khám trong cùng một ngày.',
+  })
+  @ApiBody({
+    type: CreateAppointmentDto,
+    examples: {
+      standard: {
+        summary: 'Đặt lịch khám',
+        value: {
+          pet_id: 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf',
+          clinic_id: 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10',
+          clinic_service_id: '9b1f3c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b',
+          appointment_date: APPOINTMENT_DATE_EXAMPLE,
+          symptoms: 'Gãi tai liên tục.',
+          notes: 'Muốn khám buổi sáng.',
+        },
+      },
+    },
+  })
+  @ApiCreatedResponse({
+    type: CreatedAppointmentResponseDto,
+    description: 'Tạo yêu cầu đặt lịch thành công.',
+  })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu không hợp lệ, có trường thừa hoặc ngày hẹn đã qua.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò CUSTOMER được đặt lịch.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy thú cưng của bạn hoặc phòng khám.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_DUPLICATE: thú cưng đã có lịch PENDING hoặc CONFIRMED ở phòng khám này trong ngày đã chọn.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'CLINIC_INACTIVE, SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: phòng khám ngừng hoạt động, dịch vụ không thuộc phòng khám hoặc đã ngừng cung cấp.',
+  })
+  @UseFilters(
+    AppointmentsAccessExceptionFilter,
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  create(
+    @Req() request: RequestWithUser,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(createBodyPipe) dto: Readonly<CreateAppointmentDto>,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.create(request.user.sub, dto);
+  }
+}
