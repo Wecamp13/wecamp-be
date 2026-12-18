@@ -50,6 +50,10 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
 
     const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
 
+    if (path.includes('/services/')) {
+      return 'errors.clinics.service_status_forbidden';
+    }
+
     return path.endsWith('/status')
       ? 'errors.clinics.forbidden_status'
       : 'errors.clinics.forbidden_update';

@@ -18,6 +18,7 @@ import { ClinicsAuthReader } from './clinics-auth.reader.js';
 import { UserEntity } from '../users/entities/user.entity.js';
 import { ClinicsController } from './clinics.controller.js';
 import { ClinicsService } from './clinics.service.js';
+import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 
@@ -159,6 +160,7 @@ describe('Clinics API', () => {
   );
   const adminFind = vi.fn();
   const userFind = vi.fn();
+  const updateServiceStatus = vi.fn();
   const clinicRepository = {
     createQueryBuilder,
     create,
@@ -216,6 +218,10 @@ describe('Clinics API', () => {
       providers: [
         ClinicsService,
         ClinicsAuthReader,
+        {
+          provide: ClinicServiceStatusService,
+          useValue: { updateStatus: updateServiceStatus },
+        },
         JwtStrategy,
         { provide: JwtService, useValue: jwt },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -252,6 +258,7 @@ describe('Clinics API', () => {
     adminSave.mockClear();
     adminFind.mockReset();
     userFind.mockReset();
+    updateServiceStatus.mockReset();
     clinicRepository.manager.transaction.mockClear();
     transactionManager.getRepository.mockClear();
     adminFind.mockResolvedValue([]);
@@ -2004,6 +2011,95 @@ describe('Clinics API', () => {
           is_active: { type: 'boolean', example: false },
         });
       }
+    });
+  });
+
+  describe('PATCH /api/clinics/:clinicId/services/:serviceId/status', () => {
+    const serviceId = 'b3f25681-0c3e-4d76-a11d-2e82953f6a51';
+    const updatedService = {
+      id: serviceId,
+      clinic_id: sunrise.id,
+      name: 'Wellness check',
+      description: null,
+      price: 250000,
+      duration_minutes: 30,
+      is_active: false,
+      created_at: '2026-12-01T10:00:00.000Z',
+      updated_at: '2026-12-17T10:00:00.000Z',
+    };
+
+    it.each([RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN])(
+      'allows %s to request the status update',
+      async (role) => {
+        updateServiceStatus.mockResolvedValueOnce(updatedService);
+
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${sunrise.id}/services/${serviceId}/status`)
+          .auth(tokenFor('manager', role), { type: 'bearer' })
+          .send({ is_active: false })
+          .expect(200, {
+            code: 200,
+            message: 'Success',
+            data: updatedService,
+          });
+
+        expect(updateServiceStatus).toHaveBeenCalledWith(
+          sunrise.id,
+          serviceId,
+          false,
+          expect.objectContaining({ sub: 'manager', roles: [role] }),
+        );
+      },
+    );
+
+    it('requires authentication and an allowed role', async () => {
+      const path = `/api/clinics/${sunrise.id}/services/${serviceId}/status`;
+
+      await request(app.getHttpServer())
+        .patch(path)
+        .send({ is_active: false })
+        .expect(401);
+      await request(app.getHttpServer())
+        .patch(path)
+        .auth(tokenFor('customer'), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(403);
+
+      expect(updateServiceStatus).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['string', 'false'],
+      ['number', 0],
+    ])('rejects a %s is_active value', async (_label, isActive) => {
+      const body = isActive === undefined ? {} : { is_active: isActive };
+
+      await request(app.getHttpServer())
+        .patch(
+          `/api/clinics/${sunrise.id}/services/${serviceId}/status`,
+        )
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send(body)
+        .expect(400);
+
+      expect(updateServiceStatus).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid clinic and service UUIDs', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/not-a-uuid/services/${serviceId}/status`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${sunrise.id}/services/not-a-uuid/status`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+
+      expect(updateServiceStatus).not.toHaveBeenCalled();
     });
   });
 });
