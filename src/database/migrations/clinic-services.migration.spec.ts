@@ -1,19 +1,21 @@
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, getMetadataArgsStorage } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import ClinicServiceSeeder, {
   clinicServiceFixtures,
 } from '../seeds/clinic-service.seed.js';
+import { CLINIC_SEED_IDS } from '../seeds/clinic.seed.js';
+import { ClinicAdminEntity } from '../../modules/clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../../modules/clinics/entities/clinic.entity.js';
 import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clinic-service.entity.js';
 import { AddClinicServiceDeletedAt1767226800000 } from './1767226800000-add-clinic-service-deleted-at.js';
 import { CreateClinicAdmins1767226200000 } from './1767226200000-create-clinic-admins.js';
 import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
 
-const clinicAId = '10000000-0000-4000-8000-000000000001';
-const clinicBId = '10000000-0000-4000-8000-000000000002';
-const clinicCId = '10000000-0000-4000-8000-000000000003';
+const clinicAId = CLINIC_SEED_IDS.A;
+const clinicBId = CLINIC_SEED_IDS.B;
+const clinicCId = CLINIC_SEED_IDS.C;
 
 describe('clinic service seed fixtures', () => {
   it('covers active, inactive, isolated, and service-free clinics', () => {
@@ -33,6 +35,28 @@ describe('clinic service seed fixtures', () => {
         (service) => String(service.clinic_id) === clinicCId,
       ),
     ).toBe(false);
+  });
+
+  it('uses the same clinic IDs as the clinic fixtures for appointment services', () => {
+    for (const service of clinicServiceFixtures.slice(5)) {
+      expect([
+        CLINIC_SEED_IDS.SUNRISE,
+        CLINIC_SEED_IDS.RIVERSIDE,
+      ]).toContain(service.clinic_id);
+    }
+  });
+});
+
+describe('clinic admin entity metadata', () => {
+  it('maps the user and clinic IDs as the composite primary key', () => {
+    const primaryColumns = getMetadataArgsStorage().columns
+      .filter(
+        ({ target, options }) =>
+          target === ClinicAdminEntity && options.primary === true,
+      )
+      .map(({ propertyName }) => propertyName);
+
+    expect(primaryColumns).toEqual(['user_id', 'clinic_id']);
   });
 });
 
@@ -94,7 +118,8 @@ describe.skipIf(!hasTestDatabase)(
 
     it('applies constraints, seeds valid services, and rolls back cleanly', async () => {
       await dataSource.query(
-        'INSERT INTO "clinics" ("id", "name") VALUES ($1, $2), ($3, $4), ($5, $6)',
+        `INSERT INTO "clinics" ("id", "name")
+         VALUES ($1, $2), ($3, $4), ($5, $6), ($7, $8), ($9, $10)`,
         [
           clinicAId,
           'Clinic A',
@@ -102,6 +127,10 @@ describe.skipIf(!hasTestDatabase)(
           'Clinic B',
           clinicCId,
           'Clinic C',
+          CLINIC_SEED_IDS.SUNRISE,
+          'Sunrise Pet Clinic',
+          CLINIC_SEED_IDS.RIVERSIDE,
+          'Riverside Animal Care',
         ],
       );
 
@@ -124,7 +153,7 @@ describe.skipIf(!hasTestDatabase)(
         }> = await queryRunner.query(
           'SELECT "clinic_id", "is_active" FROM "clinic_services"',
         );
-        expect(seededRows).toHaveLength(5);
+        expect(seededRows).toHaveLength(clinicServiceFixtures.length);
         expect(
           seededRows.filter((service) => service.clinic_id === clinicAId),
         ).toHaveLength(3);
@@ -134,6 +163,16 @@ describe.skipIf(!hasTestDatabase)(
         expect(
           seededRows.some((service) => service.clinic_id === clinicCId),
         ).toBe(false);
+        expect(
+          seededRows.filter(
+            (service) => service.clinic_id === CLINIC_SEED_IDS.SUNRISE,
+          ),
+        ).toHaveLength(2);
+        expect(
+          seededRows.filter(
+            (service) => service.clinic_id === CLINIC_SEED_IDS.RIVERSIDE,
+          ),
+        ).toHaveLength(2);
 
         const clinicAActiveServices = await dataSource
           .getRepository(ClinicServiceEntity)
@@ -230,6 +269,15 @@ describe.skipIf(!hasTestDatabase)(
           'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
           ['40000000-0000-4000-8000-000000000001', clinicAId],
         );
+        await queryRunner.query(
+          'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
+          ['40000000-0000-4000-8000-000000000001', clinicBId],
+        );
+        const assignments = await queryRunner.query(
+          'SELECT "clinic_id" FROM "clinic_admins" WHERE "user_id" = $1',
+          ['40000000-0000-4000-8000-000000000001'],
+        );
+        expect(assignments).toHaveLength(2);
 
         await expect(
           queryRunner.query(

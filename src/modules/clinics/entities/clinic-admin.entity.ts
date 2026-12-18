@@ -1,5 +1,4 @@
 import {
-  Column,
   CreateDateColumn,
   Entity,
   JoinColumn,
@@ -19,7 +18,7 @@ export class ClinicAdminEntity {
   @JoinColumn({ name: 'user_id' })
   user!: Relation<UserEntity>;
 
-  @Column({ type: 'uuid' })
+  @PrimaryColumn({ type: 'uuid' })
   clinic_id!: string;
 
   @ManyToOne(() => ClinicEntity, { nullable: false })

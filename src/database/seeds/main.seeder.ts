@@ -16,8 +16,8 @@ export default class MainSeeder implements Seeder {
     await new UserSeeder().run(dataSource);
     await new PetSeeder().run(dataSource);
     await new ClinicSeeder().run(dataSource);
-    await new AppointmentSeeder().run(dataSource);
     await new ClinicServiceSeeder().run(dataSource);
+    await new AppointmentSeeder().run(dataSource);
 
     console.log('[Seeder] Database seeding completed');
   }
