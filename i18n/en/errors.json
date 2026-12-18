@@ -89,5 +89,10 @@
     "oauth_email_missing": "The OAuth provider did not provide an email address",
     "user_roles_not_configured": "User roles are not configured",
     "refresh_token_expiration_missing": "The refresh token is missing its expiration time"
+  },
+  "appointments": {
+    "not_found": "Appointment not found.",
+    "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
+    "rejection_reason_required": "A reason is required to reject an appointment."
   }
 }
