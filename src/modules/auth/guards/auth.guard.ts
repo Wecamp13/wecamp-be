@@ -33,7 +33,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   handleRequest<TUser = any>(
     err: unknown,
     user: TUser | false | null,
-    info: unknown,
+    _info: unknown,
   ): TUser {
     if (err || !user) {
       throw new UnauthorizedException(this.i18n.t('errors.auth.unauthorized'));

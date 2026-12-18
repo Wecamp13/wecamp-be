@@ -61,7 +61,11 @@
     "clinic_admin_not_found": "One or more clinic administrators were not found.",
     "clinic_admin_role_invalid": "Every clinic administrator must have the CLINIC_ADMIN role.",
     "clinic_admin_already_assigned": "One or more clinic administrators are already assigned to another clinic.",
-    "invalid_body": "Clinic details are invalid."
+    "invalid_body": "Clinic details are invalid.",
+    "user_not_found": "User not found",
+    "user_inactive": "User account is inactive",
+    "customer_role_required": "Only customers can register a clinic",
+    "clinic_admin_role_not_found": "Clinic administrator role not found"
   },
   "clinic_services": {
     "invalid_id": "The clinic ID is invalid.",
@@ -96,5 +100,18 @@
     "oauth_email_missing": "The OAuth provider did not provide an email address",
     "user_roles_not_configured": "User roles are not configured",
     "refresh_token_expiration_missing": "The refresh token is missing its expiration time"
+  },
+  "appointments": {
+    "not_found": "Appointment not found.",
+    "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
+    "rejection_reason_required": "A reason is required to reject an appointment.",
+    "pet_not_found": "Pet not found.",
+    "clinic_not_found": "Clinic not found.",
+    "clinic_inactive": "This clinic is not accepting appointments right now.",
+    "service_not_in_clinic": "The selected service is not offered by this clinic.",
+    "service_inactive": "The selected service is no longer available.",
+    "duplicate": "This pet already has a pending or confirmed appointment at this clinic on the selected date.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment."
   }
 }

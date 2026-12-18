@@ -13,6 +13,7 @@ import {
 import type { Relation } from 'typeorm';
 import { ClinicEntity } from '../../clinics/entities/clinic.entity.js';
 
+// Appointment snapshots use the same price precision.
 @Entity('clinic_services')
 @Index('IDX_clinic_services_clinic_id_is_active', ['clinic_id', 'is_active'])
 @Check('CHK_clinic_services_price_non_negative', '"price" >= 0')
@@ -30,7 +31,7 @@ export class ClinicServiceEntity {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
-  @Column({ type: 'numeric' })
+  @Column({ type: 'numeric', precision: 12, scale: 2 })
   price!: string;
 
   @Column({ type: 'integer' })
@@ -61,6 +62,7 @@ export class ClinicServiceEntity {
   deleted_at!: Date | null;
 
   @ManyToOne(() => ClinicEntity, (clinic) => clinic.services, {
+    nullable: false,
     onDelete: 'NO ACTION',
   })
   @JoinColumn({ name: 'clinic_id' })

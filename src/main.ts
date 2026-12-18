@@ -8,10 +8,12 @@ import {
 import { AppModule } from './app.module.js';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { assertValidAppTimezone } from './common/utils/date.util.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const configService = app.get<ConfigService>(ConfigService);
+  assertValidAppTimezone();
 
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new I18nValidationPipe({ transform: true, whitelist: true }));

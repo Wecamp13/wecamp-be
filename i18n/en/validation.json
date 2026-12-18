@@ -22,5 +22,14 @@
     "duration_must_be_integer": "Service duration must be an integer.",
     "duration_positive": "Service duration must be greater than zero.",
     "is_active_must_be_boolean": "is_active must be a boolean."
+  },
+  "appointments": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "pet_id": "Select a valid pet.",
+    "clinic_id": "Select a valid clinic.",
+    "clinic_service_id": "Select a valid clinic service.",
+    "appointment_date": "Enter a valid appointment date in YYYY-MM-DD format that is today or later.",
+    "symptoms": "Symptoms must be text of at most 1000 characters.",
+    "notes": "Notes must be text of at most 1000 characters."
   }
 }

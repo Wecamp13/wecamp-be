@@ -10,7 +10,7 @@ export class CreateClinicServices1767225600000 implements MigrationInterface {
         "clinic_id" uuid NOT NULL,
         "name" character varying NOT NULL,
         "description" text,
-        "price" numeric NOT NULL,
+        "price" numeric(12,2) NOT NULL,
         "duration_minutes" integer NOT NULL,
         "is_active" boolean NOT NULL DEFAULT true,
         "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),

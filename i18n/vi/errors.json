@@ -61,7 +61,11 @@
     "clinic_admin_not_found": "Không tìm thấy một hoặc nhiều quản trị viên phòng khám.",
     "clinic_admin_role_invalid": "Tất cả quản trị viên phòng khám phải có vai trò CLINIC_ADMIN.",
     "clinic_admin_already_assigned": "Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.",
-    "invalid_body": "Thông tin phòng khám không hợp lệ."
+    "invalid_body": "Thông tin phòng khám không hợp lệ.",
+    "user_not_found": "Không tìm thấy người dùng",
+    "user_inactive": "Tài khoản người dùng đã bị vô hiệu hóa",
+    "customer_role_required": "Chỉ khách hàng mới có thể đăng ký phòng khám",
+    "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám"
   },
   "clinic_services": {
     "invalid_id": "ID phòng khám không hợp lệ.",
@@ -96,5 +100,18 @@
     "oauth_email_missing": "Nhà cung cấp OAuth không cung cấp địa chỉ email",
     "user_roles_not_configured": "Vai trò của người dùng chưa được cấu hình",
     "refresh_token_expiration_missing": "Refresh token không có thông tin thời gian hết hạn"
+  },
+  "appointments": {
+    "not_found": "Không tìm thấy lịch hẹn.",
+    "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
+    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn.",
+    "pet_not_found": "Không tìm thấy thú cưng.",
+    "clinic_not_found": "Không tìm thấy phòng khám.",
+    "clinic_inactive": "Phòng khám hiện không nhận lịch hẹn.",
+    "service_not_in_clinic": "Dịch vụ đã chọn không thuộc phòng khám này.",
+    "service_inactive": "Dịch vụ đã chọn hiện không còn cung cấp.",
+    "duplicate": "Thú cưng đã có lịch hẹn đang chờ duyệt hoặc đã xác nhận tại phòng khám này vào ngày đã chọn.",
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "create_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đặt lịch hẹn."
   }
 }
