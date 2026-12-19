@@ -1,8 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsBoolean, IsNotEmpty } from 'class-validator';
 
 export class ChangeStatusDto {
-  @IsString()
+  @IsBoolean()
   @IsNotEmpty()
   @ApiProperty({ example: true })
   is_active!: boolean;
