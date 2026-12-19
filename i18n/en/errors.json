@@ -101,6 +101,7 @@
     "service_inactive": "The selected service is no longer available.",
     "duplicate": "This pet already has a pending or confirmed appointment at this clinic on the selected date.",
     "unauthorized": "You are not signed in or your session is invalid.",
-    "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment."
+    "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment.",
+    "list_forbidden": "Your account does not have a role that can view appointments."
   }
 }

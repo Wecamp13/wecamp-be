@@ -19,6 +19,15 @@
     "clinic_service_id": "Select a valid clinic service.",
     "appointment_date": "Enter a valid appointment date in YYYY-MM-DD format that is today or later.",
     "symptoms": "Symptoms must be text of at most 1000 characters.",
-    "notes": "Notes must be text of at most 1000 characters."
+    "notes": "Notes must be text of at most 1000 characters.",
+    "unexpected_query": "Query parameter {property} is not allowed.",
+    "page": "Page must be a whole number of 1 or more.",
+    "limit": "Limit must be a whole number from 1 to 100.",
+    "sort_by": "Sort by must be one of {values}.",
+    "sort_order": "Sort order must be one of {values}.",
+    "status": "Status must be one of {values}.",
+    "from_date": "Enter a valid from date in YYYY-MM-DD format.",
+    "to_date": "Enter a valid to date in YYYY-MM-DD format.",
+    "date_range": "The to date cannot be earlier than the from date."
   }
 }

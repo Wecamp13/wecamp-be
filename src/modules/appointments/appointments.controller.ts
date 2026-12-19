@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Get,
   Post,
+  Query,
   Req,
   UseFilters,
   ValidationPipe,
@@ -14,7 +16,9 @@ import {
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
@@ -30,12 +34,15 @@ import { AppointmentsAccessExceptionFilter } from './appointments-access-excepti
 import { AppointmentsService } from './appointments.service.js';
 import {
   type AppointmentDto,
+  type AppointmentListDto,
+  AppointmentListResponseDto,
   CreatedAppointmentResponseDto,
 } from './dto/appointment-response.dto.js';
 import {
   APPOINTMENT_DATE_EXAMPLE,
   CreateAppointmentDto,
 } from './dto/create-appointment.dto.js';
+import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
 
 const createBodyPipe = new ValidationPipe({
   expectedType: CreateAppointmentDto,
@@ -47,6 +54,24 @@ const createBodyPipe = new ValidationPipe({
       if (error.constraints?.whitelistValidation) {
         error.constraints.whitelistValidation =
           'validation.appointments.unexpected_field';
+      }
+    }
+    return i18nValidationErrorFactory(errors);
+  },
+});
+
+const listQueryPipe = new ValidationPipe({
+  expectedType: QueryAppointmentDto,
+  transform: true,
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  // One message per parameter: page=abc would otherwise fail IsInt, Min and Max at once.
+  stopAtFirstError: true,
+  exceptionFactory: (errors) => {
+    for (const error of errors) {
+      if (error.constraints?.whitelistValidation) {
+        error.constraints.whitelistValidation =
+          'validation.appointments.unexpected_query';
       }
     }
     return i18nValidationErrorFactory(errors);
@@ -107,7 +132,9 @@ export class AppointmentsController {
       'CLINIC_INACTIVE, SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: phòng khám ngừng hoạt động, dịch vụ không thuộc phòng khám hoặc đã ngừng cung cấp.',
   })
   @UseFilters(
-    AppointmentsAccessExceptionFilter,
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.create_forbidden',
+    ),
     new I18nValidationExceptionFilter({ detailedErrors: false }),
   )
   create(
@@ -116,5 +143,40 @@ export class AppointmentsController {
     @Body(createBodyPipe) dto: Readonly<CreateAppointmentDto>,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.create(request.user.sub, dto);
+  }
+
+  @Get()
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiQuery({ type: QueryAppointmentDto })
+  @ApiOperation({
+    summary: 'Xem danh sách lịch hẹn có phân trang và bộ lọc',
+    description:
+      'CUSTOMER chỉ thấy lịch hẹn do mình đặt, CLINIC_ADMIN chỉ thấy lịch hẹn của phòng khám được gán cho mình, ADMIN thấy tất cả. Phạm vi này được áp trước mọi bộ lọc, nên lọc theo clinic_id hoặc pet_id ngoài phạm vi trả về danh sách rỗng thay vì báo lỗi.',
+  })
+  @ApiOkResponse({
+    type: AppointmentListResponseDto,
+    description:
+      'Danh sách lịch hẹn trong phạm vi được xem và thông tin phân trang.',
+  })
+  @ApiBadRequestResponse({
+    description:
+      'Tham số truy vấn không hợp lệ, có tham số thừa hoặc from_date sau to_date.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Tài khoản không có vai trò được xem lịch hẹn.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter('errors.appointments.list_forbidden'),
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  findAll(
+    @Req() request: RequestWithUser,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Query(listQueryPipe) query: Readonly<QueryAppointmentDto>,
+  ): Promise<AppointmentListDto> {
+    return this.appointmentsService.findAll(request.user, query);
   }
 }
