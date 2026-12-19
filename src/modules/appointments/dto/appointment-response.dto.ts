@@ -1,5 +1,6 @@
 import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { ApiResponseDto } from '../../../common/base/dto/api-response.dto.js';
+import type { PaginationResult } from '../../../common/base/interface/pagination-result.interface.js';
 import { AppointmentStatusEnum } from '../enums/appointment-status.enum.js';
 import { APPOINTMENT_DATE_EXAMPLE } from './create-appointment.dto.js';
 
@@ -94,4 +95,33 @@ export class CreatedAppointmentResponseDto extends OmitType(ApiResponseDto, [
 
   @ApiProperty({ type: AppointmentDto })
   data!: AppointmentDto;
+}
+
+class AppointmentListMetaDto {
+  @ApiProperty({ example: 25 })
+  total!: number;
+
+  @ApiProperty({ example: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 10 })
+  limit!: number;
+
+  @ApiProperty({ example: 3 })
+  total_pages!: number;
+}
+
+export class AppointmentListDto implements PaginationResult<AppointmentDto> {
+  @ApiProperty({ type: [AppointmentDto] })
+  items!: AppointmentDto[];
+
+  @ApiProperty({ type: AppointmentListMetaDto })
+  meta!: AppointmentListMetaDto;
+}
+
+export class AppointmentListResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: AppointmentListDto })
+  data!: AppointmentListDto;
 }

@@ -8,13 +8,20 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
 import type { Repository } from 'typeorm';
+import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
+import type { AppointmentViewer } from './appointment-scope.js';
+import { applyAppointmentScope } from './appointment-scope.js';
 import type { AppointmentDto } from './dto/appointment-response.dto.js';
 import type { CreateAppointmentDto } from './dto/create-appointment.dto.js';
+import type {
+  AppointmentSortField,
+  QueryAppointmentDto,
+} from './dto/query-appointment.dto.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import {
   ACTIVE_APPOINTMENT_STATUSES,
@@ -25,6 +32,14 @@ export const APPOINTMENT_DUPLICATE = 'APPOINTMENT_DUPLICATE';
 export const CLINIC_INACTIVE = 'CLINIC_INACTIVE';
 export const SERVICE_NOT_IN_CLINIC = 'SERVICE_NOT_IN_CLINIC';
 export const SERVICE_INACTIVE = 'SERVICE_INACTIVE';
+
+// orderBy does not escape its argument, so the sort column always comes from
+// this table, never from the query string, even if a caller skips the DTO.
+const SORT_COLUMNS: Record<AppointmentSortField, string> = {
+  appointment_date: 'appointment.appointment_date',
+  created_at: 'appointment.created_at',
+  status: 'appointment.status',
+};
 
 const UNIQUE_VIOLATION = '23505';
 const DUPLICATE_INDEX = 'UQ_appointments_active_pet_clinic_date';
@@ -124,6 +139,74 @@ export class AppointmentsService {
 
     await this.transitions.runAfterCommit(event);
     return this.findDto(event.appointmentId);
+  }
+
+  async findAll(
+    viewer: AppointmentViewer,
+    query: QueryAppointmentDto,
+  ): Promise<PaginationResult<AppointmentDto>> {
+    const { page, limit, sort_by, sort_order } = query;
+    // The scope goes in first: the filters below can only narrow it, so a
+    // clinic_id or pet_id outside the viewer's scope yields an empty page.
+    const qb = applyAppointmentScope(
+      this.appointments.createQueryBuilder('appointment'),
+      viewer,
+    );
+    if (query.status) {
+      qb.andWhere('appointment.status = :status', { status: query.status });
+    }
+    if (query.clinic_id) {
+      qb.andWhere('appointment.clinic_id = :clinicId', {
+        clinicId: query.clinic_id,
+      });
+    }
+    if (query.pet_id) {
+      qb.andWhere('appointment.pet_id = :petId', { petId: query.pet_id });
+    }
+    if (query.from_date) {
+      qb.andWhere('appointment.appointment_date >= :fromDate', {
+        fromDate: query.from_date,
+      });
+    }
+    if (query.to_date) {
+      qb.andWhere('appointment.appointment_date <= :toDate', {
+        toDate: query.to_date,
+      });
+    }
+
+    const sortColumn = SORT_COLUMNS[sort_by];
+    if (!sortColumn) throw new Error(`Unsupported sort field: ${sort_by}`);
+
+    // Counted before the joins: no filter uses them, so the count stays a
+    // single-table query.
+    const countQuery = qb.clone();
+    const pageQuery = qb
+      // Only the columns the response shows; a soft-deleted pet or clinic still appears.
+      .withDeleted()
+      .leftJoin('appointment.pet', 'pet')
+      .addSelect(['pet.id', 'pet.name', 'pet.species'])
+      .leftJoin('appointment.clinic', 'clinic')
+      .addSelect(['clinic.id', 'clinic.name'])
+      .leftJoin('appointment.clinic_service', 'clinic_service')
+      .addSelect(['clinic_service.id', 'clinic_service.name'])
+      .leftJoin('appointment.requester', 'requester')
+      .addSelect(['requester.id', 'requester.full_name'])
+      .leftJoin('appointment.reviewer', 'reviewer')
+      .addSelect(['reviewer.id', 'reviewer.full_name'])
+      .orderBy(sortColumn, sort_order)
+      .addOrderBy('appointment.id', 'DESC')
+      // Every join is many-to-one, so plain OFFSET/LIMIT pages the rows correctly.
+      .offset((page - 1) * limit)
+      .limit(limit);
+    const [appointments, total] = await Promise.all([
+      pageQuery.getMany(),
+      countQuery.getCount(),
+    ]);
+
+    return {
+      items: appointments.map((appointment) => this.toDto(appointment)),
+      meta: { total, page, limit, total_pages: Math.ceil(total / limit) },
+    };
   }
 
   private async findDto(id: string): Promise<AppointmentDto> {
