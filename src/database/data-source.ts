@@ -11,10 +11,11 @@ const options: DataSourceOptions & SeederOptions = {
   password: process.env.DB_PASSWORD,
   database: process.env.DB_DATABASE,
 
-  entities: ['src/**/*.entity.ts'],
+  entities: ['dist/**/*.entity.js'],
+  migrations: ['dist/database/migrations/*.js'],
 
-  seeds: ['src/database/seeds/**/*.seeder.ts'],
-  factories: ['src/database/factories/**/*.factory.ts'],
+  seeds: ['dist/database/seeds/**/*.seeder.js'],
+  factories: ['dist/database/factories/**/*.factory.js'],
 };
 
 export default new DataSource(options);

@@ -67,6 +67,17 @@
     "customer_role_required": "Only customers can register a clinic",
     "clinic_admin_role_not_found": "Clinic administrator role not found"
   },
+  "clinic_services": {
+    "invalid_id": "The clinic ID is invalid.",
+    "invalid_service_id": "The service ID is invalid.",
+    "clinic_not_found": "Clinic not found.",
+    "service_not_found": "Service not found.",
+    "create_forbidden": "Only ADMIN or an assigned CLINIC_ADMIN can create clinic services.",
+    "clinic_admin_not_assigned": "You are not assigned to manage this clinic.",
+    "patch_body_invalid": "The PATCH body must contain editable service fields only.",
+    "patch_field_required": "At least one editable service field is required.",
+    "appointment_policy_not_configured": "Service deletion is blocked until the upcoming appointment policy is defined."
+  },
   "profile": {
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",

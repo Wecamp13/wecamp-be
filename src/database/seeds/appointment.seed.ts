@@ -1,4 +1,4 @@
-import { In } from 'typeorm';
+import { In, IsNull } from 'typeorm';
 import type { DataSource } from 'typeorm';
 import type { Seeder } from 'typeorm-extension';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
@@ -6,12 +6,12 @@ import { AppointmentEntity } from '../../modules/appointments/entities/appointme
 import { AppointmentStatusHistoryEntity } from '../../modules/appointments/entities/appointment-status-history.entity.js';
 import { AppointmentStatusEnum as S } from '../../modules/appointments/enums/appointment-status.enum.js';
 import { UserEntity } from '../../modules/users/entities/user.entity.js';
+import { CLINIC_SERVICE_SEED_IDS } from './clinic-service.seed.js';
+import { CLINIC_SEED_IDS } from './clinic.seed.js';
 
 // Must match the fixed ids in pet.seed.ts and clinic.seed.ts.
 const PET_MILO = 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf';
 const PET_LUNA = '88de8ff0-7bee-4e0c-a38d-534a163ea652';
-const CLINIC_SUNRISE = 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10';
-const CLINIC_RIVERSIDE = '2d9e5b70-1c84-4a63-b7f2-6e0a9c3d5814';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -66,28 +66,35 @@ export default class AppointmentSeeder implements Seeder {
       RoleEnum.CLINIC_ADMIN,
     );
 
-    // TODO(SCRUM-123): set clinic_service_id once clinic_services seed data exists.
-    const checkup = {
-      clinic_service_id: null,
+    const sunriseCheckup = {
+      clinic_service_id: CLINIC_SERVICE_SEED_IDS.SUNRISE_CHECKUP,
       service_name_snapshot: 'General Check-up',
       service_price_snapshot: '200000.00',
       service_duration_snapshot: 30,
     };
-    const vaccination = {
-      clinic_service_id: null,
+    const sunriseVaccination = {
+      clinic_service_id: CLINIC_SERVICE_SEED_IDS.SUNRISE_VACCINATION,
       service_name_snapshot: 'Vaccination',
       service_price_snapshot: '350000.00',
       service_duration_snapshot: 20,
+    };
+    const riversideCheckup = {
+      ...sunriseCheckup,
+      clinic_service_id: CLINIC_SERVICE_SEED_IDS.RIVERSIDE_CHECKUP,
+    };
+    const riversideVaccination = {
+      ...sunriseVaccination,
+      clinic_service_id: CLINIC_SERVICE_SEED_IDS.RIVERSIDE_VACCINATION,
     };
 
     const appointments: Partial<AppointmentEntity>[] = [
       {
         id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c01',
         pet_id: PET_MILO,
-        clinic_id: CLINIC_SUNRISE,
+        clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
         appointment_date: dateOffset(3),
-        ...checkup,
+        ...sunriseCheckup,
         symptoms: 'Scratching ears frequently.',
         notes: 'Prefer a morning visit.',
         status: S.PENDING,
@@ -96,10 +103,10 @@ export default class AppointmentSeeder implements Seeder {
       {
         id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c02',
         pet_id: PET_LUNA,
-        clinic_id: CLINIC_SUNRISE,
+        clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
         appointment_date: dateOffset(5),
-        ...vaccination,
+        ...sunriseVaccination,
         notes: 'Annual vaccination.',
         status: S.CONFIRMED,
         reviewed_by: clinicAdminId,
@@ -109,10 +116,10 @@ export default class AppointmentSeeder implements Seeder {
       {
         id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c03',
         pet_id: PET_MILO,
-        clinic_id: CLINIC_RIVERSIDE,
+        clinic_id: CLINIC_SEED_IDS.RIVERSIDE,
         requested_by: customerId,
         appointment_date: dateOffset(2),
-        ...checkup,
+        ...riversideCheckup,
         symptoms: 'Loss of appetite.',
         status: S.REJECTED,
         reviewed_by: clinicAdminId,
@@ -123,10 +130,10 @@ export default class AppointmentSeeder implements Seeder {
       {
         id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c04',
         pet_id: PET_LUNA,
-        clinic_id: CLINIC_RIVERSIDE,
+        clinic_id: CLINIC_SEED_IDS.RIVERSIDE,
         requested_by: customerId,
         appointment_date: dateOffset(4),
-        ...vaccination,
+        ...riversideVaccination,
         status: S.CANCELLED,
         cancellation_reason: 'Schedule conflict.',
         created_at: timeOffset(-4),
@@ -134,10 +141,10 @@ export default class AppointmentSeeder implements Seeder {
       {
         id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c05',
         pet_id: PET_MILO,
-        clinic_id: CLINIC_SUNRISE,
+        clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
         appointment_date: dateOffset(-7),
-        ...checkup,
+        ...sunriseCheckup,
         symptoms: 'Routine check-up.',
         status: S.COMPLETED,
         reviewed_by: clinicAdminId,
@@ -274,6 +281,18 @@ export default class AppointmentSeeder implements Seeder {
           .insert()
           .values(missing)
           .execute();
+      }
+
+      for (const appointment of appointments) {
+        if (appointment.clinic_service_id) {
+          await appointmentRepo.update(
+            {
+              id: appointment.id as string,
+              clinic_service_id: IsNull(),
+            },
+            { clinic_service_id: appointment.clinic_service_id },
+          );
+        }
       }
 
       // History rows only have a primary key to conflict on, so orIgnore is safe.
