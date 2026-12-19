@@ -12,6 +12,7 @@ import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clin
 import { AddClinicServiceDeletedAt1767226800000 } from './1767226800000-add-clinic-service-deleted-at.js';
 import { CreateClinicAdmins1767226200000 } from './1767226200000-create-clinic-admins.js';
 import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
+import { RequireClinicAdminJoinedAt1797638400000 } from './1797638400000-require-clinic-admin-joined-at.js';
 
 const clinicAId = CLINIC_SEED_IDS.A;
 const clinicBId = CLINIC_SEED_IDS.B;
@@ -259,6 +260,7 @@ describe.skipIf(!hasTestDatabase)(
       const queryRunner = dataSource.createQueryRunner();
       await queryRunner.connect();
       const migration = new CreateClinicAdmins1767226200000();
+      const joinedAtMigration = new RequireClinicAdminJoinedAt1797638400000();
 
       try {
         await migration.up(queryRunner);
@@ -266,13 +268,26 @@ describe.skipIf(!hasTestDatabase)(
           '40000000-0000-4000-8000-000000000001',
         ]);
         await queryRunner.query(
-          'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
+          'INSERT INTO "clinic_admins" ("user_id", "clinic_id", "joined_at") VALUES ($1, $2, NULL)',
           ['40000000-0000-4000-8000-000000000001', clinicAId],
         );
+        await joinedAtMigration.up(queryRunner);
+        const existingAssignment = await queryRunner.query(
+          'SELECT "joined_at" FROM "clinic_admins" WHERE "user_id" = $1 AND "clinic_id" = $2',
+          ['40000000-0000-4000-8000-000000000001', clinicAId],
+        );
+        expect(existingAssignment[0].joined_at).toBeInstanceOf(Date);
+
         await queryRunner.query(
           'INSERT INTO "clinic_admins" ("user_id", "clinic_id") VALUES ($1, $2)',
           ['40000000-0000-4000-8000-000000000001', clinicBId],
         );
+        const newAssignment = await queryRunner.query(
+          'SELECT "joined_at" FROM "clinic_admins" WHERE "user_id" = $1 AND "clinic_id" = $2',
+          ['40000000-0000-4000-8000-000000000001', clinicBId],
+        );
+        expect(newAssignment[0].joined_at).toBeInstanceOf(Date);
+
         const assignments = await queryRunner.query(
           'SELECT "clinic_id" FROM "clinic_admins" WHERE "user_id" = $1',
           ['40000000-0000-4000-8000-000000000001'],
@@ -296,6 +311,7 @@ describe.skipIf(!hasTestDatabase)(
           ),
         ).rejects.toThrow();
 
+        await joinedAtMigration.down(queryRunner);
         await migration.down(queryRunner);
         expect(await queryRunner.hasTable('clinic_admins')).toBe(false);
       } finally {
