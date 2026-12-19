@@ -12,6 +12,17 @@
     "notes": "Notes must be text.",
     "avatar_file_id": "The avatar file ID is invalid."
   },
+  "clinic_services": {
+    "name_must_be_string": "Service name must be a string.",
+    "name_required": "Service name is required.",
+    "name_too_long": "Service name must not exceed 255 characters.",
+    "description_must_be_string": "Service description must be a string or null.",
+    "price_must_be_number": "Service price must be a number.",
+    "price_non_negative": "Service price must be zero or greater.",
+    "duration_must_be_integer": "Service duration must be an integer.",
+    "duration_positive": "Service duration must be greater than zero.",
+    "is_active_must_be_boolean": "is_active must be a boolean."
+  },
   "appointments": {
     "unexpected_field": "Field {property} is not allowed.",
     "pet_id": "Select a valid pet.",

@@ -2,6 +2,7 @@ import {
   Check,
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -12,22 +13,17 @@ import {
 import type { Relation } from 'typeorm';
 import { ClinicEntity } from '../../clinics/entities/clinic.entity.js';
 
-// Columns follow the clinic_services ERD. Appointment booking needs this table to
-// validate the chosen service and snapshot its name, price and duration.
+// Appointment snapshots use the same price precision.
 @Entity('clinic_services')
 @Index('IDX_clinic_services_clinic_id_is_active', ['clinic_id', 'is_active'])
-@Check('CHK_clinic_services_price', '"price" >= 0')
-@Check('CHK_clinic_services_duration_minutes', '"duration_minutes" > 0')
+@Check('CHK_clinic_services_price_non_negative', '"price" >= 0')
+@Check('CHK_clinic_services_duration_positive', '"duration_minutes" > 0')
 export class ClinicServiceEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Column({ type: 'uuid' })
+  @Column({ name: 'clinic_id', type: 'uuid' })
   clinic_id!: string;
-
-  @ManyToOne(() => ClinicEntity, { nullable: false })
-  @JoinColumn({ name: 'clinic_id' })
-  clinic!: Relation<ClinicEntity>;
 
   @Column({ type: 'varchar' })
   name!: string;
@@ -35,20 +31,40 @@ export class ClinicServiceEntity {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
-  // Same precision as appointments.service_price_snapshot, so the snapshot never
-  // rounds the price or overflows on insert.
   @Column({ type: 'numeric', precision: 12, scale: 2 })
   price!: string;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'integer' })
   duration_minutes!: number;
 
   @Column({ type: 'boolean', default: true })
   is_active!: boolean;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn({
+    name: 'created_at',
+    type: 'timestamptz',
+    default: () => 'now()',
+  })
   created_at!: Date;
 
-  @UpdateDateColumn({ type: 'timestamptz' })
+  @UpdateDateColumn({
+    name: 'updated_at',
+    type: 'timestamptz',
+    default: () => 'now()',
+  })
   updated_at!: Date;
+
+  @DeleteDateColumn({
+    name: 'deleted_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  deleted_at!: Date | null;
+
+  @ManyToOne(() => ClinicEntity, (clinic) => clinic.services, {
+    nullable: false,
+    onDelete: 'NO ACTION',
+  })
+  @JoinColumn({ name: 'clinic_id' })
+  clinic!: Relation<ClinicEntity>;
 }
