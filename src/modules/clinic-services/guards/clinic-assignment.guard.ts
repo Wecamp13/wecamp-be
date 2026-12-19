@@ -11,7 +11,7 @@ import { I18nService } from 'nestjs-i18n';
 import type { Repository } from 'typeorm';
 import { RoleEnum } from '../../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../../common/types/request-with-user.type.js';
-import { ClinicAdminEntity } from '../../clinic-admins/entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../../clinics/entities/clinic.entity.js';
 
 @Injectable()

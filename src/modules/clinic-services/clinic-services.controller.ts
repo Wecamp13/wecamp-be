@@ -25,6 +25,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
+import { Public } from '../../common/decorators/public.decorator.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
@@ -43,11 +44,11 @@ import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { PatchClinicServiceBodyGuard } from './guards/patch-clinic-service-body.guard.js';
 
 @ApiTags('Clinic Services')
-@ApiBearerAuth()
 @Controller('clinics')
 export class ClinicServicesController {
   constructor(private readonly clinicServices: ClinicServicesService) {}
 
+  @Public()
   @Get(':clinicId/services')
   @ApiOperation({ summary: 'Get active services for a clinic' })
   @ApiParam({
@@ -70,7 +71,6 @@ export class ClinicServicesController {
   @ApiBadRequestResponse({
     description: 'The clinic ID or pagination query is invalid.',
   })
-  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
   @ApiNotFoundResponse({ description: 'The clinic was not found.' })
   findActiveByClinic(
     @Param('clinicId', ParseClinicIdPipe) clinicId: string,
@@ -79,6 +79,7 @@ export class ClinicServicesController {
     return this.clinicServices.findActiveByClinic(clinicId, query);
   }
 
+  @Public()
   @Get(':clinicId/services/:serviceId')
   @ApiOperation({ summary: 'Get an active service for a clinic' })
   @ApiParam({
@@ -96,7 +97,6 @@ export class ClinicServicesController {
   @ApiBadRequestResponse({
     description: 'The clinic ID or service ID is not a valid UUID.',
   })
-  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
   @ApiNotFoundResponse({
     description: 'The clinic or service was not found or is not visible.',
   })
@@ -110,6 +110,7 @@ export class ClinicServicesController {
   @Post(':clinicId/services')
   @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @UseGuards(ClinicAssignmentGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a service for a clinic' })
   @ApiParam({
     name: 'clinicId',
@@ -142,6 +143,7 @@ export class ClinicServicesController {
   @Patch(':clinicId/services/:serviceId')
   @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @UseGuards(ClinicAssignmentGuard, PatchClinicServiceBodyGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Update editable service fields for a clinic' })
   @ApiParam({
     name: 'clinicId',
@@ -183,6 +185,7 @@ export class ClinicServicesController {
   @Delete(':clinicId/services/:serviceId')
   @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @UseGuards(ClinicAssignmentGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Soft-delete a service belonging to a clinic' })
   @ApiParam({
     name: 'clinicId',

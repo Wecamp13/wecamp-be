@@ -16,7 +16,7 @@ import {
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
-import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
 import type { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';

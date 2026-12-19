@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesController } from './clinic-services.controller.js';

@@ -20,7 +20,7 @@ import { TransformInterceptor } from '../../common/interceptors/transform.interc
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
-import { ClinicAdminEntity } from '../clinic-admins/entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
@@ -239,7 +239,6 @@ describe('Clinic services API', () => {
   it('returns only active services belonging to the requested clinic', async () => {
     await request(app.getHttpServer())
       .get(`/api/clinics/${clinicId}/services`)
-      .auth(token(), { type: 'bearer' })
       .expect(200, {
         code: 200,
         message: 'Success',
@@ -400,7 +399,6 @@ describe('Clinic services API', () => {
       responses: {
         '200': {},
         '400': {},
-        '401': {},
         '404': {},
       },
     });
@@ -410,7 +408,6 @@ describe('Clinic services API', () => {
     it('returns the full details of an active service in the requested clinic', async () => {
       await request(app.getHttpServer())
         .get(`/api/clinics/${clinicId}/services/${clinicService.id}`)
-        .auth(token(), { type: 'bearer' })
         .expect(200, {
           code: 200,
           message: 'Success',
@@ -564,7 +561,6 @@ describe('Clinic services API', () => {
         responses: {
           '200': {},
           '400': {},
-          '401': {},
           '404': {},
         },
       });
