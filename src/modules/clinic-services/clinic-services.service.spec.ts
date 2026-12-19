@@ -192,6 +192,25 @@ describe('ClinicServicesService', () => {
     expect(clinicServices.findAndCount).not.toHaveBeenCalled();
   });
 
+  it('returns not found without querying services when the clinic is inactive', async () => {
+    clinics.findOneBy.mockResolvedValue(
+      Object.assign(new ClinicEntity(), clinic, { is_active: false }),
+    );
+
+    await expect(
+      service.findActiveByClinic(clinicId, { page: 1, limit: 10 }),
+    ).rejects.toMatchObject({
+      status: 404,
+      response: {
+        statusCode: 404,
+        message: 'errors.clinic_services.clinic_not_found',
+        error: 'Not Found',
+      },
+    });
+
+    expect(clinicServices.findAndCount).not.toHaveBeenCalled();
+  });
+
   it('propagates repository failures for Nest to return as a server error', async () => {
     const error = new Error('database unavailable');
     clinics.findOneBy.mockRejectedValue(error);
@@ -409,6 +428,44 @@ describe('ClinicServicesService', () => {
 
     expect(transactionClinicAdminRepository.findOne).not.toHaveBeenCalled();
     expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects service writes when the clinic is inactive', async () => {
+    transactionClinicRepository.findOne.mockResolvedValue(
+      Object.assign(new ClinicEntity(), clinic, { is_active: false }),
+    );
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.createForClinic(
+        clinicId,
+        { name: 'Consultation', price: 10, duration_minutes: 15 },
+        admin,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await expect(
+      service.updateForClinic(
+        clinicId,
+        activeService.id,
+        { name: 'Updated' },
+        admin,
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, admin),
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
+    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+    expect(transactionClinicServiceRepository.findOne).not.toHaveBeenCalled();
   });
 
   it('propagates persistence failures so the transaction can roll back', async () => {

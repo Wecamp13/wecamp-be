@@ -42,7 +42,7 @@ export class ClinicServicesService {
   ): Promise<PaginationResult<ClinicServiceResponseDto>> {
     const clinic = await this.clinics.findOneBy({ id: clinicId });
 
-    if (!clinic) {
+    if (!clinic || !clinic.is_active) {
       throw new NotFoundException(
         this.i18n.t('errors.clinic_services.clinic_not_found'),
       );
@@ -180,7 +180,7 @@ export class ClinicServicesService {
       lock: { mode: 'pessimistic_read' },
     });
 
-    if (!clinic) {
+    if (!clinic || !clinic.is_active) {
       throw new NotFoundException(
         this.i18n.t('errors.clinic_services.clinic_not_found'),
       );
