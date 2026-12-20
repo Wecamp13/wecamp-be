@@ -2006,6 +2006,8 @@ describe('Clinics API', () => {
       }
     });
   });
+
+
 });
 
 function clinic(values: {

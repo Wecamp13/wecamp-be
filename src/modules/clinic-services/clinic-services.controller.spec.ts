@@ -21,11 +21,13 @@ import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { ClinicsAuthReader } from '../clinics/clinics-auth.reader.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesController } from './clinic-services.controller.js';
 import { ClinicServicesService } from './clinic-services.service.js';
+import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 
 describe('Clinic services API', () => {
   const secret = 'clinic-services-endpoint-test-secret';
@@ -37,8 +39,9 @@ describe('Clinic services API', () => {
     ) => Promise<[ClinicServiceEntity[], number]>
   >();
   const findService = vi.fn<
-    (where: { id: string; clinic_id: string }) => Promise<ClinicServiceEntity | null>
+    (where: { id: string; clinic_id: string; is_active?: boolean }) => Promise<ClinicServiceEntity | null>
   >();
+  const updateServiceStatus = vi.fn();
   const findClinicAdmin =
     vi.fn<(where: { user_id: string; clinic_id: string }) => unknown>();
   const clinicId = '10000000-0000-4000-8000-000000000001';
@@ -119,6 +122,8 @@ describe('Clinic services API', () => {
       controllers: [ClinicServicesController],
       providers: [
         ClinicServicesService,
+        { provide: ClinicServiceStatusService, useValue: { updateStatus: updateServiceStatus } },
+        { provide: ClinicsAuthReader, useValue: { read: vi.fn().mockResolvedValue(undefined) } },
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
@@ -159,6 +164,7 @@ describe('Clinic services API', () => {
   });
 
   beforeEach(() => {
+    updateServiceStatus.mockReset();
     findClinic.mockReset();
     findClinic.mockImplementation(({ id }) =>
       [clinicId, otherClinicId].includes(id)
@@ -180,14 +186,17 @@ describe('Clinic services API', () => {
       const items = [clinicService, inactiveService, otherClinicService].filter(
         (service) =>
           service.clinic_id === where.clinic_id &&
-          service.is_active === where.is_active,
+          (where.is_active === undefined || service.is_active === where.is_active),
       );
       return [items, items.length];
     });
     findService.mockReset();
-    findService.mockImplementation(async ({ id, clinic_id }) =>
+    findService.mockImplementation(async ({ id, clinic_id, is_active }) =>
       [clinicService, inactiveService, otherClinicService].find(
-        (service) => service.id === id && service.clinic_id === clinic_id,
+        (service) =>
+          service.id === id &&
+          service.clinic_id === clinic_id &&
+          (is_active === undefined || service.is_active === is_active),
       ) ?? null,
     );
     transactionClinicRepository.findOne.mockReset();
@@ -262,7 +271,7 @@ describe('Clinic services API', () => {
 
     expect(findClinic).toHaveBeenCalledExactlyOnceWith({ id: clinicId });
     expect(findServices).toHaveBeenCalledExactlyOnceWith({
-      where: { clinic_id: clinicId, is_active: true },
+      where: { clinic_id: clinicId, is_active: true, deleted_at: expect.anything() },
       order: { created_at: 'ASC', id: 'ASC' },
       skip: 0,
       take: 10,
@@ -313,7 +322,7 @@ describe('Clinic services API', () => {
       });
 
     expect(findServices).toHaveBeenCalledExactlyOnceWith({
-      where: { clinic_id: clinicId, is_active: true },
+      where: { clinic_id: clinicId, is_active: true, deleted_at: expect.anything() },
       order: { created_at: 'ASC', id: 'ASC' },
       skip: 10,
       take: 10,
@@ -428,6 +437,8 @@ describe('Clinic services API', () => {
       expect(findService).toHaveBeenCalledExactlyOnceWith({
         id: clinicService.id,
         clinic_id: clinicId,
+        deleted_at: expect.anything(),
+        is_active: true,
       });
     });
 
@@ -479,6 +490,8 @@ describe('Clinic services API', () => {
       expect(findService).toHaveBeenCalledExactlyOnceWith({
         id: requestedServiceId,
         clinic_id: clinicId,
+        deleted_at: expect.anything(),
+        is_active: true,
       });
     });
 
@@ -815,14 +828,14 @@ describe('Clinic services API', () => {
         );
       });
 
-      it('allows an assigned CLINIC_ADMIN to clear the description and update visibility', async () => {
+      it('allows an assigned CLINIC_ADMIN to clear the description without changing status', async () => {
         await request(app.getHttpServer())
           .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
           .auth(
             token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
             { type: 'bearer' },
           )
-          .send({ description: null, is_active: false })
+          .send({ description: null })
           .expect(200);
 
         expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
@@ -837,7 +850,6 @@ describe('Clinic services API', () => {
           },
           expect.objectContaining({
             description: null,
-            is_active: false,
             updated_at: expect.any(Date),
           }),
         );
@@ -901,6 +913,7 @@ describe('Clinic services API', () => {
         { price: '50' },
         { duration_minutes: 0 },
         { duration_minutes: 1.5 },
+        { is_active: false },
         { is_active: null },
         { description: 123 },
       ])('rejects invalid or immutable patch bodies', async (body) => {
@@ -1088,4 +1101,61 @@ describe('Clinic services API', () => {
       });
     });
   });
+  describe('PATCH /api/clinics/:clinicId/services/:serviceId/status', () => {
+    const serviceId = clinicService.id;
+    const updatedService = {
+      id: serviceId,
+      clinic_id: clinicId,
+      name: clinicService.name,
+      description: null,
+      price: 50,
+      duration_minutes: 30,
+      is_active: false,
+      created_at: clinicService.created_at.toISOString(),
+      updated_at: '2026-01-03T00:00:00.000Z',
+    };
+
+    it('routes an authorized status update to the status service', async () => {
+      updateServiceStatus.mockResolvedValueOnce(updatedService);
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${clinicId}/services/${serviceId}/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(200, { code: 200, message: 'Success', data: updatedService });
+      expect(updateServiceStatus).toHaveBeenCalledWith(
+        clinicId,
+        serviceId,
+        false,
+        expect.objectContaining({ roles: [RoleEnum.ADMIN] }),
+      );
+    });
+
+    it.each([undefined, null, 'false', 0])(
+      'rejects invalid is_active values (%s)',
+      async (isActive) => {
+        const body = isActive === undefined ? {} : { is_active: isActive };
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${serviceId}/status`)
+          .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+          .send(body)
+          .expect(400);
+        expect(updateServiceStatus).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects invalid clinic and service UUIDs', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/not-a-uuid/services/${serviceId}/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${clinicId}/services/not-a-uuid/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+    });
+  });
+
+
 });

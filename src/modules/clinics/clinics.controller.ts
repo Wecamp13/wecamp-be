@@ -213,4 +213,6 @@ export class ClinicsController {
   register(@Req() req: RequestWithUser, @Body() body: ClinicRegisterDto) {
     return this.clinicsService.register(req.user.sub, body);
   }
+
+
 }

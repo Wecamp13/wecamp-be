@@ -31,6 +31,8 @@ export class ClinicServicesService {
     private readonly clinics: Repository<ClinicEntity>,
     @InjectRepository(ClinicServiceEntity)
     private readonly clinicServices: Repository<ClinicServiceEntity>,
+    @InjectRepository(ClinicAdminEntity)
+    private readonly clinicAdmins: Repository<ClinicAdminEntity>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly i18n: I18nService,
@@ -39,6 +41,7 @@ export class ClinicServicesService {
   async findActiveByClinic(
     clinicId: string,
     { page, limit }: ClinicServicesQueryDto,
+    requester?: AuthenticatedUser,
   ): Promise<PaginationResult<ClinicServiceResponseDto>> {
     const clinic = await this.clinics.findOneBy({ id: clinicId });
 
@@ -48,8 +51,16 @@ export class ClinicServicesService {
       );
     }
 
+    const canManageInactive = await this.canManageServices(
+      clinicId,
+      requester,
+    );
     const [services, total] = await this.clinicServices.findAndCount({
-      where: { clinic_id: clinicId, is_active: true },
+      where: {
+        clinic_id: clinicId,
+        ...(!canManageInactive ? { is_active: true } : {}),
+        deleted_at: IsNull(),
+      },
       order: { created_at: 'ASC', id: 'ASC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -112,7 +123,6 @@ export class ClinicServicesService {
         ...(dto.duration_minutes !== undefined
           ? { duration_minutes: dto.duration_minutes }
           : {}),
-        ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
         updated_at: new Date(),
       };
       const repository = manager.getRepository(ClinicServiceEntity);
@@ -214,6 +224,7 @@ export class ClinicServicesService {
   async findActiveOneByClinic(
     clinicId: string,
     serviceId: string,
+    requester?: AuthenticatedUser,
   ): Promise<ClinicServiceResponseDto> {
     const clinic = await this.clinics.findOneBy({ id: clinicId });
 
@@ -223,18 +234,44 @@ export class ClinicServicesService {
       );
     }
 
+    const canManageInactive = await this.canManageServices(
+      clinicId,
+      requester,
+    );
     const service = await this.clinicServices.findOneBy({
       id: serviceId,
       clinic_id: clinicId,
+      deleted_at: IsNull(),
+      ...(!canManageInactive ? { is_active: true } : {}),
     });
 
-    if (!service || !service.is_active) {
+    if (!service) {
       throw new NotFoundException(
         this.i18n.t('errors.clinic_services.service_not_found'),
       );
     }
 
     return this.toResponseDto(service);
+  }
+
+  private async canManageServices(
+    clinicId: string,
+    requester?: AuthenticatedUser,
+  ): Promise<boolean> {
+    if (requester?.roles.includes(RoleEnum.ADMIN)) {
+      return true;
+    }
+
+    if (!requester?.roles.includes(RoleEnum.CLINIC_ADMIN)) {
+      return false;
+    }
+
+    return Boolean(
+      await this.clinicAdmins.findOneBy({
+        user_id: requester.sub,
+        clinic_id: clinicId,
+      }),
+    );
   }
 
   private toResponseDto(
