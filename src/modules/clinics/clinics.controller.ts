@@ -257,5 +257,4 @@ export class ClinicsController {
       request.user,
     );
   }
-  }
 }

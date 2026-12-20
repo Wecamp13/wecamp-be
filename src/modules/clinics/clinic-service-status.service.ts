@@ -61,7 +61,7 @@ export class ClinicServiceStatusService {
         `SELECT id, clinic_id, name, description, price, duration_minutes,
                 is_active, created_at, updated_at
          FROM clinic_services
-         WHERE id = $1 AND clinic_id = $2
+         WHERE id = $1 AND clinic_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
         [serviceId, clinicId],
       )) as ClinicServiceRow[];
@@ -98,7 +98,7 @@ export class ClinicServiceStatusService {
       const updatedRows = (await manager.query(
         `UPDATE clinic_services
          SET is_active = $1, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $2 AND clinic_id = $3
+         WHERE id = $2 AND clinic_id = $3 AND deleted_at IS NULL
          RETURNING id, clinic_id, name, description, price, duration_minutes,
                    is_active, created_at, updated_at`,
         [isActive, serviceId, clinicId],

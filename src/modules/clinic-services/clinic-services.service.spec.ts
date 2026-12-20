@@ -76,6 +76,9 @@ describe('ClinicServicesService', () => {
     find: vi.fn<Repository<ClinicServiceEntity>['find']>(),
     findOneBy: vi.fn<Repository<ClinicServiceEntity>['findOneBy']>(),
   };
+  const clinicAdmins = {
+    findOneBy: vi.fn<Repository<ClinicAdminEntity>['findOneBy']>(),
+  };
   const i18n = { t: vi.fn((key: string) => key) };
   let service: ClinicServicesService;
 
@@ -85,6 +88,7 @@ describe('ClinicServicesService', () => {
     clinicServices.findAndCount.mockResolvedValue([[activeService], 1]);
     clinicServices.find.mockResolvedValue([activeService]);
     clinicServices.findOneBy.mockResolvedValue(activeService);
+    clinicAdmins.findOneBy.mockResolvedValue(null);
     transactionClinicRepository.findOne.mockResolvedValue(clinic);
     transactionClinicAdminRepository.findOne.mockResolvedValue({
       user_id: 'clinic-admin-user',
@@ -109,6 +113,10 @@ describe('ClinicServicesService', () => {
         {
           provide: getRepositoryToken(ClinicServiceEntity),
           useValue: clinicServices,
+        },
+        {
+          provide: getRepositoryToken(ClinicAdminEntity),
+          useValue: clinicAdmins,
         },
         { provide: DataSource, useValue: dataSource },
         { provide: I18nService, useValue: i18n },
@@ -140,7 +148,7 @@ describe('ClinicServicesService', () => {
 
     expect(clinics.findOneBy).toHaveBeenCalledExactlyOnceWith({ id: clinicId });
     expect(clinicServices.findAndCount).toHaveBeenCalledExactlyOnceWith({
-      where: { clinic_id: clinicId, is_active: true },
+      where: { clinic_id: clinicId, is_active: true, deleted_at: expect.anything() },
       order: { created_at: 'ASC', id: 'ASC' },
       skip: 0,
       take: 10,
@@ -158,6 +166,35 @@ describe('ClinicServicesService', () => {
     });
   });
 
+  it('includes inactive services for an assigned clinic admin so they can reactivate them', async () => {
+    const inactiveService = Object.assign(new ClinicServiceEntity(), activeService, {
+      is_active: false,
+    });
+    clinicServices.findAndCount.mockResolvedValue([[inactiveService], 1]);
+    clinicAdmins.findOneBy.mockResolvedValue(new ClinicAdminEntity());
+    const clinicAdmin: AuthenticatedUser = {
+      sub: 'clinic-admin-user',
+      email: 'clinic-admin@example.test',
+      name: 'Clinic Admin',
+      roles: [RoleEnum.CLINIC_ADMIN],
+      jti: 'clinic-admin-token',
+    };
+
+    await expect(
+      service.findActiveByClinic(
+        clinicId,
+        { page: 1, limit: 10 },
+        clinicAdmin,
+      ),
+    ).resolves.toMatchObject({ items: [{ is_active: false }] });
+    expect(clinicServices.findAndCount).toHaveBeenCalledWith({
+      where: { clinic_id: clinicId, deleted_at: expect.anything() },
+      order: { created_at: 'ASC', id: 'ASC' },
+      skip: 0,
+      take: 10,
+    });
+  });
+
   it('uses the requested page and limit when querying clinic services', async () => {
     clinicServices.findAndCount.mockResolvedValue([[activeService], 21]);
 
@@ -169,7 +206,7 @@ describe('ClinicServicesService', () => {
     });
 
     expect(clinicServices.findAndCount).toHaveBeenCalledExactlyOnceWith({
-      where: { clinic_id: clinicId, is_active: true },
+      where: { clinic_id: clinicId, is_active: true, deleted_at: expect.anything() },
       order: { created_at: 'ASC', id: 'ASC' },
       skip: 10,
       take: 10,
@@ -239,6 +276,8 @@ describe('ClinicServicesService', () => {
     expect(clinicServices.findOneBy).toHaveBeenCalledExactlyOnceWith({
       id: activeService.id,
       clinic_id: clinicId,
+      deleted_at: expect.anything(),
+      is_active: true,
     });
   });
 
@@ -258,11 +297,7 @@ describe('ClinicServicesService', () => {
   });
 
   it('hides inactive services as not found', async () => {
-    clinicServices.findOneBy.mockResolvedValue(
-      Object.assign(new ClinicServiceEntity(), activeService, {
-        is_active: false,
-      }),
-    );
+    clinicServices.findOneBy.mockResolvedValue(null);
 
     await expect(
       service.findActiveOneByClinic(clinicId, activeService.id),
@@ -557,7 +592,7 @@ describe('ClinicServicesService', () => {
     await service.updateForClinic(
       clinicId,
       activeService.id,
-      { is_active: false },
+      { description: 'Updated description' },
       clinicAdmin,
     );
 
@@ -571,7 +606,7 @@ describe('ClinicServicesService', () => {
         clinic_id: clinicId,
         deleted_at: expect.anything(),
       },
-      expect.objectContaining({ is_active: false }),
+      expect.objectContaining({ description: 'Updated description' }),
     );
   });
 

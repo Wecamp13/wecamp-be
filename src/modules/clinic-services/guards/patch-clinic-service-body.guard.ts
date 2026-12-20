@@ -12,7 +12,6 @@ const editableFields = new Set([
   'description',
   'price',
   'duration_minutes',
-  'is_active',
 ]);
 
 @Injectable()

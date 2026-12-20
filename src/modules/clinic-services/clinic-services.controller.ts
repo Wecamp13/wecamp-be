@@ -29,6 +29,8 @@ import { Public } from '../../common/decorators/public.decorator.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
+import type { RequestWithOptionalUser } from '../../common/types/request-with-user.type.js';
+import { ClinicsAuthReader } from '../clinics/clinics-auth.reader.js';
 import { ClinicServicesService } from './clinic-services.service.js';
 import { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
 import { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';
@@ -46,7 +48,10 @@ import { PatchClinicServiceBodyGuard } from './guards/patch-clinic-service-body.
 @ApiTags('Clinic Services')
 @Controller('clinics')
 export class ClinicServicesController {
-  constructor(private readonly clinicServices: ClinicServicesService) {}
+  constructor(
+    private readonly clinicServices: ClinicServicesService,
+    private readonly authReader: ClinicsAuthReader,
+  ) {}
 
   @Public()
   @Get(':clinicId/services')
@@ -72,11 +77,13 @@ export class ClinicServicesController {
     description: 'The clinic ID or pagination query is invalid.',
   })
   @ApiNotFoundResponse({ description: 'The clinic was not found.' })
-  findActiveByClinic(
+  async findActiveByClinic(
     @Param('clinicId', ParseClinicIdPipe) clinicId: string,
     @Query() query: ClinicServicesQueryDto,
+    @Req() request: RequestWithOptionalUser,
   ): Promise<PaginationResult<ClinicServiceResponseDto>> {
-    return this.clinicServices.findActiveByClinic(clinicId, query);
+    const requester = await this.authReader.read(request);
+    return this.clinicServices.findActiveByClinic(clinicId, query, requester);
   }
 
   @Public()
@@ -100,11 +107,17 @@ export class ClinicServicesController {
   @ApiNotFoundResponse({
     description: 'The clinic or service was not found or is not visible.',
   })
-  findActiveOneByClinic(
+  async findActiveOneByClinic(
     @Param('clinicId', ParseClinicIdPipe) clinicId: string,
     @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
+    @Req() request: RequestWithOptionalUser,
   ): Promise<ClinicServiceResponseDto> {
-    return this.clinicServices.findActiveOneByClinic(clinicId, serviceId);
+    const requester = await this.authReader.read(request);
+    return this.clinicServices.findActiveOneByClinic(
+      clinicId,
+      serviceId,
+      requester,
+    );
   }
 
   @Post(':clinicId/services')

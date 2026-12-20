@@ -1,6 +1,5 @@
 import { Transform } from 'class-transformer';
 import {
-  IsBoolean,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -74,12 +73,4 @@ export class UpdateClinicServiceDto {
   @ApiPropertyOptional({ minimum: 1, example: 30 })
   duration_minutes?: number;
 
-  @ValidateIf((_, value: unknown) => value !== undefined)
-  @IsBoolean({
-    message: i18nValidationMessage(
-      'validation.clinic_services.is_active_must_be_boolean',
-    ),
-  })
-  @ApiPropertyOptional({ example: true })
-  is_active?: boolean;
 }

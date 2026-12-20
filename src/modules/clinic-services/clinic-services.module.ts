@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ClinicsModule } from '../clinics/clinics.module.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
@@ -10,6 +11,7 @@ import { ClinicServicesService } from './clinic-services.service.js';
 
 @Module({
   imports: [
+    ClinicsModule,
     TypeOrmModule.forFeature([
       ClinicEntity,
       ClinicAdminEntity,

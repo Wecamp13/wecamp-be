@@ -75,7 +75,7 @@ describe('ClinicServiceStatusService', () => {
       'SET is_active = $1, updated_at = CURRENT_TIMESTAMP',
     );
     expect(query.mock.calls[2]?.[0]).toContain(
-      'WHERE id = $2 AND clinic_id = $3',
+      'WHERE id = $2 AND clinic_id = $3 AND deleted_at IS NULL',
     );
   });
 
