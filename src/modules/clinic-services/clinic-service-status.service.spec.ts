@@ -3,7 +3,7 @@ import type { I18nService } from 'nestjs-i18n';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
-import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 
 describe('ClinicServiceStatusService', () => {

@@ -11,7 +11,7 @@ import type { Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import { ACTIVE_APPOINTMENT_STATUSES } from '../appointments/enums/appointment-status.enum.js';
-import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 
 interface ClinicServiceRow {
   id: string;

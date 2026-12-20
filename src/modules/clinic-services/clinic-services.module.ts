@@ -8,6 +8,7 @@ import { ClinicServicesController } from './clinic-services.controller.js';
 import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { PatchClinicServiceBodyGuard } from './guards/patch-clinic-service-body.guard.js';
 import { ClinicServicesService } from './clinic-services.service.js';
+import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { ClinicServicesService } from './clinic-services.service.js';
   controllers: [ClinicServicesController],
   providers: [
     ClinicServicesService,
+    ClinicServiceStatusService,
     ClinicAssignmentGuard,
     PatchClinicServiceBodyGuard,
   ],

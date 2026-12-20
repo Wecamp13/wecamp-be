@@ -27,6 +27,7 @@ import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
 import { ClinicServicesController } from './clinic-services.controller.js';
 import { ClinicServicesService } from './clinic-services.service.js';
+import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 
 describe('Clinic services API', () => {
   const secret = 'clinic-services-endpoint-test-secret';
@@ -40,6 +41,7 @@ describe('Clinic services API', () => {
   const findService = vi.fn<
     (where: { id: string; clinic_id: string; is_active?: boolean }) => Promise<ClinicServiceEntity | null>
   >();
+  const updateServiceStatus = vi.fn();
   const findClinicAdmin =
     vi.fn<(where: { user_id: string; clinic_id: string }) => unknown>();
   const clinicId = '10000000-0000-4000-8000-000000000001';
@@ -120,6 +122,7 @@ describe('Clinic services API', () => {
       controllers: [ClinicServicesController],
       providers: [
         ClinicServicesService,
+        { provide: ClinicServiceStatusService, useValue: { updateStatus: updateServiceStatus } },
         { provide: ClinicsAuthReader, useValue: { read: vi.fn().mockResolvedValue(undefined) } },
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -161,6 +164,7 @@ describe('Clinic services API', () => {
   });
 
   beforeEach(() => {
+    updateServiceStatus.mockReset();
     findClinic.mockReset();
     findClinic.mockImplementation(({ id }) =>
       [clinicId, otherClinicId].includes(id)
@@ -1097,4 +1101,61 @@ describe('Clinic services API', () => {
       });
     });
   });
+  describe('PATCH /api/clinics/:clinicId/services/:serviceId/status', () => {
+    const serviceId = clinicService.id;
+    const updatedService = {
+      id: serviceId,
+      clinic_id: clinicId,
+      name: clinicService.name,
+      description: null,
+      price: 50,
+      duration_minutes: 30,
+      is_active: false,
+      created_at: clinicService.created_at.toISOString(),
+      updated_at: '2026-01-03T00:00:00.000Z',
+    };
+
+    it('routes an authorized status update to the status service', async () => {
+      updateServiceStatus.mockResolvedValueOnce(updatedService);
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${clinicId}/services/${serviceId}/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(200, { code: 200, message: 'Success', data: updatedService });
+      expect(updateServiceStatus).toHaveBeenCalledWith(
+        clinicId,
+        serviceId,
+        false,
+        expect.objectContaining({ roles: [RoleEnum.ADMIN] }),
+      );
+    });
+
+    it.each([undefined, null, 'false', 0])(
+      'rejects invalid is_active values (%s)',
+      async (isActive) => {
+        const body = isActive === undefined ? {} : { is_active: isActive };
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${clinicId}/services/${serviceId}/status`)
+          .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+          .send(body)
+          .expect(400);
+        expect(updateServiceStatus).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects invalid clinic and service UUIDs', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/not-a-uuid/services/${serviceId}/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${clinicId}/services/not-a-uuid/status`)
+        .auth(token([RoleEnum.ADMIN]), { type: 'bearer' })
+        .send({ is_active: false })
+        .expect(400);
+    });
+  });
+
+
 });

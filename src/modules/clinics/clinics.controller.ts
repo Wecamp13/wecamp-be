@@ -4,7 +4,6 @@ import {
   Get,
   Param,
   Patch,
-  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -14,9 +13,7 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
-  ApiConflictResponse,
   ApiForbiddenResponse,
-  ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -36,12 +33,9 @@ import { ClinicsAccessExceptionFilter } from './clinics-access-exception.filter.
 import { ClinicsAuthReader } from './clinics-auth.reader.js';
 import { ClinicsQueryExceptionFilter } from './clinics-query-exception.filter.js';
 import { ClinicsService } from './clinics.service.js';
-import { ClinicServiceStatusService } from './clinic-service-status.service.js';
 import { CreateClinicDto } from './dto/create-clinic.dto.js';
 import { UpdateClinicDto } from './dto/update-clinic.dto.js';
 import { UpdateClinicStatusDto } from './dto/update-clinic-status.dto.js';
-import { UpdateClinicServiceStatusDto } from './dto/update-clinic-service-status.dto.js';
-import { ClinicServiceStatusResponseDto } from './dto/clinic-service-status-response.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import {
   ClinicDetailsResponseDto,
@@ -50,7 +44,6 @@ import {
 import { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
-import type { ClinicServiceStatusResponse } from './clinic-service-status.service.js';
 
 @ApiTags('Clinics')
 @Controller('clinics')
@@ -58,7 +51,6 @@ export class ClinicsController {
   constructor(
     private readonly clinicsService: ClinicsService,
     private readonly clinicsAuthReader: ClinicsAuthReader,
-    private readonly clinicServiceStatusService: ClinicServiceStatusService,
   ) {}
 
   @Public()
@@ -222,39 +214,5 @@ export class ClinicsController {
     return this.clinicsService.register(req.user.sub, body);
   }
 
-  @Patch(':clinicId/services/:serviceId/status')
-  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
-  @UseFilters(ClinicsAccessExceptionFilter)
-  @ApiBearerAuth()
-  @ApiOperation({
-    summary: 'Đổi trạng thái dịch vụ của phòng khám',
-    description:
-      'ADMIN có quyền trên toàn hệ thống. CLINIC_ADMIN chỉ có quyền với phòng khám được phân công. ' +
-      'Không thể ngừng dịch vụ khi còn lịch hẹn PENDING hoặc CONFIRMED.',
-  })
-  @ApiParam({ name: 'clinicId', schema: { type: 'string', format: 'uuid' } })
-  @ApiParam({ name: 'serviceId', schema: { type: 'string', format: 'uuid' } })
-  @ApiOkResponse({
-    description: 'Trạng thái dịch vụ đã được cập nhật.',
-    type: ClinicServiceStatusResponseDto,
-  })
-  @ApiBadRequestResponse({ description: 'ID hoặc is_active không hợp lệ.' })
-  @ApiUnauthorizedResponse({ description: 'Bạn chưa đăng nhập hoặc phiên không hợp lệ.' })
-  @ApiForbiddenResponse({ description: 'Bạn không được phân công quản lý phòng khám này.' })
-  @ApiNotFoundResponse({ description: 'Không tìm thấy dịch vụ trong phòng khám này.' })
-  @ApiConflictResponse({ description: 'Dịch vụ còn lịch hẹn đang giữ chỗ.' })
-  @ApiInternalServerErrorResponse({ description: 'Lỗi máy chủ không mong đợi.' })
-  updateClinicServiceStatus(
-    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
-    @Param('serviceId', ParseUUIDPipe) serviceId: string,
-    @Body() body: UpdateClinicServiceStatusDto,
-    @Req() request: RequestWithUser,
-  ): Promise<ClinicServiceStatusResponse> {
-    return this.clinicServiceStatusService.updateStatus(
-      clinicId,
-      serviceId,
-      body.is_active,
-      request.user,
-    );
-  }
+
 }

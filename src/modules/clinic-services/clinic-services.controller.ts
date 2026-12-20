@@ -16,6 +16,7 @@ import {
   ApiCreatedResponse,
   ApiConflictResponse,
   ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -44,6 +45,10 @@ import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ParseClinicServiceIdPipe } from './parse-clinic-service-id.pipe.js';
 import { ClinicAssignmentGuard } from './guards/clinic-assignment.guard.js';
 import { PatchClinicServiceBodyGuard } from './guards/patch-clinic-service-body.guard.js';
+import { ClinicServiceStatusService } from './clinic-service-status.service.js';
+import { UpdateClinicServiceStatusDto } from './dto/update-clinic-service-status.dto.js';
+import { ClinicServiceStatusResponseDto } from './dto/clinic-service-status-response.dto.js';
+import type { ClinicServiceStatusResponse } from './clinic-service-status.service.js';
 
 @ApiTags('Clinic Services')
 @Controller('clinics')
@@ -51,6 +56,7 @@ export class ClinicServicesController {
   constructor(
     private readonly clinicServices: ClinicServicesService,
     private readonly authReader: ClinicsAuthReader,
+    private readonly serviceStatus: ClinicServiceStatusService,
   ) {}
 
   @Public()
@@ -191,6 +197,42 @@ export class ClinicServicesController {
       clinicId,
       serviceId,
       dto,
+      request.user,
+    );
+  }
+
+  @Patch(':clinicId/services/:serviceId/status')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
+  @UseGuards(ClinicAssignmentGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Activate or deactivate a clinic service',
+    description:
+      'ADMIN can manage any clinic. CLINIC_ADMIN can manage only assigned clinics. ' +
+      'Deactivation is rejected while PENDING or CONFIRMED appointments exist.',
+  })
+  @ApiParam({ name: 'clinicId', schema: { type: 'string', format: 'uuid' } })
+  @ApiParam({ name: 'serviceId', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({
+    description: 'The clinic service status was updated.',
+    type: ClinicServiceStatusResponseDto,
+  })
+  @ApiBadRequestResponse({ description: 'Invalid clinic/service ID or is_active value.' })
+  @ApiUnauthorizedResponse({ description: 'Authentication is required.' })
+  @ApiForbiddenResponse({ description: 'The caller is not assigned to this clinic.' })
+  @ApiNotFoundResponse({ description: 'The service does not belong to this clinic.' })
+  @ApiConflictResponse({ description: 'The service has active appointments.' })
+  @ApiInternalServerErrorResponse({ description: 'Unexpected server error.' })
+  updateStatus(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
+    @Body() body: UpdateClinicServiceStatusDto,
+    @Req() request: RequestWithUser,
+  ): Promise<ClinicServiceStatusResponse> {
+    return this.serviceStatus.updateStatus(
+      clinicId,
+      serviceId,
+      body.is_active,
       request.user,
     );
   }
