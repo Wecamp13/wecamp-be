@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
@@ -32,6 +34,7 @@ import {
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
+import { REVIEWER_ROLES } from './appointment-transitions.js';
 import { AppointmentsAccessExceptionFilter } from './appointments-access-exception.filter.js';
 import { AppointmentsService } from './appointments.service.js';
 import {
@@ -214,5 +217,45 @@ export class AppointmentsController {
     @Param('id', ParseAppointmentIdPipe) id: string,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.findOne(id, request.user);
+  }
+
+  @Post(':id/approve')
+  @HttpCode(HttpStatus.OK)
+  @Roles(...REVIEWER_ROLES)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Duyệt yêu cầu đặt lịch đang chờ (PENDING -> CONFIRMED)',
+    description:
+      'Không có request body. CLINIC_ADMIN chỉ duyệt được lịch hẹn của phòng khám được gán cho mình, ADMIN duyệt được tất cả. Người duyệt và thời điểm duyệt được ghi vào reviewed_by và reviewed_at, kèm một dòng lịch sử trạng thái. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Duyệt thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ ADMIN hoặc CLINIC_ADMIN được duyệt lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi phòng khám của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không còn ở trạng thái PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành).',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.approve_forbidden',
+    ),
+  )
+  approve(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.approve(id, request.user);
   }
 }

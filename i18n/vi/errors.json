@@ -120,6 +120,7 @@
     "create_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đặt lịch hẹn.",
     "list_forbidden": "Tài khoản của bạn không có vai trò được xem lịch hẹn.",
     "view_forbidden": "Tài khoản của bạn không có vai trò được xem lịch hẹn này.",
-    "invalid_id": "ID lịch hẹn không hợp lệ."
+    "invalid_id": "ID lịch hẹn không hợp lệ.",
+    "approve_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được duyệt lịch hẹn."
   }
 }

@@ -146,9 +146,60 @@ describe('Appointments API', () => {
             ) ?? null,
           );
         }
+        if (target === AppointmentEntity) {
+          const row = stored.find((a) => a.id === w.id);
+          return Promise.resolve(row ? { ...row } : null);
+        }
         throw new Error('unexpected findOne');
       },
     ),
+    findOneOrFail: vi.fn(
+      <T>(target: EntityTarget<T>, { where }: FindOneOptions<T>) => {
+        if (target !== AppointmentEntity) {
+          throw new Error('unexpected findOneOrFail');
+        }
+        const w = where as Record<string, unknown>;
+        return Promise.resolve({ ...stored.find((a) => a.id === w.id)! });
+      },
+    ),
+    // The guarded UPDATE of the transition service: it changes the row only
+    // while it still has the status read at the start of the transaction.
+    createQueryBuilder: vi.fn(() => {
+      let changes: Record<string, unknown> = {};
+      const params: Record<string, unknown> = {};
+      const qb = {
+        update: (target: unknown) => {
+          if (target !== AppointmentEntity)
+            throw new Error('unexpected update');
+          return qb;
+        },
+        set: (values: Record<string, unknown>) => {
+          changes = values;
+          return qb;
+        },
+        where: (condition: string, values: Record<string, unknown>) => {
+          if (condition !== 'id = :id') throw new Error(condition);
+          Object.assign(params, values);
+          return qb;
+        },
+        andWhere: (condition: string, values: Record<string, unknown>) => {
+          if (condition !== 'status = :from') throw new Error(condition);
+          Object.assign(params, values);
+          return qb;
+        },
+        execute: () => {
+          const row = stored.find(
+            (a) => a.id === params.id && a.status === params.from,
+          );
+          if (row) {
+            updatesInTransaction?.push({ row, previous: { ...row } });
+            Object.assign(row, changes);
+          }
+          return Promise.resolve({ affected: row ? 1 : 0 });
+        },
+      };
+      return qb;
+    }),
     insert: vi.fn(
       <T>(target: EntityTarget<T>, values: Record<string, unknown>) => {
         if (target === AppointmentEntity) {
@@ -172,9 +223,17 @@ describe('Appointments API', () => {
     ),
   };
 
-  // Like a real transaction: rows it wrote are removed again if it throws.
+  // Rows the running transaction updated, with their values before the update.
+  let updatesInTransaction:
+    { row: StoredAppointment; previous: StoredAppointment }[] | undefined;
+
+  // Like a real transaction: rows it wrote are removed again and rows it
+  // updated get their old values back if it throws.
   const transaction = vi.fn(async (work: (m: unknown) => Promise<unknown>) => {
     const written: object[] = [];
+    const updated: { row: StoredAppointment; previous: StoredAppointment }[] =
+      [];
+    updatesInTransaction = updated;
     const scoped = {
       ...manager,
       insert: async <T>(
@@ -193,7 +252,13 @@ describe('Appointments API', () => {
     } catch (error) {
       stored = stored.filter((row) => !written.includes(row));
       histories = histories.filter((row) => !written.includes(row));
+      for (const { row, previous } of updated) {
+        for (const key of Object.keys(row)) delete row[key];
+        Object.assign(row, previous);
+      }
       throw error;
+    } finally {
+      updatesInTransaction = undefined;
     }
   });
 
@@ -1275,6 +1340,267 @@ describe('Appointments API', () => {
         expect(createQueryBuilder).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('POST /api/appointments/:id/approve', () => {
+    const PENDING_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_CLINIC_PENDING_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+
+    beforeEach(() => {
+      stored = [
+        appointment(PENDING_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: '2026-12-22',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(OTHER_CLINIC_PENDING_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const approve = (
+      id: string,
+      {
+        sub = CLINIC_ADMIN_ID,
+        role = RoleEnum.CLINIC_ADMIN as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .post(`/api/appointments/${id}/approve`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    const statusOf = (id: string) => stored.find((a) => a.id === id)!.status;
+
+    it('confirms a pending appointment of the clinic admin’s clinic and returns it', async () => {
+      const before = Date.now();
+      const response = await approve(PENDING_ID).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toMatchObject({
+        id: PENDING_ID,
+        status: 'CONFIRMED',
+        reviewed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        rejection_reason: null,
+        pet: { id: PET_ID, name: 'Milo', species: 'Dog' },
+        clinic: { id: CLINIC_ID, name: 'Sunrise Pet Clinic' },
+        requested_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+      });
+      const reviewedAt = Date.parse(response.body.data.reviewed_at as string);
+      expect(reviewedAt).toBeGreaterThanOrEqual(before);
+      expect(reviewedAt).toBeLessThanOrEqual(Date.now());
+
+      expect(stored.find((a) => a.id === PENDING_ID)).toMatchObject({
+        status: AppointmentStatusEnum.CONFIRMED,
+        reviewed_by: CLINIC_ADMIN_ID,
+      });
+      expect(statusOf(OTHER_CLINIC_PENDING_ID)).toBe(
+        AppointmentStatusEnum.PENDING,
+      );
+    });
+
+    it('writes one status history row and runs afterCommit once', async () => {
+      await approve(PENDING_ID).expect(200);
+
+      expect(histories).toEqual([
+        {
+          appointment_id: PENDING_ID,
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.PENDING,
+          new_status: AppointmentStatusEnum.CONFIRMED,
+          reason: null,
+        },
+      ]);
+      expect(afterCommit).toHaveBeenCalledTimes(1);
+      expect(afterCommit).toHaveBeenCalledWith({
+        appointmentId: PENDING_ID,
+        fromStatus: AppointmentStatusEnum.PENDING,
+        toStatus: AppointmentStatusEnum.CONFIRMED,
+        changedBy: CLINIC_ADMIN_ID,
+        reason: null,
+      });
+    });
+
+    it('lets an admin approve an appointment of any clinic', async () => {
+      const response = await approve(OTHER_CLINIC_PENDING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(200);
+      expect(response.body.data).toMatchObject({
+        status: 'CONFIRMED',
+        reviewed_by: { id: ADMIN_ID },
+      });
+    });
+
+    it('answers a clinic admin of another clinic exactly as if the appointment did not exist', async () => {
+      const outOfScope = await approve(OTHER_CLINIC_PENDING_ID).expect(404);
+      const missing = await approve(MISSING_ID).expect(404);
+
+      expect(outOfScope.body.message).toBe('Appointment not found.');
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(statusOf(OTHER_CLINIC_PENDING_ID)).toBe(
+        AppointmentStatusEnum.PENDING,
+      );
+      expect(transaction).not.toHaveBeenCalled();
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await approve(PENDING_ID).expect(404);
+      expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.PENDING);
+    });
+
+    it('does not let a clinic admin who is also a customer approve their own booking at another clinic', async () => {
+      const response = await approve(OTHER_CLINIC_PENDING_ID, {
+        sub: OTHER_CUSTOMER_ID,
+        role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+      }).expect(404);
+
+      expect(response.body.message).toBe('Appointment not found.');
+      expect(statusOf(OTHER_CLINIC_PENDING_ID)).toBe(
+        AppointmentStatusEnum.PENDING,
+      );
+      expect(listConditions).not.toContain(
+        'appointment.requested_by = :scopeUserId',
+      );
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await approve(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      AppointmentStatusEnum.CONFIRMED,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 for an appointment that is already %s and changes nothing',
+      async (status) => {
+        stored[0].status = status;
+        const response = await approve(PENDING_ID).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          message:
+            "This status change is not allowed for the appointment's current status or your role.",
+          error: 'APPOINTMENT_INVALID_TRANSITION',
+        });
+        expect(statusOf(PENDING_ID)).toBe(status);
+        expect(stored[0].reviewed_by).toBeUndefined();
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns the 409 message in Vietnamese', async () => {
+      stored[0].status = AppointmentStatusEnum.CONFIRMED;
+      const response = await approve(PENDING_ID, { language: 'vi' }).expect(
+        409,
+      );
+      expect(response.body.message).toBe(
+        'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
+      );
+    });
+
+    it('returns 409 when another request changed the status after it was read', async () => {
+      // The transaction reads PENDING, but a concurrent reject has already committed.
+      manager.findOne.mockImplementationOnce(() => {
+        const row = { ...stored[0] };
+        stored[0].status = AppointmentStatusEnum.REJECTED;
+        return Promise.resolve(row);
+      });
+
+      const response = await approve(PENDING_ID).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.REJECTED);
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('rolls the status back when the history row cannot be written', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      manager.insert.mockRejectedValueOnce(new Error('history insert failed'));
+
+      await approve(PENDING_ID).expect(500);
+      expect(stored[0]).toMatchObject({
+        status: AppointmentStatusEnum.PENDING,
+      });
+      expect(stored[0].reviewed_by).toBeUndefined();
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('still returns 200 when the afterCommit hook fails', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      afterCommit.mockRejectedValueOnce(new Error('notification down'));
+
+      const response = await approve(PENDING_ID).expect(200);
+      expect(response.body.data.status).toBe('CONFIRMED');
+      expect(histories).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'en',
+        'Only accounts with the ADMIN or CLINIC_ADMIN role can approve an appointment.',
+      ],
+      [
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được duyệt lịch hẹn.',
+      ],
+    ])(
+      'returns 403 to the customer who booked it, in %s',
+      async (language, message) => {
+        const response = await approve(PENDING_ID, {
+          sub: CUSTOMER_ID,
+          role: RoleEnum.CUSTOMER,
+          language,
+        }).expect(403);
+
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.PENDING);
+      },
+    );
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await approve('not-a-uuid', { language }).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .post(`/api/appointments/${PENDING_ID}/approve`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.PENDING);
+    });
   });
 
   describe('applyAppointmentScope', () => {

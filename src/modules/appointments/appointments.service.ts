@@ -14,6 +14,7 @@ import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
+import { REVIEWER_ROLES } from './appointment-transitions.js';
 import type { AppointmentViewer } from './appointment-scope.js';
 import { applyAppointmentScope } from './appointment-scope.js';
 import type { AppointmentDto } from './dto/appointment-response.dto.js';
@@ -202,6 +203,32 @@ export class AppointmentsService {
     viewer: AppointmentViewer,
   ): Promise<AppointmentDto> {
     return this.toDto(await this.findOneInScope(id, viewer));
+  }
+
+  /**
+   * Approves a pending request: PENDING -> CONFIRMED, with reviewed_by,
+   * reviewed_at and a status history row written in one transaction by the
+   * transition service, which also runs the afterCommit hook once it commits.
+   */
+  async approve(id: string, actor: AppointmentViewer): Promise<AppointmentDto> {
+    // Only the reviewer roles count for the scope. An account that is also a
+    // CUSTOMER would otherwise find, and approve, its own booking at a clinic
+    // it does not manage.
+    const reviewer: AppointmentViewer = {
+      sub: actor.sub,
+      roles: (actor.roles ?? []).filter((role) =>
+        (REVIEWER_ROLES as readonly string[]).includes(role),
+      ),
+    };
+    // Scope first, so an appointment outside the reviewer's clinics is a 404,
+    // never a 409 that would reveal its status.
+    await this.findOneInScope(id, reviewer);
+    await this.transitions.transition(
+      id,
+      AppointmentStatusEnum.CONFIRMED,
+      reviewer,
+    );
+    return this.findDto(id);
   }
 
   /**
