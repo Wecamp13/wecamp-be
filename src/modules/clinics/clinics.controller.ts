@@ -180,15 +180,15 @@ export class ClinicsController {
   }
 
   @Patch(':id')
-  @Roles(RoleEnum.ADMIN)
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @UseFilters(ClinicsAccessExceptionFilter)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Cập nhật phòng khám',
     description:
-      'Chỉ tài khoản ADMIN. Cập nhật một phần hồ sơ phòng khám. ' +
-      'Trường không gửi giữ nguyên. Không đổi is_active. ' +
-      'Phòng khám ngừng hoạt động vẫn cập nhật được. ' +
+      'ADMIN cập nhật được mọi phòng khám chưa xóa, kể cả phòng khám ngừng hoạt động. ' +
+      'CLINIC_ADMIN chỉ cập nhật được phòng khám được phân công trong clinic_admins. ' +
+      'Cập nhật một phần hồ sơ phòng khám. Trường không gửi giữ nguyên. Không đổi is_active. ' +
       'Phòng khám đã xóa hoặc không tồn tại trả về 404.',
   })
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
@@ -203,7 +203,8 @@ export class ClinicsController {
     description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
   })
   @ApiForbiddenResponse({
-    description: 'Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.',
+    description:
+      'Chỉ ADMIN hoặc CLINIC_ADMIN được phân công mới được cập nhật phòng khám.',
   })
   @ApiNotFoundResponse({
     description: 'Không tìm thấy phòng khám.',
@@ -211,8 +212,9 @@ export class ClinicsController {
   update(
     @Param('id', ParseClinicIdPipe) id: string,
     @Body() body: UpdateClinicDto,
+    @Req() request: RequestWithUser,
   ): Promise<ClinicListItemDto> {
-    return this.clinicsService.update(id, body);
+    return this.clinicsService.update(id, body, request.user);
   }
 
   @Patch(':id/status')

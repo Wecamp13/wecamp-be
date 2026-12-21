@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -220,7 +221,11 @@ export class ClinicsService {
     }
   }
 
-  async update(id: string, dto: UpdateClinicDto): Promise<ClinicListItemDto> {
+  async update(
+    id: string,
+    dto: UpdateClinicDto,
+    user: AuthenticatedUser,
+  ): Promise<ClinicListItemDto> {
     const clinic = await this.clinics
       .createQueryBuilder('clinic')
       .andWhere('clinic.id = :id', { id })
@@ -231,11 +236,35 @@ export class ClinicsService {
       throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
     }
 
+    await this.assertClinicUpdateScope(id, user);
+
     const saved = await this.clinics.save(
       Object.assign({}, clinic, this.profilePatch(dto)),
     );
 
     return this.toListItem(saved);
+  }
+
+  // ADMIN may update any non-deleted clinic. CLINIC_ADMIN must have a
+  // clinic_admins row for this user and this clinic. The table primary key is
+  // composite (user_id, clinic_id), so both columns are required.
+  private async assertClinicUpdateScope(
+    clinicId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    if (user.roles?.includes(RoleEnum.ADMIN) === true) {
+      return;
+    }
+
+    const assignment = await this.clinicAdmins.findOne({
+      where: { user_id: user.sub, clinic_id: clinicId },
+    });
+
+    if (!assignment) {
+      throw new ForbiddenException(
+        this.i18n.t('errors.clinics.update_scope_forbidden'),
+      );
+    }
   }
 
   async updateStatus(

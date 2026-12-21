@@ -233,6 +233,19 @@ describe('Clinics API', () => {
     entities.map((entity) => ({ ...entity })),
   );
   const adminFind = vi.fn();
+  const adminFindOne = vi.fn(
+    async (options: {
+      where?: { user_id?: string; clinic_id?: string };
+    }) => {
+      const where = options.where ?? {};
+      return (
+        adminRows.find(
+          (row) =>
+            row.user_id === where.user_id && row.clinic_id === where.clinic_id,
+        ) ?? null
+      );
+    },
+  );
   const userFind = vi.fn();
   const softDelete = vi.fn(async (id: string) => {
     const row = rows.find((item) => item.id === id && item.deleted_at == null);
@@ -334,6 +347,7 @@ describe('Clinics API', () => {
             createQueryBuilder: adminCreateQueryBuilder,
             delete: clinicAdminDelete,
             softDelete: clinicAdminSoftDelete,
+            findOne: adminFindOne,
           },
         },
         {
@@ -372,6 +386,7 @@ describe('Clinics API', () => {
     adminCreate.mockClear();
     adminSave.mockClear();
     adminFind.mockReset();
+    adminFindOne.mockClear();
     userFind.mockReset();
     clinicRepository.manager.transaction.mockClear();
     transactionManager.getRepository.mockClear();
@@ -1808,32 +1823,20 @@ describe('Clinics API', () => {
 
     it.each([
       [
-        RoleEnum.CUSTOMER,
         'en',
         'Only accounts with the ADMIN role can update a clinic.',
       ],
       [
-        RoleEnum.CUSTOMER,
-        'vi',
-        'Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.',
-      ],
-      [
-        RoleEnum.CLINIC_ADMIN,
-        'en',
-        'Only accounts with the ADMIN role can update a clinic.',
-      ],
-      [
-        RoleEnum.CLINIC_ADMIN,
         'vi',
         'Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.',
       ],
     ])(
-      'rejects %s in %s and does not save',
-      async (role, language, message) => {
+      'rejects CUSTOMER in %s and does not save',
+      async (language, message) => {
         await request(app.getHttpServer())
           .patch(`/api/clinics/${sunrise.id}`)
           .set('Accept-Language', language)
-          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .auth(tokenFor('staff', RoleEnum.CUSTOMER), { type: 'bearer' })
           .send({ city: 'Da Nang' })
           .expect(403, {
             statusCode: 403,
@@ -1846,7 +1849,132 @@ describe('Clinics API', () => {
       },
     );
 
-    it('documents ADMIN update with 200, 400, 401, 403, and 404', () => {
+    it('lets CLINIC_ADMIN update the assigned clinic and keeps omitted fields', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .send({ city: 'Da Nang' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: { ...listed(sunrise), city: 'Da Nang' },
+        });
+
+      expect(adminFindOne).toHaveBeenCalledWith({
+        where: { user_id: sunriseAdmin.user_id, clinic_id: sunrise.id },
+      });
+      expect(save).toHaveBeenCalledOnce();
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        id: sunrise.id,
+        name: sunrise.name,
+        description: sunrise.description,
+        phone: sunrise.phone,
+        email: sunrise.email,
+        address: sunrise.address,
+        city: 'Da Nang',
+        latitude: sunrise.latitude,
+        longitude: sunrise.longitude,
+        logo_url: sunrise.logo_url,
+        is_active: true,
+      });
+      expect(sunrise.city).toBe('Ho Chi Minh City');
+    });
+
+    it.each([
+      ['en', 'You can only update a clinic assigned to you.'],
+      ['vi', 'Bạn chỉ được cập nhật phòng khám đã được phân công cho bạn.'],
+    ])(
+      'rejects CLINIC_ADMIN updating a different clinic in %s and does not save',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${sunrise.id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor(closedAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          })
+          .send({ city: 'Da Nang' })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(adminFindOne).toHaveBeenCalledWith({
+          where: { user_id: closedAdmin.user_id, clinic_id: sunrise.id },
+        });
+        expect(save).not.toHaveBeenCalled();
+        expect(sunrise.city).toBe('Ho Chi Minh City');
+      },
+    );
+
+    it('ignores a sent is_active flag when CLINIC_ADMIN updates the assigned clinic', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .send({ phone: '0909999999', is_active: false })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: { ...listed(sunrise), phone: '0909999999' },
+        });
+
+      expect(save).toHaveBeenCalledOnce();
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        id: sunrise.id,
+        phone: '0909999999',
+        is_active: true,
+      });
+      expect(save.mock.calls[0]?.[0]).not.toHaveProperty('is_active', false);
+      expect(sunrise.is_active).toBe(true);
+      expect(sunrise.phone).toBe('0901234567');
+    });
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when CLINIC_ADMIN updates a missing clinic',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${unknownId}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          })
+          .send({ city: 'Hue' })
+          .expect(404, notFound(message));
+
+        expect(save).not.toHaveBeenCalled();
+        expect(adminFindOne).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when CLINIC_ADMIN updates a soft-deleted clinic',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .patch(`/api/clinics/${deleted.id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          })
+          .send({ name: 'Restored Clinic' })
+          .expect(404, notFound(message));
+
+        expect(save).not.toHaveBeenCalled();
+        expect(adminFindOne).not.toHaveBeenCalled();
+        expect(deleted.name).toBe('Deleted Clinic');
+      },
+    );
+
+    it('documents ADMIN and assigned CLINIC_ADMIN update with 200, 400, 401, 403, and 404', () => {
       const document = SwaggerModule.createDocument(
         app,
         new DocumentBuilder().addBearerAuth().build(),
@@ -1855,6 +1983,9 @@ describe('Clinics API', () => {
 
       expect(operation?.tags).toEqual(['Clinics']);
       expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation?.description).toContain(
+        'CLINIC_ADMIN chỉ cập nhật được phòng khám được phân công',
+      );
       expect(operation).toMatchObject({
         summary: 'Cập nhật phòng khám',
         parameters: expect.arrayContaining([
@@ -1874,7 +2005,7 @@ describe('Clinics API', () => {
           },
           '403': {
             description:
-              'Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.',
+              'Chỉ ADMIN hoặc CLINIC_ADMIN được phân công mới được cập nhật phòng khám.',
           },
           '404': { description: 'Không tìm thấy phòng khám.' },
         },
