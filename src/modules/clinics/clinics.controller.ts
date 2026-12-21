@@ -19,6 +19,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -43,6 +44,9 @@ import {
   ClinicListResponseDto,
 } from './dto/clinic-list-item.dto.js';
 import { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
+import { ClinicAdminsQueryDto } from './dto/clinic-admins-query.dto.js';
+import type { ClinicAdminListItemDto } from './dto/clinic-admin-list-item.dto.js';
+import { ClinicAdminListResponseDto } from './dto/clinic-admin-list-item.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 
@@ -77,6 +81,46 @@ export class ClinicsController {
   ): Promise<PaginationResult<ClinicListItemDto>> {
     request.user = await this.clinicsAuthReader.read(request);
     return this.clinicsService.findAll(query, request.user);
+  }
+
+  @Get(':clinicId/admins')
+  @Roles(RoleEnum.ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter, ClinicsQueryExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lấy danh sách quản trị viên phòng khám',
+    description:
+      'Chỉ tài khoản ADMIN. Trả về phân công clinic_admins của phòng khám, ' +
+      'kèm email, họ tên, số điện thoại và ảnh đại diện. Không trả password_hash. ' +
+      'Phòng khám ngừng hoạt động vẫn xem được. ' +
+      'Phòng khám đã xóa hoặc không tồn tại trả về 404. Danh sách có thể rỗng.',
+  })
+  @ApiParam({ name: 'clinicId', schema: { type: 'string', format: 'uuid' } })
+  @ApiQuery({ name: 'page', required: true, type: Number, example: 1 })
+  @ApiQuery({ name: 'limit', required: true, type: Number, example: 10 })
+  @ApiOkResponse({
+    description:
+      'Danh sách quản trị viên phòng khám có phân trang. Danh sách có thể rỗng.',
+    type: ClinicAdminListResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'ID phòng khám hoặc tham số phân trang không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy phòng khám.',
+  })
+  findAdmins(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Query() query: ClinicAdminsQueryDto,
+  ): Promise<PaginationResult<ClinicAdminListItemDto>> {
+    return this.clinicsService.findAdmins(clinicId, query);
   }
 
   @Public()

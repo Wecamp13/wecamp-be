@@ -85,6 +85,34 @@ describe('Clinics API', () => {
     deleted_at: new Date('2024-04-01T00:00:00.000Z'),
   });
   const rows = [sunrise, riverside, closed, deleted];
+  const sunriseAdmin = clinicAdmin({
+    user_id: 'a1b2c3d4-e5f6-4789-8abc-def012345678',
+    clinic_id: sunrise.id,
+    joined_at: '2024-03-02T00:00:00.000Z',
+    email: 'lan.admin@sunrisepet.example',
+    full_name: 'Lan Nguyen',
+    phone: '0901111111',
+    avatar_url: 'https://example.com/lan.png',
+  });
+  const sunriseAdminLater = clinicAdmin({
+    user_id: 'b2c3d4e5-f6a7-4890-9bcd-ef0123456789',
+    clinic_id: sunrise.id,
+    joined_at: '2024-03-10T00:00:00.000Z',
+    email: 'minh.admin@sunrisepet.example',
+    full_name: 'Minh Tran',
+    phone: null,
+    avatar_url: null,
+  });
+  const closedAdmin = clinicAdmin({
+    user_id: 'c3d4e5f6-a7b8-4901-8cde-f01234567890',
+    clinic_id: closed.id,
+    joined_at: '2024-02-02T00:00:00.000Z',
+    email: 'closed.admin@example.com',
+    full_name: 'Closed Clinic Admin',
+    phone: '0902222222',
+    avatar_url: null,
+  });
+  const adminRows = [sunriseAdmin, sunriseAdminLater, closedAdmin];
 
   interface RecordedQuery {
     wheres: Array<{ sql: string; params?: Record<string, unknown> }>;
@@ -92,6 +120,14 @@ describe('Clinics API', () => {
     skip?: number;
     take?: number;
     withDeleted: boolean;
+  }
+
+  interface RecordedAdminQuery {
+    joins: string[];
+    wheres: Array<{ sql: string; params?: Record<string, unknown> }>;
+    orderBy?: { field: string; direction: 'ASC' | 'DESC' };
+    skip?: number;
+    take?: number;
   }
 
   const queries: RecordedQuery[] = [];
@@ -128,6 +164,43 @@ describe('Clinics API', () => {
       },
       getManyAndCount() {
         const result = applyQuery(query, true);
+        return Promise.resolve([result.items, result.total]);
+      },
+    };
+
+    return qb;
+  });
+  const adminQueries: RecordedAdminQuery[] = [];
+  const adminCreateQueryBuilder = vi.fn(() => {
+    const query: RecordedAdminQuery = { joins: [], wheres: [] };
+    adminQueries.push(query);
+
+    const qb = {
+      innerJoinAndSelect(relation: string, alias: string) {
+        query.joins.push(`${relation}:${alias}`);
+        return qb;
+      },
+      andWhere(sql: string, params?: Record<string, unknown>) {
+        query.wheres.push(params ? { sql, params } : { sql });
+        return qb;
+      },
+      orderBy(field: string, direction: 'ASC' | 'DESC') {
+        query.orderBy = { field, direction };
+        return qb;
+      },
+      skip(value: number) {
+        query.skip = value;
+        return qb;
+      },
+      take(value: number) {
+        query.take = value;
+        return qb;
+      },
+      getMany() {
+        return Promise.resolve(applyAdminQuery(query, false).items);
+      },
+      getManyAndCount() {
+        const result = applyAdminQuery(query, true);
         return Promise.resolve([result.items, result.total]);
       },
     };
@@ -258,6 +331,7 @@ describe('Clinics API', () => {
         {
           provide: getRepositoryToken(ClinicAdminEntity),
           useValue: {
+            createQueryBuilder: adminCreateQueryBuilder,
             delete: clinicAdminDelete,
             softDelete: clinicAdminSoftDelete,
           },
@@ -283,7 +357,9 @@ describe('Clinics API', () => {
 
   beforeEach(() => {
     queries.length = 0;
+    adminQueries.length = 0;
     createQueryBuilder.mockClear();
+    adminCreateQueryBuilder.mockClear();
     create.mockClear();
     save.mockClear();
     softDelete.mockClear();
@@ -878,6 +954,46 @@ describe('Clinics API', () => {
       const direction = query.orderBy.direction === 'ASC' ? 1 : -1;
       items = [...items].sort(
         (left, right) => compareClinic(left, right, field) * direction,
+      );
+    }
+
+    const total = items.length;
+    if (
+      paginate &&
+      query.skip !== undefined &&
+      query.take !== undefined &&
+      query.take >= 0
+    ) {
+      items = items.slice(query.skip, query.skip + query.take);
+    }
+
+    return { items, total };
+  }
+
+  function applyAdminQuery(query: RecordedAdminQuery, paginate: boolean) {
+    let items = adminRows.filter((item) => {
+      if (item.user.deleted_at != null) {
+        return false;
+      }
+
+      for (const where of query.wheres) {
+        if (where.sql === 'clinic_admin.clinic_id = :clinicId') {
+          if (item.clinic_id !== where.params?.clinicId) {
+            return false;
+          }
+        } else if (where.sql !== 'user.deleted_at IS NULL') {
+          throw new Error(`Unexpected clinic admin filter: ${where.sql}`);
+        }
+      }
+
+      return true;
+    });
+
+    if (query.orderBy) {
+      const direction = query.orderBy.direction === 'ASC' ? 1 : -1;
+      items = [...items].sort(
+        (left, right) =>
+          (left.joined_at.getTime() - right.joined_at.getTime()) * direction,
       );
     }
 
@@ -2273,6 +2389,281 @@ describe('Clinics API', () => {
       });
     });
   });
+
+  describe('GET /api/clinics/:clinicId/admins', () => {
+    const unknownId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const notFound = (message: string) => ({
+      statusCode: 404,
+      message,
+      error: 'Not Found',
+    });
+
+    it('lets ADMIN list clinic admins with safe user fields and pagination', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}/admins?page=1&limit=10`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listedAdmin(sunriseAdminLater), listedAdmin(sunriseAdmin)],
+            meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+
+      expect(adminCreateQueryBuilder).toHaveBeenCalledOnce();
+      expect(adminQueries[0]?.joins).toEqual(['clinic_admin.user:user']);
+      expect(adminQueries[0]?.wheres).toEqual([
+        {
+          sql: 'clinic_admin.clinic_id = :clinicId',
+          params: { clinicId: sunrise.id },
+        },
+        { sql: 'user.deleted_at IS NULL' },
+      ]);
+      expect(adminQueries[0]?.orderBy).toEqual({
+        field: 'clinic_admin.joined_at',
+        direction: 'DESC',
+      });
+      expect(listedAdmin(sunriseAdmin)).not.toHaveProperty('password_hash');
+      expect(JSON.stringify(listedAdmin(sunriseAdmin))).not.toContain(
+        'password_hash',
+      );
+    });
+
+    it('returns the second page of clinic admins', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}/admins?page=2&limit=1`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listedAdmin(sunriseAdmin)],
+            meta: { total: 2, page: 2, limit: 1, total_pages: 2 },
+          },
+        });
+    });
+
+    it('returns 200 with items: [] when the clinic has no admins', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${riverside.id}/admins?page=1&limit=10`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [],
+            meta: { total: 0, page: 1, limit: 10, total_pages: 0 },
+          },
+        });
+    });
+
+    it('lets ADMIN list admins of an inactive clinic', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${closed.id}/admins?page=1&limit=10`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listedAdmin(closedAdmin)],
+            meta: { total: 1, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+
+      expect(queries.at(-1)?.wheres).toEqual([
+        { sql: 'clinic.id = :id', params: { id: closed.id } },
+        { sql: 'clinic.deleted_at IS NULL' },
+      ]);
+    });
+
+    it.each([
+      ['en', 'The clinic ID is invalid.'],
+      ['vi', 'ID phòng khám không hợp lệ.'],
+    ])(
+      'rejects a non-UUID clinic id in %s before listing admins',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get('/api/clinics/not-a-uuid/admins?page=1&limit=10')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'page=0&limit=10', 'Pagination or sort parameters are invalid.'],
+      ['vi', 'page=0&limit=10', 'Tham số phân trang hoặc sắp xếp không hợp lệ.'],
+      ['en', 'page=1&limit=10&sort_by=email', 'Invalid sort field'],
+      ['vi', 'page=1&limit=10&sort_by=email', 'Trường sắp xếp không hợp lệ'],
+    ])(
+      'rejects invalid pagination or sort in %s (%s) before listing admins',
+      async (language, query, message) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/${sunrise.id}/admins?${query}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+        if (query.includes('page=0')) {
+          expect(createQueryBuilder).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when the clinic is missing',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/${unknownId}/admins?page=1&limit=10`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s for a soft-deleted clinic',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/${deleted.id}/admins?page=1&limit=10`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+        expect(queries.at(-1)?.wheres).toEqual([
+          { sql: 'clinic.id = :id', params: { id: deleted.id } },
+          { sql: 'clinic.deleted_at IS NULL' },
+        ]);
+      },
+    );
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('rejects a missing token in %s', async (language, message) => {
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}/admins?page=1&limit=10`)
+        .set('Accept-Language', language)
+        .expect(401, {
+          statusCode: 401,
+          message,
+          error: 'Unauthorized',
+        });
+
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.CUSTOMER,
+        'en',
+        'Only accounts with the ADMIN role can list clinic administrators.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'en',
+        'Only accounts with the ADMIN role can list clinic administrators.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.',
+      ],
+    ])(
+      'rejects %s in %s and does not list admins',
+      async (role, language, message) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/${sunrise.id}/admins?page=1&limit=10`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(adminCreateQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it('documents ADMIN clinic admin list with 200, 400, 401, 403, and 404', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics/{clinicId}/admins']?.get;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation).toMatchObject({
+        summary: 'Lấy danh sách quản trị viên phòng khám',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'clinicId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': {
+            description:
+              'Danh sách quản trị viên phòng khám có phân trang. Danh sách có thể rỗng.',
+          },
+          '400': {
+            description: 'ID phòng khám hoặc tham số phân trang không hợp lệ.',
+          },
+          '401': {
+            description:
+              'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+          },
+          '403': {
+            description:
+              'Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.',
+          },
+          '404': { description: 'Không tìm thấy phòng khám.' },
+        },
+      });
+      expect(operation?.responses?.['200']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              $ref: '#/components/schemas/ClinicAdminListResponseDto',
+            },
+          },
+        },
+      });
+    });
+  });
 });
 
 function clinic(values: {
@@ -2349,5 +2740,42 @@ function listed(item: ClinicEntity) {
     is_active: item.is_active,
     created_at: new Date(item.created_at).toISOString(),
     updated_at: new Date(item.updated_at).toISOString(),
+  };
+}
+
+function clinicAdmin(values: {
+  user_id: string;
+  clinic_id: string;
+  joined_at: string;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  avatar_url: string | null;
+}): ClinicAdminEntity {
+  return {
+    user_id: values.user_id,
+    clinic_id: values.clinic_id,
+    joined_at: new Date(values.joined_at),
+    user: {
+      id: values.user_id,
+      email: values.email,
+      full_name: values.full_name,
+      phone: values.phone,
+      avatar_url: values.avatar_url,
+      password_hash: 'secret-hash-must-not-leak',
+      deleted_at: null,
+    },
+  } as unknown as ClinicAdminEntity;
+}
+
+function listedAdmin(item: ClinicAdminEntity) {
+  return {
+    user_id: item.user_id,
+    clinic_id: item.clinic_id,
+    joined_at: new Date(item.joined_at).toISOString(),
+    email: item.user.email,
+    full_name: item.user.full_name,
+    phone: item.user.phone ?? null,
+    avatar_url: item.user.avatar_url ?? null,
   };
 }
