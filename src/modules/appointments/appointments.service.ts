@@ -22,13 +22,17 @@ import {
 } from './appointment-transitions.js';
 import type { AppointmentViewer } from './appointment-scope.js';
 import { applyAppointmentScope } from './appointment-scope.js';
-import type { AppointmentDto } from './dto/appointment-response.dto.js';
+import type {
+  AppointmentDto,
+  AppointmentStatusHistoryDto,
+} from './dto/appointment-response.dto.js';
 import type { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import type {
   AppointmentSortField,
   QueryAppointmentDto,
 } from './dto/query-appointment.dto.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
+import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
 import {
   ACTIVE_APPOINTMENT_STATUSES,
   AppointmentStatusEnum,
@@ -55,6 +59,8 @@ export class AppointmentsService {
   constructor(
     @InjectRepository(AppointmentEntity)
     private readonly appointments: Repository<AppointmentEntity>,
+    @InjectRepository(AppointmentStatusHistoryEntity)
+    private readonly statusHistories: Repository<AppointmentStatusHistoryEntity>,
     private readonly transitions: AppointmentTransitionService,
     private readonly i18n: I18nService,
   ) {}
@@ -208,6 +214,43 @@ export class AppointmentsService {
     viewer: AppointmentViewer,
   ): Promise<AppointmentDto> {
     return this.toDto(await this.findOneInScope(id, viewer));
+  }
+
+  /**
+   * Lists the status changes of one appointment the viewer may see, oldest
+   * first; the id breaks ties between rows written in the same instant. The
+   * first row is the creation (null -> PENDING). Outside the viewer's scope the
+   * answer is the same 404 as for a missing appointment. History is written
+   * only by the transition service, never through an endpoint.
+   */
+  async findStatusHistory(
+    id: string,
+    viewer: AppointmentViewer,
+  ): Promise<AppointmentStatusHistoryDto[]> {
+    await this.findOneInScope(id, viewer);
+    const rows = await this.statusHistories.find({
+      select: {
+        id: true,
+        old_status: true,
+        new_status: true,
+        reason: true,
+        created_at: true,
+        changer: { id: true, full_name: true },
+      },
+      where: { appointment_id: id },
+      relations: { changer: true },
+      order: { created_at: 'ASC', id: 'ASC' },
+      // Keep showing who made a change after their account is soft-deleted.
+      withDeleted: true,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      old_status: row.old_status,
+      new_status: row.new_status,
+      reason: row.reason,
+      changed_by: { id: row.changer.id, full_name: row.changer.full_name },
+      created_at: row.created_at,
+    }));
   }
 
   /**

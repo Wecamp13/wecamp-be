@@ -46,6 +46,8 @@ import {
   type AppointmentListDto,
   AppointmentListResponseDto,
   AppointmentResponseDto,
+  type AppointmentStatusHistoryDto,
+  AppointmentStatusHistoryResponseDto,
   CreatedAppointmentResponseDto,
 } from './dto/appointment-response.dto.js';
 import {
@@ -239,6 +241,38 @@ export class AppointmentsController {
     @Param('id', ParseAppointmentIdPipe) id: string,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.findOne(id, request.user);
+  }
+
+  @Get(':id/status-history')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Xem lịch sử thay đổi trạng thái của một lịch hẹn',
+    description:
+      'Trả về các lần đổi trạng thái theo thứ tự thời gian, cũ nhất trước; dòng đầu tiên là lúc tạo (null -> PENDING). Chỉ đọc: lịch sử được ghi tự động mỗi khi trạng thái thay đổi. Phạm vi giống xem chi tiết: CUSTOMER chỉ xem được lịch hẹn do mình đặt, CLINIC_ADMIN chỉ xem được lịch hẹn của phòng khám được gán cho mình, ADMIN xem được tất cả. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentStatusHistoryResponseDto,
+    description: 'Lịch sử trạng thái, sắp xếp từ cũ đến mới.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Tài khoản không có vai trò được xem lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi được xem.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter('errors.appointments.view_forbidden'),
+  )
+  findStatusHistory(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentStatusHistoryDto[]> {
+    return this.appointmentsService.findStatusHistory(id, request.user);
   }
 
   @Post(':id/approve')

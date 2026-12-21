@@ -53,6 +53,7 @@ describe('Appointment list and details SQL', () => {
     ).buildMetadatas();
     service = new AppointmentsService(
       dataSource.getRepository(AppointmentEntity),
+      dataSource.getRepository(AppointmentStatusHistoryEntity),
       {} as never,
       {} as never,
     );
@@ -280,5 +281,32 @@ describe('Appointment list and details SQL', () => {
     expect(one.sql.slice(0, one.sql.indexOf(' WHERE '))).toBe(
       page.sql.slice(0, page.sql.indexOf(' ORDER BY ')),
     );
+  });
+
+  it('reads the status history of one appointment oldest first, with the user who made each change', async () => {
+    await service.findStatusHistory(APPOINTMENT_ID, {
+      sub: USER_ID,
+      roles: [RoleEnum.ADMIN],
+    });
+    const history = captured.find(({ kind }) => kind === 'page')!;
+    const [, orderBy] = history.sql.split(' ORDER BY ');
+
+    expect(history.sql).toMatch(
+      /^SELECT .* FROM "appointment_status_histories" /,
+    );
+    expect(history.sql).toMatch(
+      /INNER JOIN "users" "(\w+)" ON "\1"\."id"="AppointmentStatusHistoryEntity"\."changed_by"/,
+    );
+    expect(whereOf(history.sql)).toBe(
+      '(("AppointmentStatusHistoryEntity"."appointment_id" = $1))',
+    );
+    expect(history.params).toEqual([APPOINTMENT_ID]);
+    expect(orderBy).toBe(
+      '"AppointmentStatusHistoryEntity_created_at" ASC, "AppointmentStatusHistoryEntity_id" ASC',
+    );
+    // A soft-deleted user still shows as the author of their changes.
+    expect(history.sql).not.toContain('deleted_at');
+    // Only the columns the response shows, not the user's email or password.
+    expect(history.sql).not.toMatch(/"(email|password)"/);
   });
 });
