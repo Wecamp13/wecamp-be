@@ -8,7 +8,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { Brackets, QueryFailedError } from 'typeorm';
+import { Brackets, FindOperator, QueryFailedError } from 'typeorm';
 import type { EntityTarget, FindManyOptions, FindOneOptions } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter.js';
@@ -92,9 +92,14 @@ describe('Appointments API', () => {
   let skipDuplicatePrecheck: boolean;
   const afterCommit = vi.fn();
 
-  const isActiveDuplicate = (row: Omit<StoredAppointment, 'id'>) =>
+  // excludedId skips one row, like the id: Not(id) of the update's pre-check.
+  const isActiveDuplicate = (
+    row: Omit<StoredAppointment, 'id'>,
+    excludedId?: string,
+  ) =>
     stored.some(
       (a) =>
+        a.id !== excludedId &&
         a.pet_id === row.pet_id &&
         a.clinic_id === row.clinic_id &&
         a.appointment_date === row.appointment_date &&
@@ -129,8 +134,12 @@ describe('Appointments API', () => {
         }
         if (target === AppointmentEntity) {
           if (skipDuplicatePrecheck) return Promise.resolve(false);
+          const excluded =
+            w.id instanceof FindOperator && w.id.type === 'not'
+              ? (w.id.value as string)
+              : undefined;
           return Promise.resolve(
-            isActiveDuplicate(w as Omit<StoredAppointment, 'id'>),
+            isActiveDuplicate(w as Omit<StoredAppointment, 'id'>, excluded),
           );
         }
         throw new Error('unexpected exists');
@@ -170,8 +179,10 @@ describe('Appointments API', () => {
         return Promise.resolve({ ...stored.find((a) => a.id === w.id)! });
       },
     ),
-    // The guarded UPDATE of the transition service: it changes the row only
-    // while it still has the status read at the start of the transaction.
+    // The guarded UPDATEs of the transition service (status = :from) and of the
+    // update endpoint (status = :status): the row changes only while it still has
+    // that status. Like the partial unique index, an update that would make two
+    // active appointments of one pet, clinic and date fails.
     createQueryBuilder: vi.fn(() => {
       let changes: Record<string, unknown> = {};
       const params: Record<string, unknown> = {};
@@ -191,14 +202,31 @@ describe('Appointments API', () => {
           return qb;
         },
         andWhere: (condition: string, values: Record<string, unknown>) => {
-          if (condition !== 'status = :from') throw new Error(condition);
-          Object.assign(params, values);
+          if (condition === 'status = :from') {
+            params.expected = values.from;
+          } else if (condition === 'status = :status') {
+            params.expected = values.status;
+          } else {
+            throw new Error(condition);
+          }
           return qb;
         },
         execute: () => {
           const row = stored.find(
-            (a) => a.id === params.id && a.status === params.from,
+            (a) => a.id === params.id && a.status === params.expected,
           );
+          const next = row && { ...row, ...changes };
+          if (
+            next &&
+            (ACTIVE_APPOINTMENT_STATUSES as readonly string[]).includes(
+              next.status,
+            ) &&
+            isActiveDuplicate(next, next.id)
+          ) {
+            return Promise.reject(
+              uniqueViolation('UQ_appointments_active_pet_clinic_date'),
+            );
+          }
           if (row) {
             updatesInTransaction?.push({ row, previous: { ...row } });
             Object.assign(row, changes);
@@ -1698,6 +1726,562 @@ describe('Appointments API', () => {
           changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
         },
       ]);
+    });
+  });
+
+  describe('PATCH /api/appointments/:id', () => {
+    const PENDING_ID = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
+    const SAME_PET_OTHER_DAY_ID = '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a';
+    const OTHERS_ID = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b';
+    const MISSING_ID = '6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c';
+    const SECOND_PET_ID = 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f';
+    const DENTAL_ID = 'd3e4f5a6-b7c8-4d9e-8f0a-1b2c3d4e5f6a';
+    const RETIRED_ID = 'e4f5a6b7-c8d9-4e0f-9a1b-2c3d4e5f6a7b';
+
+    const inDays = (days: number) =>
+      todayInAppTimezone(new Date(Date.now() + days * DAY_MS));
+    const BOOKED_DATE = inDays(5);
+    const OTHER_BOOKED_DATE = inDays(6);
+
+    beforeEach(() => {
+      pets.push({ id: SECOND_PET_ID, owner_user_id: CUSTOMER_ID });
+      services.push(
+        {
+          id: DENTAL_ID,
+          clinic_id: CLINIC_ID,
+          name: 'Dental Cleaning',
+          price: '450000.00',
+          duration_minutes: 45,
+          is_active: true,
+        },
+        {
+          id: RETIRED_ID,
+          clinic_id: CLINIC_ID,
+          name: 'Old Package',
+          price: '100000.00',
+          duration_minutes: 15,
+          is_active: false,
+        },
+      );
+      stored = [
+        appointment(PENDING_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(SAME_PET_OTHER_DAY_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: OTHER_BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T09:00:00.000Z',
+        }),
+        appointment(OTHERS_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const update = (
+      id: string,
+      body: object,
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .patch(`/api/appointments/${id}`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language)
+        .send(body);
+
+    const row = (id: string) => stored.find((a) => a.id === id)!;
+    const snapshotOf = (id: string) => ({ ...row(id) });
+
+    it('changes the sent fields, keeps the others and returns the appointment', async () => {
+      const response = await update(PENDING_ID, {
+        pet_id: SECOND_PET_ID,
+        appointment_date: tomorrow,
+        symptoms: '  Ho khan.  ',
+        notes: 'Muốn khám buổi chiều.',
+      }).expect(200);
+
+      expect(response.body.data).toMatchObject({
+        id: PENDING_ID,
+        status: 'PENDING',
+        appointment_date: tomorrow,
+        symptoms: 'Ho khan.',
+        notes: 'Muốn khám buổi chiều.',
+        service_name_snapshot: 'General Check-up',
+        service_price_snapshot: 200000,
+        service_duration_snapshot: 30,
+        clinic: { id: CLINIC_ID },
+        clinic_service: { id: SERVICE_ID },
+      });
+      expect(row(PENDING_ID)).toMatchObject({
+        pet_id: SECOND_PET_ID,
+        clinic_id: CLINIC_ID,
+        clinic_service_id: SERVICE_ID,
+        requested_by: CUSTOMER_ID,
+        appointment_date: tomorrow,
+        status: AppointmentStatusEnum.PENDING,
+      });
+    });
+
+    it('writes no status history and runs no afterCommit hook', async () => {
+      await update(PENDING_ID, { notes: 'Đổi giờ.' }).expect(200);
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('accepts today as the new date', async () => {
+      await update(PENDING_ID, { appointment_date: today }).expect(200);
+      expect(row(PENDING_ID).appointment_date).toBe(today);
+    });
+
+    it('takes a new snapshot of name, price and duration when the service changes', async () => {
+      const response = await update(PENDING_ID, {
+        clinic_service_id: DENTAL_ID,
+      }).expect(200);
+
+      expect(row(PENDING_ID)).toMatchObject({
+        clinic_service_id: DENTAL_ID,
+        service_name_snapshot: 'Dental Cleaning',
+        service_price_snapshot: '450000.00',
+        service_duration_snapshot: 45,
+      });
+      expect(response.body.data).toMatchObject({
+        clinic_service: { id: DENTAL_ID, name: 'Dental Cleaning' },
+        service_name_snapshot: 'Dental Cleaning',
+        service_price_snapshot: 450000,
+        service_duration_snapshot: 45,
+      });
+    });
+
+    it('keeps the old snapshot when the current service is sent again', async () => {
+      // The clinic raised the price after the booking; resending the same
+      // service must not move the customer to the new price.
+      services[0].price = '999000.00';
+      await update(PENDING_ID, {
+        clinic_service_id: SERVICE_ID,
+        notes: 'x',
+      }).expect(200);
+
+      expect(row(PENDING_ID).service_price_snapshot).toBe('200000.00');
+      expect(manager.findOne).not.toHaveBeenCalledWith(
+        ClinicServiceEntity,
+        expect.anything(),
+      );
+    });
+
+    it('looks the new service up in the appointment’s clinic with a shared lock', async () => {
+      await update(PENDING_ID, { clinic_service_id: DENTAL_ID }).expect(200);
+      expect(manager.findOne).toHaveBeenCalledWith(ClinicServiceEntity, {
+        where: { id: DENTAL_ID, clinic_id: CLINIC_ID },
+        lock: { mode: 'pessimistic_read' },
+      });
+    });
+
+    it.each([
+      ['null', null],
+      ['an empty string', ''],
+      ['whitespace', '   '],
+    ])('clears symptoms and notes sent as %s', async (_label, value) => {
+      row(PENDING_ID).symptoms = 'Ho.';
+      row(PENDING_ID).notes = 'Sáng.';
+      await update(PENDING_ID, { symptoms: value, notes: value }).expect(200);
+      expect(row(PENDING_ID)).toMatchObject({ symptoms: null, notes: null });
+    });
+
+    it('returns the appointment unchanged for an empty body', async () => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {}).expect(200);
+      expect(response.body.data.id).toBe(PENDING_ID);
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(manager.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['clinic_id', OTHER_CLINIC_ID],
+      ['status', 'CONFIRMED'],
+      ['requested_by', OTHER_CUSTOMER_ID],
+      ['reviewed_by', ADMIN_ID],
+      ['rejection_reason', 'x'],
+      ['service_price_snapshot', 1],
+    ])('refuses %s with 400 and changes nothing', async (field, value) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {
+        notes: 'x',
+        [field]: value,
+      }).expect(400);
+
+      expect(response.body.message).toEqual(
+        expect.arrayContaining([`Field ${field} is not allowed.`]),
+      );
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a forbidden field in Vietnamese', async () => {
+      const response = await update(
+        PENDING_ID,
+        { clinic_id: OTHER_CLINIC_ID },
+        { language: 'vi' },
+      ).expect(400);
+      expect(response.body.message).toEqual(
+        expect.arrayContaining(['Trường clinic_id không được phép gửi.']),
+      );
+    });
+
+    it.each([
+      ['pet_id', null, 'Select a valid pet.'],
+      ['pet_id', 'not-a-uuid', 'Select a valid pet.'],
+      ['clinic_service_id', null, 'Select a valid clinic service.'],
+      [
+        'appointment_date',
+        null,
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ],
+      [
+        'appointment_date',
+        '2026-02-30',
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ],
+      ['symptoms', 42, 'Symptoms must be text of at most 1000 characters.'],
+      [
+        'notes',
+        'x'.repeat(1001),
+        'Notes must be text of at most 1000 characters.',
+      ],
+    ])('returns 400 for %s = %j', async (field, value, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, { [field]: value }).expect(400);
+      expect(response.body.message).toEqual(expect.arrayContaining([message]));
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('returns 400 for a past date', async () => {
+      const response = await update(PENDING_ID, {
+        appointment_date: yesterday,
+      }).expect(400);
+      expect(response.body.message).toEqual([
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ]);
+      expect(row(PENDING_ID).appointment_date).toBe(BOOKED_DATE);
+    });
+
+    it.each([
+      ['en', 'Appointment not found.'],
+      ['vi', 'Không tìm thấy lịch hẹn.'],
+    ])(
+      "answers another customer's request exactly like a missing one, in %s",
+      async (language, message) => {
+        const before = snapshotOf(OTHERS_ID);
+        const theirs = await update(
+          OTHERS_ID,
+          { notes: 'x' },
+          { language },
+        ).expect(404);
+        const missing = await update(
+          MISSING_ID,
+          { notes: 'x' },
+          { language },
+        ).expect(404);
+
+        expect(theirs.body).toEqual(missing.body);
+        expect(theirs.body.message).toBe(message);
+        expect(row(OTHERS_ID)).toEqual(before);
+        expect(transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('does not let a customer who is also a clinic admin edit someone else’s request at their clinic', async () => {
+      const before = snapshotOf(OTHERS_ID);
+      await update(
+        OTHERS_ID,
+        { notes: 'x' },
+        { role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN] },
+      ).expect(404);
+      clinicAdmins.push({ user_id: CUSTOMER_ID, clinic_id: CLINIC_ID });
+      await update(
+        OTHERS_ID,
+        { notes: 'x' },
+        { role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN] },
+      ).expect(404);
+      expect(row(OTHERS_ID)).toEqual(before);
+    });
+
+    it.each([
+      AppointmentStatusEnum.CONFIRMED,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 APPOINTMENT_NOT_PENDING for a %s request',
+      async (status) => {
+        row(PENDING_ID).status = status;
+        const before = snapshotOf(PENDING_ID);
+        const response = await update(PENDING_ID, { notes: 'x' }).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          message: 'Only a pending appointment request can be changed.',
+          error: 'APPOINTMENT_NOT_PENDING',
+        });
+        expect(row(PENDING_ID)).toEqual(before);
+      },
+    );
+
+    it('returns 409 for a request that is no longer pending even with an empty body', async () => {
+      row(PENDING_ID).status = AppointmentStatusEnum.CONFIRMED;
+      await update(PENDING_ID, {}).expect(409);
+    });
+
+    it('returns the 409 message in Vietnamese', async () => {
+      row(PENDING_ID).status = AppointmentStatusEnum.CONFIRMED;
+      const response = await update(
+        PENDING_ID,
+        { notes: 'x' },
+        { language: 'vi' },
+      ).expect(409);
+      expect(response.body.message).toBe(
+        'Chỉ sửa được yêu cầu đặt lịch đang chờ duyệt.',
+      );
+    });
+
+    it('returns 409 and keeps the approval when the clinic approves after the request was read', async () => {
+      // The update reads PENDING, then a concurrent approve commits before its
+      // UPDATE. Only the first read of the appointment is intercepted; every
+      // other lookup (service, or any table read before it) runs as usual.
+      const readRow = manager.findOne.getMockImplementation()!;
+      let intercepted = false;
+      manager.findOne.mockImplementation((target, options) => {
+        if (target !== AppointmentEntity || intercepted) {
+          return readRow(target, options);
+        }
+        intercepted = true;
+        const read = { ...row(PENDING_ID) };
+        Object.assign(row(PENDING_ID), {
+          status: AppointmentStatusEnum.CONFIRMED,
+          reviewed_by: CLINIC_ADMIN_ID,
+        });
+        return Promise.resolve(read);
+      });
+
+      // beforeEach only clears calls, so the original lookup is put back here.
+      let response: request.Response;
+      try {
+        response = await update(PENDING_ID, {
+          clinic_service_id: DENTAL_ID,
+          appointment_date: tomorrow,
+        }).expect(409);
+      } finally {
+        manager.findOne.mockImplementation(readRow);
+      }
+
+      expect(intercepted).toBe(true);
+      expect(response.body.error).toBe('APPOINTMENT_NOT_PENDING');
+      expect(row(PENDING_ID)).toMatchObject({
+        status: AppointmentStatusEnum.CONFIRMED,
+        reviewed_by: CLINIC_ADMIN_ID,
+        clinic_service_id: SERVICE_ID,
+        service_name_snapshot: 'General Check-up',
+        appointment_date: BOOKED_DATE,
+      });
+    });
+
+    it('lets the clinic approve the edited request afterwards', async () => {
+      await update(PENDING_ID, { clinic_service_id: DENTAL_ID }).expect(200);
+      const approved = await request(app.getHttpServer())
+        .post(`/api/appointments/${PENDING_ID}/approve`)
+        .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+      expect(approved.body.data).toMatchObject({
+        status: 'CONFIRMED',
+        service_name_snapshot: 'Dental Cleaning',
+      });
+    });
+
+    it("returns 404 for another customer's pet and for a soft-deleted pet", async () => {
+      const before = snapshotOf(PENDING_ID);
+      const theirs = await update(PENDING_ID, { pet_id: OTHER_PET_ID }).expect(
+        404,
+      );
+      expect(theirs.body.message).toBe('Pet not found.');
+
+      pets.find((p) => p.id === SECOND_PET_ID)!.deleted_at = new Date();
+      await update(PENDING_ID, { pet_id: SECOND_PET_ID }).expect(404);
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('does not check the pet again when the current pet is sent back', async () => {
+      // The pet was soft-deleted after the booking; editing the notes still works.
+      pets.find((p) => p.id === PET_ID)!.deleted_at = new Date();
+      await update(PENDING_ID, { pet_id: PET_ID, notes: 'Sáng.' }).expect(200);
+
+      expect(row(PENDING_ID)).toMatchObject({ pet_id: PET_ID, notes: 'Sáng.' });
+      expect(manager.exists).not.toHaveBeenCalledWith(
+        PetEntity,
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      ['of another clinic', OTHER_CLINIC_SERVICE_ID],
+      ['that does not exist', '0f1e2d3c-4b5a-4968-8776-655443322110'],
+    ])(
+      'returns 422 SERVICE_NOT_IN_CLINIC for a service %s',
+      async (_label, serviceId) => {
+        const before = snapshotOf(PENDING_ID);
+        const response = await update(PENDING_ID, {
+          clinic_service_id: serviceId,
+        }).expect(422);
+        expect(response.body).toMatchObject({
+          message: 'The selected service is not offered by this clinic.',
+          error: 'SERVICE_NOT_IN_CLINIC',
+        });
+        expect(row(PENDING_ID)).toEqual(before);
+      },
+    );
+
+    it('returns 422 SERVICE_INACTIVE for an inactive service, in Vietnamese', async () => {
+      const response = await update(
+        PENDING_ID,
+        { clinic_service_id: RETIRED_ID },
+        { language: 'vi' },
+      ).expect(422);
+      expect(response.body).toMatchObject({
+        message: 'Dịch vụ đã chọn hiện không còn cung cấp.',
+        error: 'SERVICE_INACTIVE',
+      });
+      expect(row(PENDING_ID).clinic_service_id).toBe(SERVICE_ID);
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the new date clashes with another active request of the pet', async () => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {
+        appointment_date: OTHER_BOOKED_DATE,
+      }).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_DUPLICATE');
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the new pet already has an active request that day', async () => {
+      stored.push(
+        appointment('7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d', {
+          pet_id: SECOND_PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T11:00:00.000Z',
+        }),
+      );
+      await update(PENDING_ID, { pet_id: SECOND_PET_ID }).expect(409);
+      expect(row(PENDING_ID).pet_id).toBe(PET_ID);
+    });
+
+    it('does not count the request itself or an inactive one as a duplicate', async () => {
+      await update(PENDING_ID, {
+        pet_id: PET_ID,
+        appointment_date: BOOKED_DATE,
+      }).expect(200);
+
+      row(SAME_PET_OTHER_DAY_ID).status = AppointmentStatusEnum.CANCELLED;
+      await update(PENDING_ID, { appointment_date: OTHER_BOOKED_DATE }).expect(
+        200,
+      );
+      expect(row(PENDING_ID).appointment_date).toBe(OTHER_BOOKED_DATE);
+    });
+
+    it('excludes this request from the duplicate pre-check by id', async () => {
+      await update(PENDING_ID, { appointment_date: tomorrow }).expect(200);
+      const call = manager.exists.mock.calls.find(
+        ([target]) => target === AppointmentEntity,
+      )!;
+      const where = (call[1] as FindOneOptions<AppointmentEntity>)
+        .where as Record<string, unknown>;
+      expect(where).toMatchObject({
+        pet_id: PET_ID,
+        clinic_id: CLINIC_ID,
+        appointment_date: tomorrow,
+      });
+      expect(where.id).toBeInstanceOf(FindOperator);
+      expect(where.id).toMatchObject({ type: 'not', value: PENDING_ID });
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the unique index catches a concurrent request', async () => {
+      skipDuplicatePrecheck = true;
+      const response = await update(PENDING_ID, {
+        appointment_date: OTHER_BOOKED_DATE,
+      }).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_DUPLICATE');
+      expect(row(PENDING_ID).appointment_date).toBe(BOOKED_DATE);
+    });
+
+    it.each([
+      [
+        RoleEnum.CLINIC_ADMIN,
+        CLINIC_ADMIN_ID,
+        'en',
+        'Only accounts with the CUSTOMER role can change an appointment request.',
+      ],
+      [
+        RoleEnum.ADMIN,
+        ADMIN_ID,
+        'vi',
+        'Chỉ tài khoản có vai trò CUSTOMER được sửa yêu cầu đặt lịch.',
+      ],
+    ])('returns 403 to %s, in %s', async (role, sub, language, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(
+        PENDING_ID,
+        { notes: 'x' },
+        { sub, role, language },
+      ).expect(403);
+      expect(response.body).toMatchObject({ statusCode: 403, message });
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await update(
+        'not-a-uuid',
+        { notes: 'x' },
+        { language },
+      ).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await request(app.getHttpServer())
+        .patch(`/api/appointments/${PENDING_ID}`)
+        .set('Accept-Language', language)
+        .send({ notes: 'x' })
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expect(row(PENDING_ID)).toEqual(before);
     });
   });
 

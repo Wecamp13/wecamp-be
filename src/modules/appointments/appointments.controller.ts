@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -57,6 +58,7 @@ import {
 import { CancelAppointmentDto } from './dto/cancel-appointment.dto.js';
 import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
 import { RejectAppointmentDto } from './dto/reject-appointment.dto.js';
+import { UpdateAppointmentDto } from './dto/update-appointment.dto.js';
 import { ParseAppointmentIdPipe } from './parse-appointment-id.pipe.js';
 
 // Validates one DTO with localized messages; a field or query parameter the
@@ -85,6 +87,11 @@ function localizedPipe(
 
 const createBodyPipe = localizedPipe(
   CreateAppointmentDto,
+  'validation.appointments.unexpected_field',
+);
+
+const updateBodyPipe = localizedPipe(
+  UpdateAppointmentDto,
   'validation.appointments.unexpected_field',
 );
 
@@ -273,6 +280,71 @@ export class AppointmentsController {
     @Param('id', ParseAppointmentIdPipe) id: string,
   ): Promise<AppointmentStatusHistoryDto[]> {
     return this.appointmentsService.findStatusHistory(id, request.user);
+  }
+
+  @Patch(':id')
+  @Roles(RoleEnum.CUSTOMER)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Khách hàng sửa yêu cầu đặt lịch của mình khi còn PENDING',
+    description:
+      'Chỉ người đặt sửa được, và chỉ khi lịch hẹn còn PENDING. Gửi các trường cần đổi: pet_id, clinic_service_id, appointment_date, symptoms, notes; trường không gửi giữ nguyên. Không đổi được phòng khám: muốn đặt phòng khám khác thì hủy rồi tạo yêu cầu mới. Đổi dịch vụ thì tên, giá và thời lượng được chụp lại. Trạng thái không đổi nên không ghi lịch sử trạng thái. Lịch hẹn không do bạn đặt trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiBody({
+    type: UpdateAppointmentDto,
+    examples: {
+      changeDate: {
+        summary: 'Đổi ngày hẹn',
+        value: { appointment_date: APPOINTMENT_DATE_EXAMPLE },
+      },
+      changeService: {
+        summary: 'Đổi dịch vụ và ghi chú',
+        value: {
+          clinic_service_id: '9b1f3c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b',
+          notes: 'Muốn khám buổi chiều.',
+        },
+      },
+    },
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Cập nhật thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({
+    description:
+      'ID lịch hẹn không phải UUID, dữ liệu không hợp lệ, ngày hẹn đã qua, hoặc có trường không được sửa (clinic_id, status, requested_by...).',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò CUSTOMER được sửa yêu cầu đặt lịch.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc không do bạn đặt, hoặc không tìm thấy thú cưng của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_NOT_PENDING: lịch hẹn không còn PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành). APPOINTMENT_DUPLICATE: thú cưng đã có lịch PENDING hoặc CONFIRMED khác ở phòng khám này trong ngày đã chọn.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: dịch vụ không thuộc phòng khám của lịch hẹn hoặc đã ngừng cung cấp.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.update_forbidden',
+    ),
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  update(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(updateBodyPipe) dto: Readonly<UpdateAppointmentDto>,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.update(id, request.user, dto);
   }
 
   @Post(':id/approve')

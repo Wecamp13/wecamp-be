@@ -21,10 +21,32 @@ export const APPOINTMENT_DATE_EXAMPLE = new Date(
   .toISOString()
   .slice(0, 10);
 
-function optionalText({ value }: { value: unknown }) {
+// Trims optional free text; an empty or whitespace-only value is stored as null.
+export function optionalText({ value }: { value: unknown }) {
   if (typeof value !== 'string') return value;
   const text = value.trim();
   return text === '' ? null : text;
+}
+
+// A YYYY-MM-DD calendar date from today on, in the server's time zone.
+export function IsBookableDate() {
+  return ValidateBy(
+    {
+      name: 'appointmentDate',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+          isDateString(value, { strict: true }) &&
+          value >= todayInAppTimezone(),
+      },
+    },
+    {
+      message: i18nValidationMessage(
+        'validation.appointments.appointment_date',
+      ),
+    },
+  );
 }
 
 export class CreateAppointmentDto {
@@ -56,23 +78,7 @@ export class CreateAppointmentDto {
     description:
       'Ngày hẹn YYYY-MM-DD, từ hôm nay trở đi theo múi giờ của server. Chưa có khung giờ ở MVP.',
   })
-  @ValidateBy(
-    {
-      name: 'appointmentDate',
-      validator: {
-        validate: (value: unknown) =>
-          typeof value === 'string' &&
-          /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-          isDateString(value, { strict: true }) &&
-          value >= todayInAppTimezone(),
-      },
-    },
-    {
-      message: i18nValidationMessage(
-        'validation.appointments.appointment_date',
-      ),
-    },
-  )
+  @IsBookableDate()
   appointment_date!: string;
 
   @ApiPropertyOptional({
