@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -205,6 +206,46 @@ export class ClinicsController {
     @Body() body: UpdateClinicStatusDto,
   ): Promise<ClinicListItemDto> {
     return this.clinicsService.updateStatus(id, body);
+  }
+
+  @Delete(':id')
+  @Roles(RoleEnum.ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Xóa mềm phòng khám',
+    description:
+      'Chỉ tài khoản ADMIN. Đánh dấu phòng khám đã xóa bằng deleted_at. ' +
+      'Dịch vụ, lịch hẹn, phân công quản trị viên và lịch sử tiêm vẫn được giữ. ' +
+      'Phòng khám đã xóa hoặc không tồn tại trả về 404.',
+  })
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({
+    description: 'Phòng khám đã được xóa.',
+    schema: {
+      type: 'object',
+      required: ['code', 'message', 'data'],
+      properties: {
+        code: { type: 'integer', example: 200 },
+        message: { type: 'string', example: 'Success' },
+        data: { type: 'object', nullable: true, example: null },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'ID phòng khám không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy phòng khám.',
+  })
+  remove(@Param('id', ParseClinicIdPipe) id: string): Promise<null> {
+    return this.clinicsService.remove(id);
   }
 
   @Post('register')

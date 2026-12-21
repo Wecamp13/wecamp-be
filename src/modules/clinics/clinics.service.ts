@@ -254,6 +254,21 @@ export class ClinicsService {
     return this.toListItem(saved);
   }
 
+  async remove(id: string): Promise<null> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    await this.clinics.softDelete(id);
+    return null;
+  }
+
   async findOne(
     id: string,
     user?: AuthenticatedUser,
