@@ -34,7 +34,7 @@ import {
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
-import { REVIEWER_ROLES } from './appointment-transitions.js';
+import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
 import { AppointmentsAccessExceptionFilter } from './appointments-access-exception.filter.js';
 import { AppointmentsService } from './appointments.service.js';
 import {
@@ -48,6 +48,7 @@ import {
   APPOINTMENT_DATE_EXAMPLE,
   CreateAppointmentDto,
 } from './dto/create-appointment.dto.js';
+import { CancelAppointmentDto } from './dto/cancel-appointment.dto.js';
 import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
 import { RejectAppointmentDto } from './dto/reject-appointment.dto.js';
 import { ParseAppointmentIdPipe } from './parse-appointment-id.pipe.js';
@@ -91,6 +92,13 @@ const listQueryPipe = localizedPipe(
 // One message for the reason: a missing one would otherwise fail IsString and Length.
 const rejectBodyPipe = localizedPipe(
   RejectAppointmentDto,
+  'validation.appointments.unexpected_field',
+  { stopAtFirstError: true },
+);
+
+// One message for the reason: a number would otherwise fail IsString and MaxLength.
+const cancelBodyPipe = localizedPipe(
+  CancelAppointmentDto,
   'validation.appointments.unexpected_field',
   { stopAtFirstError: true },
 );
@@ -323,5 +331,62 @@ export class AppointmentsController {
     @Body(rejectBodyPipe) dto: Readonly<RejectAppointmentDto>,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.reject(id, request.user, dto.reason);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Roles(...CANCELLER_ROLES)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Hủy lịch hẹn (PENDING hoặc CONFIRMED -> CANCELLED)',
+    description:
+      'Lý do không bắt buộc, tối đa 500 ký tự sau khi bỏ khoảng trắng ở hai đầu. CUSTOMER hủy được lịch hẹn do chính mình đặt khi đang PENDING hoặc CONFIRMED. CLINIC_ADMIN chỉ hủy được lịch hẹn CONFIRMED của phòng khám được gán cho mình; lịch hẹn PENDING phải từ chối kèm lý do. ADMIN hủy được mọi lịch hẹn PENDING hoặc CONFIRMED. Lý do được lưu vào cancellation_reason và vào dòng lịch sử trạng thái. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiBody({
+    type: CancelAppointmentDto,
+    required: false,
+    examples: {
+      withReason: {
+        summary: 'Hủy kèm lý do',
+        value: { reason: 'Thú cưng đã khỏe, không cần khám nữa.' },
+      },
+      withoutReason: { summary: 'Hủy không kèm lý do', value: {} },
+    },
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Hủy thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({
+    description:
+      'ID lịch hẹn không phải UUID, lý do không phải văn bản hoặc dài quá 500 ký tự, hoặc có trường thừa.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ CUSTOMER, CLINIC_ADMIN hoặc ADMIN được hủy lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại, không do bạn đặt, hoặc nằm ngoài phạm vi phòng khám của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_INVALID_TRANSITION: lịch hẹn đã ở trạng thái cuối (từ chối, hủy hoặc hoàn thành), hoặc CLINIC_ADMIN hủy lịch hẹn còn PENDING.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.cancel_forbidden',
+    ),
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  cancel(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(cancelBodyPipe) dto: Readonly<CancelAppointmentDto>,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.cancel(id, request.user, dto.reason);
   }
 }

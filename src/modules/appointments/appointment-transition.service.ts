@@ -10,6 +10,7 @@ import { I18nService } from 'nestjs-i18n';
 import type { EntityManager, Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { allowedRolesFor } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
@@ -39,9 +40,10 @@ export class AppointmentTransitionService {
     private readonly i18n: I18nService,
   ) {}
 
-  // Caller contract: this checks the role matrix and the ownership of a CUSTOMER only.
-  // It does not limit a CLINIC_ADMIN to their own clinics, so every endpoint must first
-  // load the appointment in the actor's scope (404 when it is outside it), then call this.
+  // Checks the role matrix, the ownership of a CUSTOMER and the clinic of a CLINIC_ADMIN
+  // (assigned to it in clinic_admins). Endpoints still load the appointment in the
+  // actor's scope first, so a 404 for an out-of-scope row comes before any 409; this
+  // check is the last line for a caller that skips that lookup.
   // It opens its own transaction, so do not call it inside another one.
   async transition(
     appointmentId: string,
@@ -64,7 +66,12 @@ export class AppointmentTransitionService {
         });
         if (!appointment) throw this.notFound();
         const fromStatus = appointment.status;
-        this.assertAllowed(appointment, toStatus, actor);
+        const managesClinic = await this.managesClinic(
+          manager,
+          appointment,
+          actor,
+        );
+        this.assertAllowed(appointment, toStatus, actor, managesClinic);
 
         const changes: Partial<AppointmentEntity> = { status: toStatus };
         if (
@@ -150,25 +157,37 @@ export class AppointmentTransitionService {
     }
   }
 
+  // True when the actor holds CLINIC_ADMIN and is assigned to the appointment's clinic.
+  private async managesClinic(
+    manager: EntityManager,
+    appointment: AppointmentEntity,
+    actor: TransitionActor,
+  ): Promise<boolean> {
+    if (!actor.roles.includes(RoleEnum.CLINIC_ADMIN)) return false;
+    return manager.exists(ClinicAdminEntity, {
+      where: { user_id: actor.sub, clinic_id: appointment.clinic_id },
+    });
+  }
+
   private assertAllowed(
     appointment: AppointmentEntity,
     toStatus: AppointmentStatusEnum,
     actor: TransitionActor,
+    managesClinic: boolean,
   ): void {
     const isOwner = appointment.requested_by === actor.sub;
-    // Any CLINIC_ADMIN counts as staff here; the clinic scope is checked by the caller.
-    // TODO: check the clinic scope here once clinic admins are linked to their clinics.
-    const isStaff = actor.roles.some(
-      (role) => role === RoleEnum.ADMIN || role === RoleEnum.CLINIC_ADMIN,
-    );
-    // A customer sees only their own appointments. Anyone else's is reported as
-    // missing, so the response does not reveal that it exists.
-    if (!isStaff && !isOwner) throw this.notFound();
+    const isAdmin = actor.roles.includes(RoleEnum.ADMIN);
+    // Anyone who may not see the appointment gets the same 404 as for a missing
+    // one, so the response does not reveal that it exists.
+    if (!isAdmin && !managesClinic && !isOwner) throw this.notFound();
 
-    // The CUSTOMER role grants a transition only to the customer who booked it.
+    // CUSTOMER grants a transition only to the customer who booked it, and
+    // CLINIC_ADMIN only to an admin of the appointment's clinic.
     const permitted = allowedRolesFor(appointment.status, toStatus).some(
       (role) =>
-        actor.roles.includes(role) && (role !== RoleEnum.CUSTOMER || isOwner),
+        actor.roles.includes(role) &&
+        (role !== RoleEnum.CUSTOMER || isOwner) &&
+        (role !== RoleEnum.CLINIC_ADMIN || managesClinic),
     );
     if (!permitted) throw this.invalidTransition();
   }

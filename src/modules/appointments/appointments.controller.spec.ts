@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
 import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import { applyAppointmentScope } from './appointment-scope.js';
@@ -116,6 +117,13 @@ describe('Appointments API', () => {
           return Promise.resolve(
             visible(pets, withDeleted).some(
               (p) => p.id === w.id && p.owner_user_id === w.owner_user_id,
+            ),
+          );
+        }
+        if (target === ClinicAdminEntity) {
+          return Promise.resolve(
+            clinicAdmins.some(
+              (ca) => ca.user_id === w.user_id && ca.clinic_id === w.clinic_id,
             ),
           );
         }
@@ -1961,6 +1969,437 @@ describe('Appointments API', () => {
         .expect(401);
       expect(response.body).toMatchObject({ statusCode: 401, message });
       expectUnchanged(PENDING_ID);
+    });
+  });
+
+  describe('POST /api/appointments/:id/cancel', () => {
+    const PENDING_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_CLINIC_ID_APPOINTMENT = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const REASON = 'My pet has recovered.';
+    const S = AppointmentStatusEnum;
+
+    beforeEach(() => {
+      stored = [
+        appointment(PENDING_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: '2026-12-22',
+          status: S.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(OTHER_CLINIC_ID_APPOINTMENT, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: S.CONFIRMED,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const cancel = (
+      id: string,
+      // null sends no body at all.
+      body: object | null = { reason: REASON },
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) => {
+      const req = request(app.getHttpServer())
+        .post(`/api/appointments/${id}/cancel`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+      return body === null ? req : req.send(body);
+    };
+
+    const row = (id: string) => stored.find((a) => a.id === id)!;
+
+    const expectUnchanged = (id: string, status: AppointmentStatusEnum) => {
+      expect(row(id).status).toBe(status);
+      expect(row(id).cancellation_reason).toBeUndefined();
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    };
+
+    const ACTORS = {
+      'the customer who booked it': {
+        sub: CUSTOMER_ID,
+        role: RoleEnum.CUSTOMER,
+      },
+      'an admin of its clinic': {
+        sub: CLINIC_ADMIN_ID,
+        role: RoleEnum.CLINIC_ADMIN,
+      },
+      'a system admin': { sub: ADMIN_ID, role: RoleEnum.ADMIN },
+    } as const;
+    type ActorName = keyof typeof ACTORS;
+
+    // Written out from the agreed cancellation rules, not from ALLOWED_TRANSITIONS.
+    const CAN_CANCEL: Record<ActorName, AppointmentStatusEnum[]> = {
+      'the customer who booked it': [S.PENDING, S.CONFIRMED],
+      'an admin of its clinic': [S.CONFIRMED],
+      'a system admin': [S.PENDING, S.CONFIRMED],
+    };
+    const CASES = (Object.keys(ACTORS) as ActorName[]).flatMap((actor) =>
+      Object.values(S).map((status) => ({
+        actor,
+        status,
+        allowed: CAN_CANCEL[actor].includes(status),
+      })),
+    );
+
+    it.each(CASES.filter((c) => c.allowed))(
+      '$actor may cancel a $status appointment',
+      async ({ actor, status }) => {
+        stored[0].status = status;
+        const { sub, role } = ACTORS[actor];
+
+        const response = await cancel(
+          PENDING_ID,
+          { reason: REASON },
+          {
+            sub,
+            role,
+          },
+        ).expect(200);
+
+        expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+        expect(response.body.data).toMatchObject({
+          id: PENDING_ID,
+          status: 'CANCELLED',
+          cancellation_reason: REASON,
+          rejection_reason: null,
+          reviewed_by: null,
+        });
+        expect(histories).toEqual([
+          {
+            appointment_id: PENDING_ID,
+            changed_by: sub,
+            old_status: status,
+            new_status: S.CANCELLED,
+            reason: REASON,
+          },
+        ]);
+        expect(afterCommit).toHaveBeenCalledExactlyOnceWith({
+          appointmentId: PENDING_ID,
+          fromStatus: status,
+          toStatus: S.CANCELLED,
+          changedBy: sub,
+          reason: REASON,
+        });
+      },
+    );
+
+    it.each(CASES.filter((c) => !c.allowed))(
+      '$actor gets 409 cancelling a $status appointment',
+      async ({ actor, status }) => {
+        stored[0].status = status;
+        const { sub, role } = ACTORS[actor];
+
+        const response = await cancel(
+          PENDING_ID,
+          { reason: REASON },
+          {
+            sub,
+            role,
+          },
+        ).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          error: 'APPOINTMENT_INVALID_TRANSITION',
+        });
+        expectUnchanged(PENDING_ID, status);
+      },
+    );
+
+    it.each([
+      ['no body', null],
+      ['an empty body', {}],
+      ['an empty reason', { reason: '' }],
+      ['a reason of only whitespace', { reason: ' \t\n ' }],
+      ['a null reason', { reason: null }],
+    ])('cancels with %s and stores no reason', async (_case, body) => {
+      const response = await cancel(PENDING_ID, body).expect(200);
+
+      expect(response.body.data).toMatchObject({
+        status: 'CANCELLED',
+        cancellation_reason: null,
+      });
+      expect(histories).toEqual([
+        expect.objectContaining({ new_status: S.CANCELLED, reason: null }),
+      ]);
+    });
+
+    it.each([
+      ['a trimmed reason', `  ${REASON}\n`, REASON],
+      ['a reason of exactly 500 characters', 'x'.repeat(500), 'x'.repeat(500)],
+      [
+        '500 characters with surrounding spaces',
+        ` ${'x'.repeat(500)} `,
+        'x'.repeat(500),
+      ],
+    ])('accepts %s', async (_case, reason, saved) => {
+      const response = await cancel(PENDING_ID, { reason }).expect(200);
+      expect(response.body.data.cancellation_reason).toBe(saved);
+      expect(row(PENDING_ID).cancellation_reason).toBe(saved);
+    });
+
+    it.each([
+      ['a reason of 501 characters', { reason: 'x'.repeat(501) }],
+      ['a reason that is not text', { reason: 123 }],
+    ])('returns 400 for %s and changes nothing', async (_case, body) => {
+      const response = await cancel(PENDING_ID, body).expect(400);
+      expect(response.body.message).toEqual([
+        'The cancellation reason must be text of at most 500 characters.',
+      ]);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(PENDING_ID, S.PENDING);
+    });
+
+    it('returns the reason error in Vietnamese', async () => {
+      const response = await cancel(
+        PENDING_ID,
+        { reason: 'x'.repeat(501) },
+        { language: 'vi' },
+      ).expect(400);
+      expect(response.body.message).toEqual([
+        'Lý do hủy phải là văn bản, tối đa 500 ký tự.',
+      ]);
+    });
+
+    it('refuses fields other than the reason', async () => {
+      const response = await cancel(PENDING_ID, {
+        reason: REASON,
+        status: S.COMPLETED,
+      }).expect(400);
+      expect(response.body.message).toEqual(['Field status is not allowed.']);
+      expectUnchanged(PENDING_ID, S.PENDING);
+    });
+
+    it('answers another customer exactly as if the appointment did not exist', async () => {
+      const outOfScope = await cancel(
+        PENDING_ID,
+        { reason: REASON },
+        {
+          sub: OTHER_CUSTOMER_ID,
+        },
+      ).expect(404);
+      const missing = await cancel(
+        MISSING_ID,
+        { reason: REASON },
+        {
+          sub: OTHER_CUSTOMER_ID,
+        },
+      ).expect(404);
+
+      expect(outOfScope.body.message).toBe('Appointment not found.');
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(PENDING_ID, S.PENDING);
+    });
+
+    it('answers a clinic admin of another clinic exactly as if the appointment did not exist', async () => {
+      const clinicAdmin = {
+        sub: CLINIC_ADMIN_ID,
+        role: RoleEnum.CLINIC_ADMIN as string,
+      };
+      const outOfScope = await cancel(
+        OTHER_CLINIC_ID_APPOINTMENT,
+        { reason: REASON },
+        clinicAdmin,
+      ).expect(404);
+      const missing = await cancel(
+        MISSING_ID,
+        { reason: REASON },
+        clinicAdmin,
+      ).expect(404);
+
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(OTHER_CLINIC_ID_APPOINTMENT, S.CONFIRMED);
+    });
+
+    it('returns 404 to a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      stored[0].status = S.CONFIRMED;
+      await cancel(
+        PENDING_ID,
+        { reason: REASON },
+        {
+          sub: CLINIC_ADMIN_ID,
+          role: RoleEnum.CLINIC_ADMIN,
+        },
+      ).expect(404);
+      expectUnchanged(PENDING_ID, S.CONFIRMED);
+    });
+
+    it('lets an admin cancel an appointment of any clinic', async () => {
+      const response = await cancel(
+        OTHER_CLINIC_ID_APPOINTMENT,
+        { reason: REASON },
+        { sub: ADMIN_ID, role: RoleEnum.ADMIN },
+      ).expect(200);
+      expect(response.body.data).toMatchObject({ status: 'CANCELLED' });
+    });
+
+    it('lets a clinic admin of another clinic cancel a pending booking they made as a customer', async () => {
+      const response = await cancel(
+        PENDING_ID,
+        { reason: REASON },
+        {
+          sub: CUSTOMER_ID,
+          role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+        },
+      ).expect(200);
+      expect(response.body.data).toMatchObject({ status: 'CANCELLED' });
+    });
+
+    it('does not let a clinic admin who is also a customer cancel someone else’s pending appointment at their clinic', async () => {
+      const response = await cancel(
+        PENDING_ID,
+        { reason: REASON },
+        {
+          sub: CLINIC_ADMIN_ID,
+          role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+        },
+      ).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expectUnchanged(PENDING_ID, S.PENDING);
+    });
+
+    it('rolls the status and reason back when the history row cannot be written', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      manager.insert.mockRejectedValueOnce(new Error('history insert failed'));
+
+      await cancel(PENDING_ID).expect(500);
+      expectUnchanged(PENDING_ID, S.PENDING);
+    });
+
+    it('returns 409 when another request changed the status after it was read', async () => {
+      // The transaction reads PENDING, but a concurrent reject has already committed.
+      manager.findOne.mockImplementationOnce(() => {
+        const current = { ...stored[0] };
+        stored[0].status = S.REJECTED;
+        return Promise.resolve(current);
+      });
+
+      const response = await cancel(PENDING_ID).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expectUnchanged(PENDING_ID, S.REJECTED);
+    });
+
+    // Approve then cancel can both succeed, since a CONFIRMED appointment can
+    // still be cancelled; reject is final, so only one of reject and cancel wins.
+    it('lets only one of a concurrent cancel and reject succeed', async () => {
+      const [rejected, cancelled] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/appointments/${PENDING_ID}/reject`)
+          .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          })
+          .send({ reason: 'Fully booked.' }),
+        cancel(PENDING_ID),
+      ]);
+
+      expect([rejected.status, cancelled.status].sort((a, b) => a - b)).toEqual(
+        [200, 409],
+      );
+      expect(row(PENDING_ID).status).toBe(
+        rejected.status === 200 ? S.REJECTED : S.CANCELLED,
+      );
+      expect(histories).toHaveLength(1);
+      expect(afterCommit).toHaveBeenCalledOnce();
+    });
+
+    it('still returns 200 when the afterCommit hook fails', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      afterCommit.mockRejectedValueOnce(new Error('notification down'));
+
+      const response = await cancel(PENDING_ID).expect(200);
+      expect(response.body.data).toMatchObject({ status: 'CANCELLED' });
+      expect(histories).toHaveLength(1);
+    });
+
+    it('returns the 404 and 409 messages in Vietnamese', async () => {
+      const missing = await cancel(
+        MISSING_ID,
+        { reason: REASON },
+        {
+          language: 'vi',
+        },
+      ).expect(404);
+      expect(missing.body.message).toBe('Không tìm thấy lịch hẹn.');
+
+      stored[0].status = S.COMPLETED;
+      const final = await cancel(
+        PENDING_ID,
+        { reason: REASON },
+        {
+          language: 'vi',
+        },
+      ).expect(409);
+      expect(final.body.message).toBe(
+        'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
+      );
+    });
+
+    it.each([
+      [
+        'en',
+        'Your account does not have a role that can cancel an appointment.',
+      ],
+      ['vi', 'Tài khoản của bạn không có vai trò được hủy lịch hẹn.'],
+    ])(
+      'returns 403 for an account without an appointment role in %s',
+      async (language, message) => {
+        const response = await cancel(
+          PENDING_ID,
+          { reason: REASON },
+          {
+            role: 'GUEST',
+            language,
+          },
+        ).expect(403);
+
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expectUnchanged(PENDING_ID, S.PENDING);
+      },
+    );
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await cancel(
+        'not-a-uuid',
+        { reason: REASON },
+        {
+          language,
+        },
+      ).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .post(`/api/appointments/${PENDING_ID}/cancel`)
+        .set('Accept-Language', language)
+        .send({ reason: REASON })
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expectUnchanged(PENDING_ID, S.PENDING);
     });
   });
 

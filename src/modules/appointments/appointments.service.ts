@@ -9,12 +9,13 @@ import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
 import type { Repository, SelectQueryBuilder } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
-import { REVIEWER_ROLES } from './appointment-transitions.js';
+import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
 import type { AppointmentViewer } from './appointment-scope.js';
 import { applyAppointmentScope } from './appointment-scope.js';
 import type { AppointmentDto } from './dto/appointment-response.dto.js';
@@ -211,7 +212,12 @@ export class AppointmentsService {
    * transition service, which also runs the afterCommit hook once it commits.
    */
   async approve(id: string, actor: AppointmentViewer): Promise<AppointmentDto> {
-    return this.review(id, actor, AppointmentStatusEnum.CONFIRMED);
+    return this.changeStatus(
+      id,
+      actor,
+      REVIEWER_ROLES,
+      AppointmentStatusEnum.CONFIRMED,
+    );
   }
 
   /**
@@ -224,28 +230,56 @@ export class AppointmentsService {
     actor: AppointmentViewer,
     reason: string,
   ): Promise<AppointmentDto> {
-    return this.review(id, actor, AppointmentStatusEnum.REJECTED, reason);
+    return this.changeStatus(
+      id,
+      actor,
+      REVIEWER_ROLES,
+      AppointmentStatusEnum.REJECTED,
+      reason,
+    );
   }
 
-  private async review(
+  /**
+   * Cancels an appointment: PENDING or CONFIRMED -> CANCELLED. The requesting
+   * customer may cancel from either status, a CLINIC_ADMIN only a CONFIRMED
+   * appointment of a clinic assigned to them (a PENDING one is rejected with a
+   * reason instead), and an ADMIN any of them. The trimmed reason, or null, is
+   * stored as cancellation_reason and as the reason of the status history row.
+   */
+  async cancel(
     id: string,
     actor: AppointmentViewer,
-    toStatus: AppointmentStatusEnum.CONFIRMED | AppointmentStatusEnum.REJECTED,
-    reason?: string,
+    reason?: string | null,
   ): Promise<AppointmentDto> {
-    // Only the reviewer roles count for the scope. An account that is also a
-    // CUSTOMER would otherwise find, and review, its own booking at a clinic
-    // it does not manage.
-    const reviewer: AppointmentViewer = {
+    return this.changeStatus(
+      id,
+      actor,
+      CANCELLER_ROLES,
+      AppointmentStatusEnum.CANCELLED,
+      reason,
+    );
+  }
+
+  private async changeStatus(
+    id: string,
+    actor: AppointmentViewer,
+    allowedRoles: readonly RoleEnum[],
+    toStatus: AppointmentStatusEnum,
+    reason?: string | null,
+  ): Promise<AppointmentDto> {
+    // Only the roles of this endpoint count, for the scope and the transition.
+    // A reviewer that is also a CUSTOMER would otherwise find, and review, its
+    // own booking at a clinic it does not manage.
+    const scoped: AppointmentViewer = {
       sub: actor.sub,
       roles: (actor.roles ?? []).filter((role) =>
-        (REVIEWER_ROLES as readonly string[]).includes(role),
+        (allowedRoles as readonly string[]).includes(role),
       ),
     };
-    // Scope first, so an appointment outside the reviewer's clinics is a 404,
+    // Scope first, so an appointment outside the actor's scope is a 404,
     // never a 409 that would reveal its status.
-    await this.findOneInScope(id, reviewer);
-    await this.transitions.transition(id, toStatus, reviewer, reason);
+    await this.findOneInScope(id, scoped);
+    await this.transitions.transition(id, toStatus, scoped, reason);
     return this.findDto(id);
   }
 
