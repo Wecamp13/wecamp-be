@@ -151,8 +151,16 @@ export class PetsService {
         throw new BadRequestException(this.i18n.t('errors.pets.owner_filter'));
       qb.andWhere('pet.owner_user_id = :ownerId', { ownerId: owner_user_id });
     }
-    if (species)
+    if (isAdmin && species?.toLowerCase() === PetSpecies.OTHER.toLowerCase()) {
+      const standardSpecies = Object.values(PetSpecies)
+        .filter((value) => value !== PetSpecies.OTHER)
+        .map((value) => value.toLowerCase());
+      qb.andWhere('LOWER(pet.species) NOT IN (:...standardSpecies)', {
+        standardSpecies,
+      });
+    } else if (species) {
       qb.andWhere('LOWER(pet.species) = LOWER(:species)', { species });
+    }
     if (gender) qb.andWhere('pet.gender = :gender', { gender });
     if (search) {
       const columns = isAdmin
