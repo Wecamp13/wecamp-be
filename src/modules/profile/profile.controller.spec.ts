@@ -4,18 +4,21 @@ import { ProfileService } from './profile.service.js';
 
 describe('ProfileController', () => {
   let controller: ProfileController;
+  const profileServiceMock = {
+    findOne: vi.fn(),
+    update: vi.fn(),
+    changePassword: vi.fn(),
+  };
 
   beforeEach(async () => {
+    vi.clearAllMocks();
+
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ProfileController],
       providers: [
         {
           provide: ProfileService,
-          useValue: {
-            findOne: vi.fn(),
-            update: vi.fn(),
-            changePassword: vi.fn(),
-          },
+          useValue: profileServiceMock,
         },
       ],
     }).compile();
@@ -25,5 +28,20 @@ describe('ProfileController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  it('delegates changePassword to the service with the authenticated user id', async () => {
+    const dto = {
+      old_password: 'CurrentPassword1',
+      new_password: 'NewPassword123',
+      confirm_password: 'NewPassword123',
+    };
+
+    await controller.changePassword({ user: { sub: 'user-1' } } as never, dto);
+
+    expect(profileServiceMock.changePassword).toHaveBeenCalledWith(
+      'user-1',
+      dto,
+    );
   });
 });

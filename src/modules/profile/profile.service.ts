@@ -103,6 +103,15 @@ export class ProfileService {
         this.i18n.t('errors.profile.old_password_incorrect'),
       );
 
+    const sameAsCurrent = await comparePassword(
+      changePasswordProfile.new_password,
+      existed.password_hash,
+    );
+    if (sameAsCurrent)
+      throw new BadRequestException(
+        this.i18n.t('errors.profile.new_password_same_as_current'),
+      );
+
     const newPassword = await hashPassword(changePasswordProfile.new_password);
     existed.password_hash = newPassword;
     await this.userRepo.save(existed);

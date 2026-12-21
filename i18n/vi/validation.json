@@ -23,6 +23,18 @@
     "duration_positive": "Thời lượng dịch vụ phải lớn hơn 0.",
     "is_active_must_be_boolean": "is_active phải là giá trị boolean."
   },
+  "users": {
+    "password": "Mật khẩu phải là chuỗi ký tự.",
+    "password_min_length": "Mật khẩu phải có ít nhất 8 ký tự.",
+    "password_complexity": "Mật khẩu phải bao gồm ít nhất một chữ cái in hoa, một chữ cái in thường và một chữ số."
+  },
+  "profile": {
+    "old_password": "Vui lòng nhập mật khẩu hiện tại.",
+    "new_password": "Vui lòng nhập mật khẩu mới.",
+    "new_password_min_length": "Mật khẩu mới phải có ít nhất 8 ký tự.",
+    "new_password_complexity": "Mật khẩu mới phải bao gồm ít nhất một chữ cái in hoa, một chữ cái in thường và một chữ số.",
+    "confirm_password": "Vui lòng nhập mật khẩu xác nhận."
+  },
   "appointments": {
     "unexpected_field": "Trường {property} không được phép gửi.",
     "pet_id": "Vui lòng chọn thú cưng hợp lệ.",

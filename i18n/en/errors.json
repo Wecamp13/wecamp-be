@@ -86,7 +86,8 @@
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",
     "passwords_do_not_match": "New password and confirmation password do not match",
-    "old_password_incorrect": "The current password is incorrect"
+    "old_password_incorrect": "The current password is incorrect",
+    "new_password_same_as_current": "The new password must be different from the current password"
   },
   "auth": {
     "unauthorized": "You are not authenticated",
