@@ -115,6 +115,7 @@ describe('Clinics API', () => {
     avatar_url: null,
   });
   const adminRows = [sunriseAdmin, sunriseAdminLater, closedAdmin];
+  const seededAdminRows = [...adminRows];
 
   interface RecordedQuery {
     wheres: Array<{ sql: string; params?: Record<string, unknown> }>;
@@ -277,7 +278,23 @@ describe('Clinics API', () => {
   const clinicServiceSoftDelete = vi.fn();
   const appointmentDelete = vi.fn();
   const appointmentSoftDelete = vi.fn();
-  const clinicAdminDelete = vi.fn();
+  const clinicAdminDelete = vi.fn(
+    async (criteria: { user_id?: string; clinic_id?: string }) => {
+      const index = adminRows.findIndex(
+        (row) =>
+          (criteria.user_id === undefined || row.user_id === criteria.user_id) &&
+          (criteria.clinic_id === undefined ||
+            row.clinic_id === criteria.clinic_id),
+      );
+
+      if (index === -1) {
+        return { affected: 0, raw: [] };
+      }
+
+      adminRows.splice(index, 1);
+      return { affected: 1, raw: [] };
+    },
+  );
   const clinicAdminSoftDelete = vi.fn();
   const clinicRepository = {
     createQueryBuilder,
@@ -443,6 +460,7 @@ describe('Clinics API', () => {
     riverside.deleted_at = undefined;
     closed.deleted_at = undefined;
     deleted.deleted_at = new Date('2024-04-01T00:00:00.000Z');
+    adminRows.splice(0, adminRows.length, ...seededAdminRows);
   });
 
   afterAll(async () => {
@@ -3151,6 +3169,261 @@ describe('Clinics API', () => {
             schema: {
               $ref: '#/components/schemas/ClinicAdminAssignmentResponseDto',
             },
+          },
+        },
+      });
+    });
+  });
+
+  describe('DELETE /api/clinics/:clinicId/admins/:userId', () => {
+    const unknownClinicId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const unknownUserId = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    const notFound = (message: string) => ({
+      statusCode: 404,
+      message,
+      error: 'Not Found',
+    });
+
+    it('lets ADMIN remove an assignment and keeps the user, role, and other assignments', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}/admins/${sunriseAdmin.user_id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, { code: 200, message: 'Success', data: null });
+
+      expect(clinicAdminDelete).toHaveBeenCalledOnce();
+      expect(clinicAdminDelete).toHaveBeenCalledWith({
+        user_id: sunriseAdmin.user_id,
+        clinic_id: sunrise.id,
+      });
+      expect(userSave).not.toHaveBeenCalled();
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(adminRows.map((row) => row.user_id)).toEqual([
+        sunriseAdminLater.user_id,
+        closedAdmin.user_id,
+      ]);
+      expect(
+        adminRows.find((row) => row.user_id === sunriseAdminLater.user_id)?.user
+          .email,
+      ).toBe(sunriseAdminLater.user.email);
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}/admins?page=1&limit=10`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listedAdmin(sunriseAdminLater)],
+            meta: { total: 1, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${closed.id}/admins?page=1&limit=10`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listedAdmin(closedAdmin)],
+            meta: { total: 1, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+    });
+
+    it.each([
+      ['en', 'Clinic administrator assignment not found.'],
+      ['vi', 'Không tìm thấy phân công quản trị viên phòng khám.'],
+    ])(
+      'returns 404 in %s when the assignment pair is missing and does not delete',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${sunrise.id}/admins/${unknownUserId}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(clinicAdminDelete).not.toHaveBeenCalled();
+        expect(adminRows).toHaveLength(3);
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when the clinic is missing and does not delete',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete(
+            `/api/clinics/${unknownClinicId}/admins/${sunriseAdmin.user_id}`,
+          )
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(clinicAdminDelete).not.toHaveBeenCalled();
+        expect(adminFindOne).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s for a soft-deleted clinic and does not delete',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${deleted.id}/admins/${sunriseAdmin.user_id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(clinicAdminDelete).not.toHaveBeenCalled();
+        expect(adminRows).toHaveLength(3);
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        '/api/clinics/not-a-uuid/admins/' + sunriseAdmin.user_id,
+        'The clinic ID is invalid.',
+      ],
+      [
+        'vi',
+        '/api/clinics/not-a-uuid/admins/' + sunriseAdmin.user_id,
+        'ID phòng khám không hợp lệ.',
+      ],
+      [
+        'en',
+        `/api/clinics/${sunrise.id}/admins/not-a-uuid`,
+        'The user ID is invalid.',
+      ],
+      [
+        'vi',
+        `/api/clinics/${sunrise.id}/admins/not-a-uuid`,
+        'ID người dùng không hợp lệ.',
+      ],
+    ])(
+      'rejects a non-UUID id in %s before deleting (%s)',
+      async (language, path, message) => {
+        await request(app.getHttpServer())
+          .delete(path)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(clinicAdminDelete).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('rejects a missing token in %s', async (language, message) => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}/admins/${sunriseAdmin.user_id}`)
+        .set('Accept-Language', language)
+        .expect(401, {
+          statusCode: 401,
+          message,
+          error: 'Unauthorized',
+        });
+
+      expect(clinicAdminDelete).not.toHaveBeenCalled();
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.CUSTOMER,
+        'en',
+        'Only accounts with the ADMIN role can remove a clinic administrator.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được gỡ quản trị viên phòng khám.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'en',
+        'Only accounts with the ADMIN role can remove a clinic administrator.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được gỡ quản trị viên phòng khám.',
+      ],
+    ])(
+      'rejects %s in %s and does not delete',
+      async (role, language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${sunrise.id}/admins/${sunriseAdmin.user_id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(clinicAdminDelete).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(adminRows).toHaveLength(3);
+      },
+    );
+
+    it('documents ADMIN remove assignment with 200, 400, 401, 403, and 404', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation =
+        document.paths['/api/clinics/{clinicId}/admins/{userId}']?.delete;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation).toMatchObject({
+        summary: 'Gỡ quản trị viên phòng khám',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'clinicId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+          expect.objectContaining({
+            in: 'path',
+            name: 'userId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': {
+            description: 'Phân công quản trị viên phòng khám đã được gỡ.',
+          },
+          '400': {
+            description: 'ID phòng khám hoặc ID người dùng không hợp lệ.',
+          },
+          '401': {
+            description:
+              'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+          },
+          '403': {
+            description:
+              'Chỉ tài khoản có vai trò ADMIN được gỡ quản trị viên phòng khám.',
+          },
+          '404': {
+            description:
+              'Không tìm thấy phòng khám hoặc phân công quản trị viên.',
           },
         },
       });

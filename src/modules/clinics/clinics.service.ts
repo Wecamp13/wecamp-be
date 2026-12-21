@@ -479,6 +479,38 @@ export class ClinicsService {
     }
   }
 
+  async removeAdmin(clinicId: string, userId: string): Promise<null> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    const assignment = await this.clinicAdmins.findOne({
+      where: { user_id: userId, clinic_id: clinicId },
+    });
+
+    if (!assignment) {
+      throw new NotFoundException(
+        this.i18n.t('errors.clinics.assignment_not_found'),
+      );
+    }
+
+    // Only this clinic_admins row is removed. The user account and the
+    // CLINIC_ADMIN role stay in place, including when this was the last
+    // assignment for that user.
+    await this.clinicAdmins.delete({
+      user_id: userId,
+      clinic_id: clinicId,
+    });
+
+    return null;
+  }
+
   async register(userId: string, dto: ClinicRegisterDto) {
     // Transaction:
     // 1. validate customer and check existing clinic assignment

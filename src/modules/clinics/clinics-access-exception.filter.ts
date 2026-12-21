@@ -80,12 +80,16 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
   // DELETE names the delete action so a 403 does not reuse the create message.
   // GET /:clinicId/admins names the list action so a 403 does not reuse create.
   // POST /:clinicId/admins names the assign action so a 403 does not reuse create.
+  // DELETE /:clinicId/admins/:userId names the remove action so a 403 does not
+  // reuse the clinic delete message.
   private forbiddenKey(host: ArgumentsHost): string {
     const request = host.switchToHttp().getRequest<Request>();
     const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
 
     if (request.method === 'DELETE') {
-      return 'errors.clinics.forbidden_delete';
+      return path.includes('/admins/')
+        ? 'errors.clinics.forbidden_remove_admin'
+        : 'errors.clinics.forbidden_delete';
     }
 
     if (request.method === 'GET') {
