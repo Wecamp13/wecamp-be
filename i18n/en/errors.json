@@ -43,6 +43,7 @@
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the ADMIN role can create a clinic.",
     "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
+    "update_scope_forbidden": "You can only update a clinic assigned to you.",
     "forbidden_status": "Only accounts with the ADMIN role can change a clinic's status.",
     "forbidden_delete": "Only accounts with the ADMIN role can delete a clinic.",
     "forbidden_admins": "Only accounts with the ADMIN role can list clinic administrators.",

@@ -43,6 +43,7 @@
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.",
     "forbidden_update": "Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.",
+    "update_scope_forbidden": "Bạn chỉ được cập nhật phòng khám đã được phân công cho bạn.",
     "forbidden_status": "Chỉ tài khoản có vai trò ADMIN được đổi trạng thái phòng khám.",
     "forbidden_delete": "Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.",
     "forbidden_admins": "Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.",
