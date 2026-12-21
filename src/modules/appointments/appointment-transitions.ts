@@ -28,6 +28,10 @@ export const ALLOWED_TRANSITIONS: TransitionTable = {
   },
 };
 
+// Roles that review appointment requests: they approve or reject a PENDING one.
+// The approve and reject endpoints use it for @Roles and for the scope lookup.
+export const REVIEWER_ROLES = [RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN] as const;
+
 export function allowedRolesFor(
   from: AppointmentStatusEnum,
   to: AppointmentStatusEnum,

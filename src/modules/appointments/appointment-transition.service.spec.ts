@@ -13,6 +13,7 @@ import {
   APPOINTMENT_INVALID_TRANSITION,
   AppointmentTransitionService,
 } from './appointment-transition.service.js';
+import { allowedRolesFor, REVIEWER_ROLES } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
 import { AppointmentStatusEnum as S } from './enums/appointment-status.enum.js';
@@ -166,6 +167,15 @@ describe('AppointmentTransitionService', () => {
       },
     );
   });
+
+  it.each([S.CONFIRMED, S.REJECTED])(
+    'lets exactly the reviewer roles move PENDING -> %s',
+    (to) => {
+      expect([...allowedRolesFor(S.PENDING, to)].sort()).toEqual(
+        [...REVIEWER_ROLES].sort(),
+      );
+    },
+  );
 
   describe('ownership', () => {
     const stranger = { sub: 'customer-other', roles: [RoleEnum.CUSTOMER] };

@@ -115,6 +115,7 @@
     "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment.",
     "list_forbidden": "Your account does not have a role that can view appointments.",
     "view_forbidden": "Your account does not have a role that can view this appointment.",
-    "invalid_id": "The appointment ID is invalid."
+    "invalid_id": "The appointment ID is invalid.",
+    "approve_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can approve an appointment."
   }
 }
