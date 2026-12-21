@@ -17,18 +17,23 @@ import type { UpdateClinicDto } from './dto/update-clinic.dto.js';
 import type { UpdateClinicStatusDto } from './dto/update-clinic-status.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
+import type { ClinicAdminListItemDto } from './dto/clinic-admin-list-item.dto.js';
+import type { ClinicAdminsQueryDto } from './dto/clinic-admins-query.dto.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
 
 const CLINIC_SORT_FIELDS = ['name', 'city', 'created_at'];
+const CLINIC_ADMIN_SORT_FIELDS = ['joined_at'];
 
 @Injectable()
 export class ClinicsService {
   constructor(
     @InjectRepository(ClinicEntity)
     private readonly clinics: Repository<ClinicEntity>,
+    @InjectRepository(ClinicAdminEntity)
+    private readonly clinicAdmins: Repository<ClinicAdminEntity>,
     private readonly i18n: I18nService,
   ) {}
 
@@ -295,6 +300,73 @@ export class ClinicsService {
     return this.toListItem(clinic);
   }
 
+  async findAdmins(
+    clinicId: string,
+    query: ClinicAdminsQueryDto,
+  ): Promise<PaginationResult<ClinicAdminListItemDto>> {
+    const page = Number(query.page);
+    const limit = Number(query.limit);
+    const sortBy = query.sort_by || 'joined_at';
+    const sortOrder = (query.sort_order || 'DESC').toUpperCase();
+
+    if (!CLINIC_ADMIN_SORT_FIELDS.includes(sortBy)) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_sort_field'),
+      );
+    }
+
+    if (sortOrder !== 'ASC' && sortOrder !== 'DESC') {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_sort_order'),
+      );
+    }
+
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    const qb = this.clinicAdmins
+      .createQueryBuilder('clinic_admin')
+      .innerJoinAndSelect('clinic_admin.user', 'user')
+      .andWhere('clinic_admin.clinic_id = :clinicId', { clinicId })
+      .andWhere('user.deleted_at IS NULL')
+      .orderBy(`clinic_admin.${sortBy}`, sortOrder);
+
+    if (limit === -1) {
+      const items = await qb.getMany();
+
+      return {
+        items: items.map((assignment) => this.toAdminListItem(assignment)),
+        meta: {
+          total: items.length,
+          page: 1,
+          limit,
+          total_pages: 1,
+        },
+      };
+    }
+
+    qb.skip((page - 1) * limit).take(limit);
+
+    const [items, total] = await qb.getManyAndCount();
+
+    return {
+      items: items.map((assignment) => this.toAdminListItem(assignment)),
+      meta: {
+        total,
+        page,
+        limit,
+        total_pages: Math.ceil(total / limit),
+      },
+    };
+  }
+
   async register(userId: string, dto: ClinicRegisterDto) {
     // Transaction:
     // 1. validate customer and check existing clinic assignment
@@ -494,6 +566,20 @@ export class ClinicsService {
       is_active: clinic.is_active,
       created_at: new Date(clinic.created_at).toISOString(),
       updated_at: new Date(clinic.updated_at).toISOString(),
+    };
+  }
+
+  private toAdminListItem(
+    assignment: ClinicAdminEntity,
+  ): ClinicAdminListItemDto {
+    return {
+      user_id: assignment.user_id,
+      clinic_id: assignment.clinic_id,
+      joined_at: new Date(assignment.joined_at).toISOString(),
+      email: assignment.user.email,
+      full_name: assignment.user.full_name,
+      phone: assignment.user.phone ?? null,
+      avatar_url: assignment.user.avatar_url ?? null,
     };
   }
 }

@@ -42,11 +42,16 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
   // POST create keeps forbidden. PATCH profile update keeps forbidden_update.
   // PATCH /:id/status names the status action so a 403 does not reuse either.
   // DELETE names the delete action so a 403 does not reuse the create message.
+  // GET /:clinicId/admins names the list action so a 403 does not reuse create.
   private forbiddenKey(host: ArgumentsHost): string {
     const request = host.switchToHttp().getRequest<Request>();
 
     if (request.method === 'DELETE') {
       return 'errors.clinics.forbidden_delete';
+    }
+
+    if (request.method === 'GET') {
+      return 'errors.clinics.forbidden_admins';
     }
 
     if (request.method !== 'PATCH') {
