@@ -49,41 +49,51 @@ import {
   CreateAppointmentDto,
 } from './dto/create-appointment.dto.js';
 import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
+import { RejectAppointmentDto } from './dto/reject-appointment.dto.js';
 import { ParseAppointmentIdPipe } from './parse-appointment-id.pipe.js';
 
-const createBodyPipe = new ValidationPipe({
-  expectedType: CreateAppointmentDto,
-  transform: true,
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  exceptionFactory: (errors) => {
-    for (const error of errors) {
-      if (error.constraints?.whitelistValidation) {
-        error.constraints.whitelistValidation =
-          'validation.appointments.unexpected_field';
+// Validates one DTO with localized messages; a field or query parameter the
+// DTO does not declare is refused with the given message key.
+function localizedPipe(
+  expectedType: new () => object,
+  unexpectedKey: string,
+  options: { stopAtFirstError?: boolean } = {},
+) {
+  return new ValidationPipe({
+    expectedType,
+    transform: true,
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    ...options,
+    exceptionFactory: (errors) => {
+      for (const error of errors) {
+        if (error.constraints?.whitelistValidation) {
+          error.constraints.whitelistValidation = unexpectedKey;
+        }
       }
-    }
-    return i18nValidationErrorFactory(errors);
-  },
-});
+      return i18nValidationErrorFactory(errors);
+    },
+  });
+}
 
-const listQueryPipe = new ValidationPipe({
-  expectedType: QueryAppointmentDto,
-  transform: true,
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  // One message per parameter: page=abc would otherwise fail IsInt, Min and Max at once.
-  stopAtFirstError: true,
-  exceptionFactory: (errors) => {
-    for (const error of errors) {
-      if (error.constraints?.whitelistValidation) {
-        error.constraints.whitelistValidation =
-          'validation.appointments.unexpected_query';
-      }
-    }
-    return i18nValidationErrorFactory(errors);
-  },
-});
+const createBodyPipe = localizedPipe(
+  CreateAppointmentDto,
+  'validation.appointments.unexpected_field',
+);
+
+// One message per parameter: page=abc would otherwise fail IsInt, Min and Max at once.
+const listQueryPipe = localizedPipe(
+  QueryAppointmentDto,
+  'validation.appointments.unexpected_query',
+  { stopAtFirstError: true },
+);
+
+// One message for the reason: a missing one would otherwise fail IsString and Length.
+const rejectBodyPipe = localizedPipe(
+  RejectAppointmentDto,
+  'validation.appointments.unexpected_field',
+  { stopAtFirstError: true },
+);
 
 @ApiTags('Appointments')
 @ApiBearerAuth()
@@ -257,5 +267,61 @@ export class AppointmentsController {
     @Param('id', ParseAppointmentIdPipe) id: string,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.approve(id, request.user);
+  }
+
+  @Post(':id/reject')
+  @HttpCode(HttpStatus.OK)
+  @Roles(...REVIEWER_ROLES)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary:
+      'Từ chối yêu cầu đặt lịch đang chờ, kèm lý do (PENDING -> REJECTED)',
+    description:
+      'Bắt buộc gửi lý do, từ 1 đến 500 ký tự sau khi bỏ khoảng trắng ở hai đầu. CLINIC_ADMIN chỉ từ chối được lịch hẹn của phòng khám được gán cho mình, ADMIN từ chối được tất cả. Người từ chối và thời điểm được ghi vào reviewed_by và reviewed_at; lý do được lưu vào rejection_reason và vào dòng lịch sử trạng thái. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiBody({
+    type: RejectAppointmentDto,
+    examples: {
+      standard: {
+        summary: 'Từ chối vì kín lịch',
+        value: { reason: 'Phòng khám đã kín lịch vào ngày này.' },
+      },
+    },
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Từ chối thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({
+    description:
+      'ID lịch hẹn không phải UUID, thiếu lý do, lý do rỗng hoặc dài quá 500 ký tự, hoặc có trường thừa.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ ADMIN hoặc CLINIC_ADMIN được từ chối lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi phòng khám của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không còn ở trạng thái PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành).',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.reject_forbidden',
+    ),
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  reject(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(rejectBodyPipe) dto: Readonly<RejectAppointmentDto>,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.reject(id, request.user, dto.reason);
   }
 }

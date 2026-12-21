@@ -1603,6 +1603,367 @@ describe('Appointments API', () => {
     });
   });
 
+  describe('POST /api/appointments/:id/reject', () => {
+    const PENDING_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_CLINIC_PENDING_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const REASON = 'The clinic is fully booked that day.';
+
+    beforeEach(() => {
+      stored = [
+        appointment(PENDING_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: '2026-12-22',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(OTHER_CLINIC_PENDING_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const reject = (
+      id: string,
+      // null sends no body at all.
+      body: object | null = { reason: REASON },
+      {
+        sub = CLINIC_ADMIN_ID,
+        role = RoleEnum.CLINIC_ADMIN as string | string[],
+        language = 'en',
+      } = {},
+    ) => {
+      const req = request(app.getHttpServer())
+        .post(`/api/appointments/${id}/reject`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+      return body === null ? req : req.send(body);
+    };
+
+    const row = (id: string) => stored.find((a) => a.id === id)!;
+
+    const expectUnchanged = (id: string) => {
+      expect(row(id).status).toBe(AppointmentStatusEnum.PENDING);
+      expect(row(id).rejection_reason).toBeUndefined();
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    };
+
+    it('rejects a pending appointment of the clinic admin’s clinic with the trimmed reason', async () => {
+      const before = Date.now();
+      const response = await reject(PENDING_ID, {
+        reason: `  ${REASON}  `,
+      }).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toMatchObject({
+        id: PENDING_ID,
+        status: 'REJECTED',
+        rejection_reason: REASON,
+        cancellation_reason: null,
+        reviewed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        clinic: { id: CLINIC_ID, name: 'Sunrise Pet Clinic' },
+        requested_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+      });
+      const reviewedAt = Date.parse(response.body.data.reviewed_at as string);
+      expect(reviewedAt).toBeGreaterThanOrEqual(before);
+      expect(reviewedAt).toBeLessThanOrEqual(Date.now());
+      expect(row(OTHER_CLINIC_PENDING_ID).status).toBe(
+        AppointmentStatusEnum.PENDING,
+      );
+    });
+
+    it('stores the reason on the appointment and on its status history row', async () => {
+      await reject(PENDING_ID, { reason: `\n${REASON}\t` }).expect(200);
+
+      expect(row(PENDING_ID)).toMatchObject({
+        status: AppointmentStatusEnum.REJECTED,
+        rejection_reason: REASON,
+        reviewed_by: CLINIC_ADMIN_ID,
+      });
+      expect(histories).toEqual([
+        {
+          appointment_id: PENDING_ID,
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.PENDING,
+          new_status: AppointmentStatusEnum.REJECTED,
+          reason: REASON,
+        },
+      ]);
+      expect(afterCommit).toHaveBeenCalledTimes(1);
+      expect(afterCommit).toHaveBeenCalledWith({
+        appointmentId: PENDING_ID,
+        fromStatus: AppointmentStatusEnum.PENDING,
+        toStatus: AppointmentStatusEnum.REJECTED,
+        changedBy: CLINIC_ADMIN_ID,
+        reason: REASON,
+      });
+    });
+
+    it('lets an admin reject an appointment of any clinic', async () => {
+      const response = await reject(
+        OTHER_CLINIC_PENDING_ID,
+        { reason: REASON },
+        {
+          sub: ADMIN_ID,
+          role: RoleEnum.ADMIN,
+        },
+      ).expect(200);
+      expect(response.body.data).toMatchObject({
+        status: 'REJECTED',
+        reviewed_by: { id: ADMIN_ID },
+      });
+    });
+
+    it.each([
+      ['a reason of one character', 'x'],
+      ['a reason of exactly 500 characters', 'x'.repeat(500)],
+      ['500 characters with surrounding spaces', ` ${'x'.repeat(500)} `],
+    ])('accepts %s', async (_case, reason) => {
+      const response = await reject(PENDING_ID, { reason }).expect(200);
+      expect(response.body.data.rejection_reason).toBe(reason.trim());
+    });
+
+    it.each([
+      ['no body', null],
+      ['an empty body', {}],
+      ['an empty reason', { reason: '' }],
+      ['a reason of only whitespace', { reason: ' \t\n ' }],
+      ['a reason of 501 characters', { reason: 'x'.repeat(501) }],
+      ['a null reason', { reason: null }],
+      ['a reason that is not text', { reason: 123 }],
+    ])('returns 400 for %s and changes nothing', async (_case, body) => {
+      const response = await reject(PENDING_ID, body).expect(400);
+      expect(response.body.message).toEqual([
+        'Enter a rejection reason of 1 to 500 characters.',
+      ]);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(PENDING_ID);
+    });
+
+    it.each([
+      ['an appointment of another clinic', OTHER_CLINIC_PENDING_ID],
+      ['an appointment that does not exist', MISSING_ID],
+    ])(
+      'checks the reason before the scope, so %s also gets the 400',
+      async (_case, id) => {
+        const response = await reject(id, { reason: '   ' }).expect(400);
+        expect(response.body.message).toEqual([
+          'Enter a rejection reason of 1 to 500 characters.',
+        ]);
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns the reason error in Vietnamese', async () => {
+      const response = await reject(
+        PENDING_ID,
+        { reason: '   ' },
+        { language: 'vi' },
+      ).expect(400);
+      expect(response.body.message).toEqual([
+        'Vui lòng nhập lý do từ chối, từ 1 đến 500 ký tự.',
+      ]);
+    });
+
+    it('refuses fields other than the reason', async () => {
+      const response = await reject(PENDING_ID, {
+        reason: REASON,
+        status: AppointmentStatusEnum.CANCELLED,
+      }).expect(400);
+      expect(response.body.message).toEqual(['Field status is not allowed.']);
+      expectUnchanged(PENDING_ID);
+    });
+
+    it('answers a clinic admin of another clinic exactly as if the appointment did not exist', async () => {
+      const outOfScope = await reject(OTHER_CLINIC_PENDING_ID).expect(404);
+      const missing = await reject(MISSING_ID).expect(404);
+
+      expect(outOfScope.body.message).toBe('Appointment not found.');
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(OTHER_CLINIC_PENDING_ID);
+    });
+
+    it('returns 404 to a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await reject(PENDING_ID).expect(404);
+      expectUnchanged(PENDING_ID);
+    });
+
+    it('does not let a clinic admin who is also a customer reject their own booking at another clinic', async () => {
+      await reject(
+        OTHER_CLINIC_PENDING_ID,
+        { reason: REASON },
+        {
+          sub: OTHER_CUSTOMER_ID,
+          role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+        },
+      ).expect(404);
+      expectUnchanged(OTHER_CLINIC_PENDING_ID);
+    });
+
+    it.each([
+      AppointmentStatusEnum.CONFIRMED,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 for an appointment that is already %s and changes nothing',
+      async (status) => {
+        stored[0].status = status;
+        const response = await reject(PENDING_ID).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          error: 'APPOINTMENT_INVALID_TRANSITION',
+        });
+        expect(row(PENDING_ID).status).toBe(status);
+        expect(row(PENDING_ID).rejection_reason).toBeUndefined();
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rolls the status and reason back when the history row cannot be written', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      manager.insert.mockRejectedValueOnce(new Error('history insert failed'));
+
+      await reject(PENDING_ID).expect(500);
+      expect(row(PENDING_ID).reviewed_by).toBeUndefined();
+      expectUnchanged(PENDING_ID);
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await reject(
+        MISSING_ID,
+        { reason: REASON },
+        { sub: ADMIN_ID, role: RoleEnum.ADMIN, language: 'vi' },
+      ).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it('returns the 409 message in Vietnamese', async () => {
+      stored[0].status = AppointmentStatusEnum.CONFIRMED;
+      const response = await reject(
+        PENDING_ID,
+        { reason: REASON },
+        { language: 'vi' },
+      ).expect(409);
+      expect(response.body.message).toBe(
+        'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
+      );
+    });
+
+    it('returns 409 when another request changed the status after it was read', async () => {
+      // The transaction reads PENDING, but a concurrent approve has already committed.
+      manager.findOne.mockImplementationOnce(() => {
+        const current = { ...stored[0] };
+        stored[0].status = AppointmentStatusEnum.CONFIRMED;
+        return Promise.resolve(current);
+      });
+
+      const response = await reject(PENDING_ID).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expect(row(PENDING_ID).status).toBe(AppointmentStatusEnum.CONFIRMED);
+      expect(row(PENDING_ID).rejection_reason).toBeUndefined();
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('lets only one of a concurrent approve and reject succeed', async () => {
+      const [approved, rejected] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/appointments/${PENDING_ID}/approve`)
+          .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          }),
+        reject(PENDING_ID),
+      ]);
+
+      expect([approved.status, rejected.status].sort((a, b) => a - b)).toEqual([
+        200, 409,
+      ]);
+      const winner = approved.status === 200 ? 'CONFIRMED' : 'REJECTED';
+      expect(row(PENDING_ID).status).toBe(winner);
+      expect(row(PENDING_ID).rejection_reason).toBe(
+        winner === 'REJECTED' ? REASON : undefined,
+      );
+      expect(histories).toHaveLength(1);
+      expect(afterCommit).toHaveBeenCalledOnce();
+    });
+
+    it('still returns 200 when the afterCommit hook fails', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      afterCommit.mockRejectedValueOnce(new Error('notification down'));
+
+      const response = await reject(PENDING_ID).expect(200);
+      expect(response.body.data).toMatchObject({
+        status: 'REJECTED',
+        rejection_reason: REASON,
+      });
+      expect(histories).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'en',
+        'Only accounts with the ADMIN or CLINIC_ADMIN role can reject an appointment.',
+      ],
+      [
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được từ chối lịch hẹn.',
+      ],
+    ])(
+      'returns 403 to the customer who booked it, in %s',
+      async (language, message) => {
+        const response = await reject(
+          PENDING_ID,
+          { reason: REASON },
+          { sub: CUSTOMER_ID, role: RoleEnum.CUSTOMER, language },
+        ).expect(403);
+
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expectUnchanged(PENDING_ID);
+      },
+    );
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await reject(
+        'not-a-uuid',
+        { reason: REASON },
+        { language },
+      ).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .post(`/api/appointments/${PENDING_ID}/reject`)
+        .set('Accept-Language', language)
+        .send({ reason: REASON })
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expectUnchanged(PENDING_ID);
+    });
+  });
+
   describe('applyAppointmentScope', () => {
     it('matches nothing for a viewer with no appointment role', () => {
       const qb = createQueryBuilder('appointment');

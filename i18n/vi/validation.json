@@ -39,6 +39,7 @@
     "status": "Trạng thái phải là một trong các giá trị {values}.",
     "from_date": "Nhập ngày bắt đầu hợp lệ theo định dạng YYYY-MM-DD.",
     "to_date": "Nhập ngày kết thúc hợp lệ theo định dạng YYYY-MM-DD.",
-    "date_range": "Ngày kết thúc không được trước ngày bắt đầu."
+    "date_range": "Ngày kết thúc không được trước ngày bắt đầu.",
+    "reason": "Vui lòng nhập lý do từ chối, từ 1 đến {max} ký tự."
   }
 }
