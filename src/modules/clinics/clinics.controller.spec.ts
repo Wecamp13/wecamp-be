@@ -20,6 +20,8 @@ import { ClinicsController } from './clinics.controller.js';
 import { ClinicsService } from './clinics.service.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
+import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
 
 describe('Clinics API', () => {
   const secret = 'clinics-endpoint-test-secret';
@@ -159,10 +161,25 @@ describe('Clinics API', () => {
   );
   const adminFind = vi.fn();
   const userFind = vi.fn();
+  const softDelete = vi.fn(async (id: string) => {
+    const row = rows.find((item) => item.id === id && item.deleted_at == null);
+    if (!row) {
+      return { affected: 0, raw: [], generatedMaps: [] };
+    }
+    row.deleted_at = new Date();
+    return { affected: 1, raw: [], generatedMaps: [] };
+  });
+  const clinicServiceDelete = vi.fn();
+  const clinicServiceSoftDelete = vi.fn();
+  const appointmentDelete = vi.fn();
+  const appointmentSoftDelete = vi.fn();
+  const clinicAdminDelete = vi.fn();
+  const clinicAdminSoftDelete = vi.fn();
   const clinicRepository = {
     createQueryBuilder,
     create,
     save,
+    softDelete,
     manager: { transaction: vi.fn() },
   };
   const transactionManager = {
@@ -225,6 +242,27 @@ describe('Clinics API', () => {
           useValue: clinicRepository,
         },
         {
+          provide: getRepositoryToken(ClinicServiceEntity),
+          useValue: {
+            delete: clinicServiceDelete,
+            softDelete: clinicServiceSoftDelete,
+          },
+        },
+        {
+          provide: getRepositoryToken(AppointmentEntity),
+          useValue: {
+            delete: appointmentDelete,
+            softDelete: appointmentSoftDelete,
+          },
+        },
+        {
+          provide: getRepositoryToken(ClinicAdminEntity),
+          useValue: {
+            delete: clinicAdminDelete,
+            softDelete: clinicAdminSoftDelete,
+          },
+        },
+        {
           provide: 'REDIS_CLIENT',
           useValue: { get: redisGet },
         },
@@ -248,6 +286,13 @@ describe('Clinics API', () => {
     createQueryBuilder.mockClear();
     create.mockClear();
     save.mockClear();
+    softDelete.mockClear();
+    clinicServiceDelete.mockClear();
+    clinicServiceSoftDelete.mockClear();
+    appointmentDelete.mockClear();
+    appointmentSoftDelete.mockClear();
+    clinicAdminDelete.mockClear();
+    clinicAdminSoftDelete.mockClear();
     adminCreate.mockClear();
     adminSave.mockClear();
     adminFind.mockReset();
@@ -258,6 +303,10 @@ describe('Clinics API', () => {
     userFind.mockResolvedValue([]);
     redisGet.mockReset();
     redisGet.mockResolvedValue(null);
+    sunrise.deleted_at = undefined;
+    riverside.deleted_at = undefined;
+    closed.deleted_at = undefined;
+    deleted.deleted_at = new Date('2024-04-01T00:00:00.000Z');
   });
 
   afterAll(async () => {
@@ -2007,7 +2056,223 @@ describe('Clinics API', () => {
     });
   });
 
+  describe('DELETE /api/clinics/:id', () => {
+    const unknownId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const notFound = (message: string) => ({
+      statusCode: 404,
+      message,
+      error: 'Not Found',
+    });
+    const relatedDeletes = () => {
+      expect(clinicServiceDelete).not.toHaveBeenCalled();
+      expect(clinicServiceSoftDelete).not.toHaveBeenCalled();
+      expect(appointmentDelete).not.toHaveBeenCalled();
+      expect(appointmentSoftDelete).not.toHaveBeenCalled();
+      expect(clinicAdminDelete).not.toHaveBeenCalled();
+      expect(clinicAdminSoftDelete).not.toHaveBeenCalled();
+      expect(adminSave).not.toHaveBeenCalled();
+      expect(clinicRepository.manager.transaction).not.toHaveBeenCalled();
+    };
 
+    it('lets ADMIN soft-delete a clinic and returns 200 with data null', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, { code: 200, message: 'Success', data: null });
+
+      expect(softDelete).toHaveBeenCalledOnce();
+      expect(softDelete).toHaveBeenCalledWith(sunrise.id);
+      expect(save).not.toHaveBeenCalled();
+      relatedDeletes();
+    });
+
+    it('hides a deleted clinic from GET list and GET detail', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, { code: 200, message: 'Success', data: null });
+
+      await request(app.getHttpServer())
+        .get('/api/clinics?page=1&limit=10')
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listed(closed), listed(riverside)],
+            meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+
+      await request(app.getHttpServer())
+        .get(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(404, notFound('Clinic not found.'));
+    });
+
+    it('returns 404 when the same clinic is deleted a second time', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(200, { code: 200, message: 'Success', data: null });
+
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .expect(404, notFound('Clinic not found.'));
+
+      expect(softDelete).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['en', 'The clinic ID is invalid.'],
+      ['vi', 'ID phòng khám không hợp lệ.'],
+    ])(
+      'rejects a non-UUID id in %s before deleting',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete('/api/clinics/not-a-uuid')
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(400, {
+            statusCode: 400,
+            message,
+            error: 'Bad Request',
+          });
+
+        expect(softDelete).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when the clinic is missing',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${unknownId}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(softDelete).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s for a soft-deleted clinic and does not delete again',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${deleted.id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .expect(404, notFound(message));
+
+        expect(softDelete).not.toHaveBeenCalled();
+        expect(queries.at(-1)?.withDeleted).toBe(false);
+        expect(queries.at(-1)?.wheres).toEqual([
+          { sql: 'clinic.id = :id', params: { id: deleted.id } },
+          { sql: 'clinic.deleted_at IS NULL' },
+        ]);
+      },
+    );
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('rejects a missing token in %s', async (language, message) => {
+      await request(app.getHttpServer())
+        .delete(`/api/clinics/${sunrise.id}`)
+        .set('Accept-Language', language)
+        .expect(401, {
+          statusCode: 401,
+          message,
+          error: 'Unauthorized',
+        });
+
+      expect(softDelete).not.toHaveBeenCalled();
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.CUSTOMER,
+        'en',
+        'Only accounts with the ADMIN role can delete a clinic.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'en',
+        'Only accounts with the ADMIN role can delete a clinic.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.',
+      ],
+    ])(
+      'rejects %s in %s and does not delete',
+      async (role, language, message) => {
+        await request(app.getHttpServer())
+          .delete(`/api/clinics/${sunrise.id}`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(softDelete).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        relatedDeletes();
+      },
+    );
+
+    it('documents ADMIN delete with 200, 400, 401, 403, and 404', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics/{id}']?.delete;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation).toMatchObject({
+        summary: 'Xóa mềm phòng khám',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'id',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '200': { description: 'Phòng khám đã được xóa.' },
+          '400': { description: 'ID phòng khám không hợp lệ.' },
+          '401': {
+            description:
+              'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+          },
+          '403': {
+            description: 'Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.',
+          },
+          '404': { description: 'Không tìm thấy phòng khám.' },
+        },
+      });
+    });
+  });
 });
 
 function clinic(values: {
