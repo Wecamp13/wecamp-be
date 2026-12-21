@@ -32,6 +32,14 @@ export const ALLOWED_TRANSITIONS: TransitionTable = {
 // The approve and reject endpoints use it for @Roles and for the scope lookup.
 export const REVIEWER_ROLES = [RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN] as const;
 
+// Roles that may cancel an appointment from at least one status. The cancel endpoint
+// uses it for @Roles and for the scope lookup; the matrix decides per status.
+export const CANCELLER_ROLES = [
+  RoleEnum.CUSTOMER,
+  RoleEnum.CLINIC_ADMIN,
+  RoleEnum.ADMIN,
+] as const;
+
 export function allowedRolesFor(
   from: AppointmentStatusEnum,
   to: AppointmentStatusEnum,
