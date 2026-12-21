@@ -51,6 +51,7 @@ import { ClinicAdminListResponseDto } from './dto/clinic-admin-list-item.dto.js'
 import { AssignClinicAdminDto } from './dto/assign-clinic-admin.dto.js';
 import { ClinicAdminAssignmentResponseDto } from './dto/clinic-admin-assignment-response.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
+import { ParseUserIdPipe } from './parse-user-id.pipe.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 
 @ApiTags('Clinics')
@@ -167,6 +168,52 @@ export class ClinicsController {
     @Body() body: AssignClinicAdminDto,
   ): Promise<ClinicAdminListItemDto> {
     return this.clinicsService.assignAdmin(clinicId, body);
+  }
+
+  @Delete(':clinicId/admins/:userId')
+  @Roles(RoleEnum.ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Gỡ quản trị viên phòng khám',
+    description:
+      'Chỉ tài khoản ADMIN. Xóa đúng một dòng clinic_admins của phòng khám và người dùng. ' +
+      'Không xóa tài khoản người dùng và không gỡ vai trò CLINIC_ADMIN. ' +
+      'Phân công ở phòng khám khác giữ nguyên. ' +
+      'Phòng khám đã xóa hoặc không tồn tại, hoặc phân công không tồn tại, trả về 404.',
+  })
+  @ApiParam({ name: 'clinicId', schema: { type: 'string', format: 'uuid' } })
+  @ApiParam({ name: 'userId', schema: { type: 'string', format: 'uuid' } })
+  @ApiOkResponse({
+    description: 'Phân công quản trị viên phòng khám đã được gỡ.',
+    schema: {
+      type: 'object',
+      required: ['code', 'message', 'data'],
+      properties: {
+        code: { type: 'integer', example: 200 },
+        message: { type: 'string', example: 'Success' },
+        data: { type: 'object', nullable: true, example: null },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'ID phòng khám hoặc ID người dùng không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Chỉ tài khoản có vai trò ADMIN được gỡ quản trị viên phòng khám.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy phòng khám hoặc phân công quản trị viên.',
+  })
+  removeAdmin(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Param('userId', ParseUserIdPipe) userId: string,
+  ): Promise<null> {
+    return this.clinicsService.removeAdmin(clinicId, userId);
   }
 
   @Public()
