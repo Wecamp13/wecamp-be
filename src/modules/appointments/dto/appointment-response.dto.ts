@@ -97,6 +97,11 @@ export class CreatedAppointmentResponseDto extends OmitType(ApiResponseDto, [
   data!: AppointmentDto;
 }
 
+export class AppointmentResponseDto extends OmitType(ApiResponseDto, ['data']) {
+  @ApiProperty({ type: AppointmentDto })
+  data!: AppointmentDto;
+}
+
 class AppointmentListMetaDto {
   @ApiProperty({ example: 25 })
   total!: number;

@@ -84,7 +84,7 @@ describe('Appointments API', () => {
   }[];
   let stored: StoredAppointment[];
   let clinicAdmins: { user_id: string; clinic_id: string }[];
-  // WHERE conditions of the last list query, in the order the service added them.
+  // WHERE conditions of the last list or details query, in the order the service added them.
   let listConditions: string[];
   let histories: Record<string, unknown>[];
   // Lets a test make both concurrent requests pass the duplicate pre-check.
@@ -212,7 +212,9 @@ describe('Appointments API', () => {
       clinic: { id: clinic.id, name: clinic.name },
       clinic_service: service ? { id: service.id, name: service.name } : null,
       requester: { id: row.requested_by, full_name: 'Alice' },
-      reviewer: null,
+      reviewer: row.reviewed_by
+        ? { id: row.reviewed_by, full_name: 'Dr. Bob' }
+        : null,
     };
   };
 
@@ -220,7 +222,7 @@ describe('Appointments API', () => {
     Promise.resolve(withRelations(stored.find((a) => a.id === where.id)!)),
   );
 
-  // Runs the list query against the in-memory rows. Each WHERE string the service
+  // Runs the list and details queries against the in-memory rows. Each WHERE string the service
   // may add maps to a predicate; an unknown one fails the test instead of being ignored.
   const ASSIGNED_CLINICS = '(SELECT assigned_clinics)';
   const sortKey = (value: unknown) =>
@@ -258,6 +260,8 @@ describe('Appointments API', () => {
             );
         case '1 = 0':
           return () => false;
+        case `${alias}.id = :id`:
+          return (row) => row.id === params.id;
         case `${alias}.status = :status`:
           return (row) => row.status === params.status;
         case `${alias}.clinic_id = :clinicId`:
@@ -321,6 +325,10 @@ describe('Appointments API', () => {
         return qb;
       },
       getCount: () => Promise.resolve(matching().length),
+      getOne: () => {
+        const [row] = matching();
+        return Promise.resolve(row ? withRelations(row) : null);
+      },
       getMany: () => {
         const rows = matching().sort((a, b) => {
           for (const [field, direction] of order) {
@@ -371,6 +379,28 @@ describe('Appointments API', () => {
       .auth(tokenFor(sub, role), { type: 'bearer' })
       .set('Accept-Language', language)
       .send(body);
+
+  const appointment = (
+    id: string,
+    fields: {
+      pet_id: string;
+      clinic_id: string;
+      requested_by: string;
+      appointment_date: string;
+      status: AppointmentStatusEnum;
+      created_at: string;
+    },
+  ): StoredAppointment => ({
+    id,
+    clinic_service_id: fields.clinic_id === CLINIC_ID ? SERVICE_ID : null,
+    service_name_snapshot: 'General Check-up',
+    service_price_snapshot: '200000.00',
+    service_duration_snapshot: 30,
+    symptoms: null,
+    notes: null,
+    ...fields,
+    created_at: new Date(fields.created_at),
+  });
 
   beforeAll(async () => {
     vi.stubEnv('JWT_SECRET', secret);
@@ -731,28 +761,6 @@ describe('Appointments API', () => {
   });
 
   describe('GET /api/appointments', () => {
-    const appointment = (
-      id: string,
-      fields: {
-        pet_id: string;
-        clinic_id: string;
-        requested_by: string;
-        appointment_date: string;
-        status: AppointmentStatusEnum;
-        created_at: string;
-      },
-    ): StoredAppointment => ({
-      id,
-      clinic_service_id: fields.clinic_id === CLINIC_ID ? SERVICE_ID : null,
-      service_name_snapshot: 'General Check-up',
-      service_price_snapshot: '200000.00',
-      service_duration_snapshot: 30,
-      symptoms: null,
-      notes: null,
-      ...fields,
-      created_at: new Date(fields.created_at),
-    });
-
     beforeEach(() => {
       // Two customers with appointments at two clinics, one clinic admin per clinic.
       stored = [
@@ -1110,6 +1118,159 @@ describe('Appointments API', () => {
         const response = await list({}, { role: 'GUEST', language }).expect(
           403,
         );
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('GET /api/appointments/:id', () => {
+    const APPOINTMENT_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_APPOINTMENT_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+
+    beforeEach(() => {
+      stored = [
+        {
+          ...appointment(APPOINTMENT_ID, {
+            pet_id: PET_ID,
+            clinic_id: CLINIC_ID,
+            requested_by: CUSTOMER_ID,
+            appointment_date: '2026-12-20',
+            status: AppointmentStatusEnum.CONFIRMED,
+            created_at: '2026-12-18T08:00:00.000Z',
+          }),
+          symptoms: 'Scratching its ear.',
+          reviewed_by: CLINIC_ADMIN_ID,
+          reviewed_at: new Date('2026-12-18T09:30:00.000Z'),
+        },
+        appointment(OTHER_APPOINTMENT_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-21',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const details = (
+      id: string,
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .get(`/api/appointments/${id}`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    it('returns the standard appointment object with its related data', async () => {
+      const response = await details(APPOINTMENT_ID).expect(200);
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toEqual({
+        id: APPOINTMENT_ID,
+        status: 'CONFIRMED',
+        appointment_date: '2026-12-20',
+        symptoms: 'Scratching its ear.',
+        notes: null,
+        service_name_snapshot: 'General Check-up',
+        service_price_snapshot: 200000,
+        service_duration_snapshot: 30,
+        rejection_reason: null,
+        cancellation_reason: null,
+        reviewed_at: '2026-12-18T09:30:00.000Z',
+        created_at: '2026-12-18T08:00:00.000Z',
+        updated_at: '2026-12-18T08:00:00.000Z',
+        pet: { id: PET_ID, name: 'Milo', species: 'Dog' },
+        clinic: { id: CLINIC_ID, name: 'Sunrise Pet Clinic' },
+        clinic_service: { id: SERVICE_ID, name: 'General Check-up' },
+        requested_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+        reviewed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+      });
+    });
+
+    it.each([
+      ['the owner', CUSTOMER_ID, RoleEnum.CUSTOMER],
+      ['a clinic admin of the clinic', CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN],
+      ['an admin', ADMIN_ID, RoleEnum.ADMIN],
+    ])('shows the appointment to %s', async (_case, sub, role) => {
+      const response = await details(APPOINTMENT_ID, { sub, role }).expect(200);
+      expect(response.body.data.id).toBe(APPOINTMENT_ID);
+    });
+
+    it.each([
+      ['another customer', OTHER_CUSTOMER_ID, RoleEnum.CUSTOMER],
+      [
+        'a clinic admin of another clinic',
+        OTHER_CLINIC_ADMIN_ID,
+        RoleEnum.CLINIC_ADMIN,
+      ],
+    ])(
+      'answers %s exactly as if the appointment did not exist',
+      async (_case, sub, role) => {
+        const outOfScope = await details(APPOINTMENT_ID, { sub, role }).expect(
+          404,
+        );
+        const missing = await details(MISSING_ID, { sub, role }).expect(404);
+        expect(outOfScope.body.message).toBe('Appointment not found.');
+        expect(outOfScope.body).toEqual(missing.body);
+      },
+    );
+
+    it('hides the appointment from a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await details(APPOINTMENT_ID, {
+        sub: CLINIC_ADMIN_ID,
+        role: RoleEnum.CLINIC_ADMIN,
+      }).expect(404);
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await details(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await details('not-a-uuid', { language }).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .get(`/api/appointments/${APPOINTMENT_ID}`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+    });
+
+    it.each([
+      [
+        'en',
+        'Your account does not have a role that can view this appointment.',
+      ],
+      ['vi', 'Tài khoản của bạn không có vai trò được xem lịch hẹn này.'],
+    ])(
+      'returns 403 for an account without an appointment role in %s',
+      async (language, message) => {
+        const response = await details(APPOINTMENT_ID, {
+          role: 'GUEST',
+          language,
+        }).expect(403);
         expect(response.body).toMatchObject({ statusCode: 403, message });
         expect(createQueryBuilder).not.toHaveBeenCalled();
       },

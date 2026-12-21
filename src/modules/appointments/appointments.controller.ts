@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Param,
   Post,
   Query,
   Req,
@@ -18,6 +19,7 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -36,6 +38,7 @@ import {
   type AppointmentDto,
   type AppointmentListDto,
   AppointmentListResponseDto,
+  AppointmentResponseDto,
   CreatedAppointmentResponseDto,
 } from './dto/appointment-response.dto.js';
 import {
@@ -43,6 +46,7 @@ import {
   CreateAppointmentDto,
 } from './dto/create-appointment.dto.js';
 import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
+import { ParseAppointmentIdPipe } from './parse-appointment-id.pipe.js';
 
 const createBodyPipe = new ValidationPipe({
   expectedType: CreateAppointmentDto,
@@ -178,5 +182,37 @@ export class AppointmentsController {
     @Query(listQueryPipe) query: Readonly<QueryAppointmentDto>,
   ): Promise<AppointmentListDto> {
     return this.appointmentsService.findAll(request.user, query);
+  }
+
+  @Get(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Xem chi tiết một lịch hẹn',
+    description:
+      'CUSTOMER chỉ xem được lịch hẹn do mình đặt, CLINIC_ADMIN chỉ xem được lịch hẹn của phòng khám được gán cho mình, ADMIN xem được tất cả. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Chi tiết lịch hẹn.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Tài khoản không có vai trò được xem lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi được xem.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter('errors.appointments.view_forbidden'),
+  )
+  findOne(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.findOne(id, request.user);
   }
 }

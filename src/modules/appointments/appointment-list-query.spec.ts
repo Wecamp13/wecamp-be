@@ -17,15 +17,16 @@ import { AppointmentStatusHistoryEntity } from './entities/appointment-status-hi
 
 const USER_ID = '0c442ae0-e111-44aa-baa2-428aeb77409a';
 const CLINIC_ID = 'f3a8c1d2-6e47-4b91-9c05-8d2e7a4b6f10';
+const APPOINTMENT_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
 
-// The real SQL TypeORM builds for the list, from entity metadata alone: no
+// The real SQL TypeORM builds for the list and the details, from entity metadata alone: no
 // database connection. The endpoint tests run against an in-memory fake that
 // cannot see the clinic_admins subquery, the joins or the paging, so this file
 // pins those parts of the query.
-describe('Appointment list SQL', () => {
+describe('Appointment list and details SQL', () => {
   let service: AppointmentsService;
   let captured: {
-    kind: 'page' | 'count';
+    kind: 'page' | 'count' | 'one';
     sql: string;
     params: unknown[];
   }[];
@@ -62,7 +63,7 @@ describe('Appointment list SQL', () => {
     // getQueryAndParameters() gives the builder's SELECT; for the count query
     // TypeORM swaps the select list for COUNT(DISTINCT id) only when it runs.
     const capture = (
-      kind: 'page' | 'count',
+      kind: 'page' | 'count' | 'one',
       qb: SelectQueryBuilder<ObjectLiteral>,
     ) => {
       const [sql, params] = qb.getQueryAndParameters();
@@ -78,6 +79,12 @@ describe('Appointment list SQL', () => {
       function (this: SelectQueryBuilder<ObjectLiteral>) {
         capture('count', this);
         return Promise.resolve(0);
+      },
+    );
+    vi.spyOn(SelectQueryBuilder.prototype, 'getOne').mockImplementation(
+      function (this: SelectQueryBuilder<ObjectLiteral>) {
+        capture('one', this);
+        return Promise.resolve(new AppointmentEntity());
       },
     );
   });
@@ -233,5 +240,45 @@ describe('Appointment list SQL', () => {
       ),
     ).rejects.toThrow('Unsupported sort field');
     expect(captured).toEqual([]);
+  });
+
+  it.each([
+    [
+      'CUSTOMER',
+      [RoleEnum.CUSTOMER],
+      '("appointment"."requested_by" = $1) AND "appointment"."id" = $2',
+    ],
+    [
+      'CLINIC_ADMIN',
+      [RoleEnum.CLINIC_ADMIN],
+      `(${ASSIGNED_CLINICS}) AND "appointment"."id" = $2`,
+    ],
+    [
+      'CUSTOMER and CLINIC_ADMIN',
+      [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+      `("appointment"."requested_by" = $1 OR ${ASSIGNED_CLINICS}) AND "appointment"."id" = $2`,
+    ],
+    ['no appointment role', ['GUEST'], '1 = 0 AND "appointment"."id" = $1'],
+    ['ADMIN', [RoleEnum.ADMIN], '"appointment"."id" = $1'],
+  ])(
+    'looks one appointment up inside the scope of a %s actor',
+    async (_case, roles, where) => {
+      await service.findOneInScope(APPOINTMENT_ID, { sub: USER_ID, roles });
+      const [one] = captured;
+      expect(whereOf(one.sql)).toBe(where);
+      expect(one.params).toEqual(
+        where.includes('$2') ? [USER_ID, APPOINTMENT_ID] : [APPOINTMENT_ID],
+      );
+    },
+  );
+
+  it('loads the same columns and joins for the details as for a list item', async () => {
+    const admin = { sub: USER_ID, roles: [RoleEnum.ADMIN] };
+    const { page } = await run(admin);
+    await service.findOneInScope(APPOINTMENT_ID, admin);
+    const one = captured.find(({ kind }) => kind === 'one')!;
+    expect(one.sql.slice(0, one.sql.indexOf(' WHERE '))).toBe(
+      page.sql.slice(0, page.sql.indexOf(' ORDER BY ')),
+    );
   });
 });
