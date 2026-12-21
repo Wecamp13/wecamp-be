@@ -53,7 +53,11 @@ export class QueryPetDto extends BaseListDto {
   @IsString()
   search?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description:
+      'Lọc theo tên loài, không phân biệt chữ hoa và chữ thường. ADMIN có thể dùng Other để lọc toàn bộ nhóm loài khác.',
+    example: 'Other',
+  })
   @IsOptional()
   @Transform(trim)
   @IsString()

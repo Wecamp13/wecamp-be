@@ -424,8 +424,8 @@ describe('Pets API', () => {
         .set('Accept-Language', language)
         .expect(403, { statusCode: 403, error: 'Forbidden', message });
       expect(createQueryBuilder).not.toHaveBeenCalled();
-  }); // Đóng it.each
-});
+    }); // Đóng it.each
+  });
   describe('PATCH /api/pets/:id', () => {
     const patch = (id = completePet.id) =>
       request(app.getHttpServer()).patch('/api/pets/' + id);
@@ -689,6 +689,71 @@ describe('Pets API', () => {
     expect(qb.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('pet.species'),
       { species: 'Cat' },
+    );
+  });
+
+  it.each(['Other', 'other', ' OTHER '])(
+    'filters the admin Other category with species=%s and preserves combined filters',
+    async (species) => {
+      qb.getManyAndCount.mockResolvedValue([
+        [{ ...minimalPet, species: 'Rùa', owner }],
+        2,
+      ]);
+      const res = await list(
+        {
+          species,
+          search: 'Alice',
+          gender: 'Female',
+          owner_user_id: owner.id,
+          page: 2,
+          limit: 1,
+          sort_by: 'name',
+          sort_order: 'ASC',
+        },
+        RoleEnum.ADMIN,
+      ).expect(200);
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'LOWER(pet.species) NOT IN (:...standardSpecies)',
+        {
+          standardSpecies: ['dog', 'cat', 'rabbit', 'hamster', 'bird', 'fish'],
+        },
+      );
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('owner.email ILIKE'),
+        { term: '%Alice%' },
+      );
+      expect(qb.andWhere).toHaveBeenCalledWith('pet.gender = :gender', {
+        gender: 'Female',
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('pet.owner_user_id = :ownerId', {
+        ownerId: owner.id,
+      });
+      expect(qb.orderBy).toHaveBeenCalledWith('pet.name', 'ASC');
+      expect(qb.skip).toHaveBeenCalledWith(1);
+      expect(qb.take).toHaveBeenCalledWith(1);
+      expect(res.body.data).toMatchObject({
+        items: [{ species: 'Rùa' }],
+        meta: { total: 2, page: 2, limit: 1, total_pages: 2 },
+      });
+    },
+  );
+
+  it('filters an admin list by a specific custom species name', async () => {
+    await list({ species: 'Rùa' }, RoleEnum.ADMIN).expect(200);
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'LOWER(pet.species) = LOWER(:species)',
+      { species: 'Rùa' },
+    );
+  });
+
+  it('keeps the customer Other filter limited to a literal match and owned pets', async () => {
+    await list({ species: 'Other' }).expect(200);
+    expect(qb.andWhere).toHaveBeenCalledWith('pet.owner_user_id = :viewerId', {
+      viewerId: 'alice',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'LOWER(pet.species) = LOWER(:species)',
+      { species: 'Other' },
     );
   });
 
