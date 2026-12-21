@@ -17,6 +17,7 @@ import {
 import {
   allowedRolesFor,
   CANCELLER_ROLES,
+  COMPLETER_ROLES,
   REVIEWER_ROLES,
 } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
@@ -210,6 +211,13 @@ describe('AppointmentTransitionService', () => {
       STATUSES.flatMap((from) => allowedRolesFor(from, S.CANCELLED)),
     );
     expect([...cancellers].sort()).toEqual([...CANCELLER_ROLES].sort());
+  });
+
+  it('lets exactly the completer roles complete, and only from CONFIRMED', () => {
+    for (const from of STATUSES) {
+      const expected = from === S.CONFIRMED ? [...COMPLETER_ROLES].sort() : [];
+      expect([...allowedRolesFor(from, S.COMPLETED)].sort()).toEqual(expected);
+    }
   });
 
   describe('ownership', () => {

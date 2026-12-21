@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import { In, QueryFailedError } from 'typeorm';
+import { In, Not, QueryFailedError } from 'typeorm';
 import type { Repository, SelectQueryBuilder } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
@@ -15,16 +15,25 @@ import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
-import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
+import {
+  CANCELLER_ROLES,
+  COMPLETER_ROLES,
+  REVIEWER_ROLES,
+} from './appointment-transitions.js';
 import type { AppointmentViewer } from './appointment-scope.js';
 import { applyAppointmentScope } from './appointment-scope.js';
-import type { AppointmentDto } from './dto/appointment-response.dto.js';
+import type {
+  AppointmentDto,
+  AppointmentStatusHistoryDto,
+} from './dto/appointment-response.dto.js';
 import type { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import type {
   AppointmentSortField,
   QueryAppointmentDto,
 } from './dto/query-appointment.dto.js';
+import type { UpdateAppointmentDto } from './dto/update-appointment.dto.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
+import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
 import {
   ACTIVE_APPOINTMENT_STATUSES,
   AppointmentStatusEnum,
@@ -34,6 +43,7 @@ export const APPOINTMENT_DUPLICATE = 'APPOINTMENT_DUPLICATE';
 export const CLINIC_INACTIVE = 'CLINIC_INACTIVE';
 export const SERVICE_NOT_IN_CLINIC = 'SERVICE_NOT_IN_CLINIC';
 export const SERVICE_INACTIVE = 'SERVICE_INACTIVE';
+export const APPOINTMENT_NOT_PENDING = 'APPOINTMENT_NOT_PENDING';
 
 // orderBy does not escape its argument, so the sort column always comes from
 // this table, never from the query string, even if a caller skips the DTO.
@@ -51,6 +61,8 @@ export class AppointmentsService {
   constructor(
     @InjectRepository(AppointmentEntity)
     private readonly appointments: Repository<AppointmentEntity>,
+    @InjectRepository(AppointmentStatusHistoryEntity)
+    private readonly statusHistories: Repository<AppointmentStatusHistoryEntity>,
     private readonly transitions: AppointmentTransitionService,
     private readonly i18n: I18nService,
   ) {}
@@ -143,6 +155,129 @@ export class AppointmentsService {
     return this.findDto(event.appointmentId);
   }
 
+  /**
+   * Lets the customer who booked a PENDING request change its pet, service,
+   * date, symptoms or notes. The clinic stays the same: to book elsewhere the
+   * customer cancels and creates a new request. A sent field is checked like on
+   * create; an omitted one keeps its value. Changing the service takes a new
+   * snapshot of its name, price and duration. The status does not change, so no
+   * status history row is written and no afterCommit hook runs.
+   */
+  async update(
+    id: string,
+    actor: AppointmentViewer,
+    dto: UpdateAppointmentDto,
+  ): Promise<AppointmentDto> {
+    // Only CUSTOMER counts: a customer who is also a clinic admin must not edit
+    // someone else's request at their clinic. Outside the scope is a 404.
+    const owner: AppointmentViewer = {
+      sub: actor.sub,
+      roles: (actor.roles ?? []).filter((role) => role === RoleEnum.CUSTOMER),
+    };
+    await this.findOneInScope(id, owner);
+
+    try {
+      await this.appointments.manager.transaction(async (manager) => {
+        const current = await manager.findOne(AppointmentEntity, {
+          where: { id },
+        });
+        if (!current || current.requested_by !== owner.sub) {
+          throw this.notFound('errors.appointments.not_found');
+        }
+        if (current.status !== AppointmentStatusEnum.PENDING) {
+          throw this.notPending();
+        }
+
+        const changes: Partial<AppointmentEntity> = {};
+
+        // Resending the current pet changes nothing, so it is not checked again:
+        // a pet soft-deleted since the booking must not block editing the notes.
+        if (dto.pet_id !== undefined && dto.pet_id !== current.pet_id) {
+          // Another customer's pet is reported as missing so its existence is not revealed.
+          const ownsPet = await manager.exists(PetEntity, {
+            where: { id: dto.pet_id, owner_user_id: owner.sub },
+          });
+          if (!ownsPet) {
+            throw this.notFound('errors.appointments.pet_not_found');
+          }
+          changes.pet_id = dto.pet_id;
+        }
+
+        // Resending the current service keeps its snapshot; only a new one is checked.
+        if (
+          dto.clinic_service_id !== undefined &&
+          dto.clinic_service_id !== current.clinic_service_id
+        ) {
+          const service = await manager.findOne(ClinicServiceEntity, {
+            where: { id: dto.clinic_service_id, clinic_id: current.clinic_id },
+            lock: { mode: 'pessimistic_read' },
+          });
+          if (!service) {
+            throw this.unprocessable(
+              'errors.appointments.service_not_in_clinic',
+              SERVICE_NOT_IN_CLINIC,
+            );
+          }
+          if (!service.is_active) {
+            throw this.unprocessable(
+              'errors.appointments.service_inactive',
+              SERVICE_INACTIVE,
+            );
+          }
+          changes.clinic_service_id = service.id;
+          changes.service_name_snapshot = service.name;
+          changes.service_price_snapshot = service.price;
+          changes.service_duration_snapshot = service.duration_minutes;
+        }
+
+        if (dto.appointment_date !== undefined) {
+          changes.appointment_date = dto.appointment_date;
+        }
+        if (dto.symptoms !== undefined) changes.symptoms = dto.symptoms;
+        if (dto.notes !== undefined) changes.notes = dto.notes;
+
+        if (
+          changes.pet_id !== undefined ||
+          changes.appointment_date !== undefined
+        ) {
+          // Same rule as on create, without counting this request itself. The
+          // partial unique index still catches a concurrent request.
+          const duplicate = await manager.exists(AppointmentEntity, {
+            where: {
+              id: Not(id),
+              pet_id: changes.pet_id ?? current.pet_id,
+              clinic_id: current.clinic_id,
+              appointment_date:
+                changes.appointment_date ?? current.appointment_date,
+              status: In([...ACTIVE_APPOINTMENT_STATUSES]),
+            },
+          });
+          if (duplicate) throw this.duplicate();
+        }
+
+        if (Object.keys(changes).length === 0) return;
+
+        // The status guard keeps this from overwriting a request the clinic
+        // approved, rejected or the customer cancelled after it was read.
+        const result = await manager
+          .createQueryBuilder()
+          .update(AppointmentEntity)
+          .set(changes)
+          .where('id = :id', { id })
+          .andWhere('status = :status', {
+            status: AppointmentStatusEnum.PENDING,
+          })
+          .execute();
+        if (result.affected !== 1) throw this.notPending();
+      });
+    } catch (error) {
+      if (this.isDuplicateViolation(error)) throw this.duplicate();
+      throw error;
+    }
+
+    return this.findDto(id);
+  }
+
   async findAll(
     viewer: AppointmentViewer,
     query: QueryAppointmentDto,
@@ -207,6 +342,43 @@ export class AppointmentsService {
   }
 
   /**
+   * Lists the status changes of one appointment the viewer may see, oldest
+   * first; the id breaks ties between rows written in the same instant. The
+   * first row is the creation (null -> PENDING). Outside the viewer's scope the
+   * answer is the same 404 as for a missing appointment. History is written
+   * only by the transition service, never through an endpoint.
+   */
+  async findStatusHistory(
+    id: string,
+    viewer: AppointmentViewer,
+  ): Promise<AppointmentStatusHistoryDto[]> {
+    await this.findOneInScope(id, viewer);
+    const rows = await this.statusHistories.find({
+      select: {
+        id: true,
+        old_status: true,
+        new_status: true,
+        reason: true,
+        created_at: true,
+        changer: { id: true, full_name: true },
+      },
+      where: { appointment_id: id },
+      relations: { changer: true },
+      order: { created_at: 'ASC', id: 'ASC' },
+      // Keep showing who made a change after their account is soft-deleted.
+      withDeleted: true,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      old_status: row.old_status,
+      new_status: row.new_status,
+      reason: row.reason,
+      changed_by: { id: row.changer.id, full_name: row.changer.full_name },
+      created_at: row.created_at,
+    }));
+  }
+
+  /**
    * Approves a pending request: PENDING -> CONFIRMED, with reviewed_by,
    * reviewed_at and a status history row written in one transaction by the
    * transition service, which also runs the afterCommit hook once it commits.
@@ -257,6 +429,23 @@ export class AppointmentsService {
       CANCELLER_ROLES,
       AppointmentStatusEnum.CANCELLED,
       reason,
+    );
+  }
+
+  /**
+   * Marks a confirmed appointment as done: CONFIRMED -> COMPLETED, by an ADMIN
+   * or a CLINIC_ADMIN of the appointment's clinic. It writes only the status and
+   * a status history row; no medical record is created here.
+   */
+  async complete(
+    id: string,
+    actor: AppointmentViewer,
+  ): Promise<AppointmentDto> {
+    return this.changeStatus(
+      id,
+      actor,
+      COMPLETER_ROLES,
+      AppointmentStatusEnum.COMPLETED,
     );
   }
 
@@ -386,6 +575,13 @@ export class AppointmentsService {
     return new ConflictException({
       message: this.i18n.t('errors.appointments.duplicate'),
       error: APPOINTMENT_DUPLICATE,
+    });
+  }
+
+  private notPending() {
+    return new ConflictException({
+      message: this.i18n.t('errors.appointments.not_pending'),
+      error: APPOINTMENT_NOT_PENDING,
     });
   }
 

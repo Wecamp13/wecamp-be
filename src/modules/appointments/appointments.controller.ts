@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -34,7 +35,11 @@ import {
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
-import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
+import {
+  CANCELLER_ROLES,
+  COMPLETER_ROLES,
+  REVIEWER_ROLES,
+} from './appointment-transitions.js';
 import { AppointmentsAccessExceptionFilter } from './appointments-access-exception.filter.js';
 import { AppointmentsService } from './appointments.service.js';
 import {
@@ -42,6 +47,8 @@ import {
   type AppointmentListDto,
   AppointmentListResponseDto,
   AppointmentResponseDto,
+  type AppointmentStatusHistoryDto,
+  AppointmentStatusHistoryResponseDto,
   CreatedAppointmentResponseDto,
 } from './dto/appointment-response.dto.js';
 import {
@@ -51,6 +58,7 @@ import {
 import { CancelAppointmentDto } from './dto/cancel-appointment.dto.js';
 import { QueryAppointmentDto } from './dto/query-appointment.dto.js';
 import { RejectAppointmentDto } from './dto/reject-appointment.dto.js';
+import { UpdateAppointmentDto } from './dto/update-appointment.dto.js';
 import { ParseAppointmentIdPipe } from './parse-appointment-id.pipe.js';
 
 // Validates one DTO with localized messages; a field or query parameter the
@@ -79,6 +87,11 @@ function localizedPipe(
 
 const createBodyPipe = localizedPipe(
   CreateAppointmentDto,
+  'validation.appointments.unexpected_field',
+);
+
+const updateBodyPipe = localizedPipe(
+  UpdateAppointmentDto,
   'validation.appointments.unexpected_field',
 );
 
@@ -237,6 +250,103 @@ export class AppointmentsController {
     return this.appointmentsService.findOne(id, request.user);
   }
 
+  @Get(':id/status-history')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Xem lịch sử thay đổi trạng thái của một lịch hẹn',
+    description:
+      'Trả về các lần đổi trạng thái theo thứ tự thời gian, cũ nhất trước; dòng đầu tiên là lúc tạo (null -> PENDING). Chỉ đọc: lịch sử được ghi tự động mỗi khi trạng thái thay đổi. Phạm vi giống xem chi tiết: CUSTOMER chỉ xem được lịch hẹn do mình đặt, CLINIC_ADMIN chỉ xem được lịch hẹn của phòng khám được gán cho mình, ADMIN xem được tất cả. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentStatusHistoryResponseDto,
+    description: 'Lịch sử trạng thái, sắp xếp từ cũ đến mới.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Tài khoản không có vai trò được xem lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi được xem.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter('errors.appointments.view_forbidden'),
+  )
+  findStatusHistory(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentStatusHistoryDto[]> {
+    return this.appointmentsService.findStatusHistory(id, request.user);
+  }
+
+  @Patch(':id')
+  @Roles(RoleEnum.CUSTOMER)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Khách hàng sửa yêu cầu đặt lịch của mình khi còn PENDING',
+    description:
+      'Chỉ người đặt sửa được, và chỉ khi lịch hẹn còn PENDING. Gửi các trường cần đổi: pet_id, clinic_service_id, appointment_date, symptoms, notes; trường không gửi giữ nguyên. Không đổi được phòng khám: muốn đặt phòng khám khác thì hủy rồi tạo yêu cầu mới. Đổi dịch vụ thì tên, giá và thời lượng được chụp lại. Trạng thái không đổi nên không ghi lịch sử trạng thái. Lịch hẹn không do bạn đặt trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiBody({
+    type: UpdateAppointmentDto,
+    examples: {
+      changeDate: {
+        summary: 'Đổi ngày hẹn',
+        value: { appointment_date: APPOINTMENT_DATE_EXAMPLE },
+      },
+      changeService: {
+        summary: 'Đổi dịch vụ và ghi chú',
+        value: {
+          clinic_service_id: '9b1f3c2e-5a6d-4e7f-8a9b-0c1d2e3f4a5b',
+          notes: 'Muốn khám buổi chiều.',
+        },
+      },
+    },
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Cập nhật thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({
+    description:
+      'ID lịch hẹn không phải UUID, dữ liệu không hợp lệ, ngày hẹn đã qua, hoặc có trường không được sửa (clinic_id, status, requested_by...).',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò CUSTOMER được sửa yêu cầu đặt lịch.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc không do bạn đặt, hoặc không tìm thấy thú cưng của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_NOT_PENDING: lịch hẹn không còn PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành). APPOINTMENT_DUPLICATE: thú cưng đã có lịch PENDING hoặc CONFIRMED khác ở phòng khám này trong ngày đã chọn.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: dịch vụ không thuộc phòng khám của lịch hẹn hoặc đã ngừng cung cấp.',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.update_forbidden',
+    ),
+    new I18nValidationExceptionFilter({ detailedErrors: false }),
+  )
+  update(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(updateBodyPipe) dto: Readonly<UpdateAppointmentDto>,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.update(id, request.user, dto);
+  }
+
   @Post(':id/approve')
   @HttpCode(HttpStatus.OK)
   @Roles(...REVIEWER_ROLES)
@@ -388,5 +498,45 @@ export class AppointmentsController {
     @Body(cancelBodyPipe) dto: Readonly<CancelAppointmentDto>,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.cancel(id, request.user, dto.reason);
+  }
+
+  @Post(':id/complete')
+  @HttpCode(HttpStatus.OK)
+  @Roles(...COMPLETER_ROLES)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Đánh dấu lịch hẹn đã hoàn thành (CONFIRMED -> COMPLETED)',
+    description:
+      'Không có request body. CLINIC_ADMIN chỉ hoàn thành được lịch hẹn của phòng khám được gán cho mình, ADMIN hoàn thành được tất cả. Chỉ lịch hẹn CONFIRMED mới hoàn thành được; một dòng lịch sử trạng thái được ghi lại. Không tự tạo hồ sơ bệnh án. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Hoàn thành thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi phòng khám của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không ở trạng thái CONFIRMED (còn chờ duyệt, hoặc đã từ chối, hủy hay hoàn thành).',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.complete_forbidden',
+    ),
+  )
+  complete(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.complete(id, request.user);
   }
 }

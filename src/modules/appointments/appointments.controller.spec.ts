@@ -8,8 +8,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { Brackets, QueryFailedError } from 'typeorm';
-import type { EntityTarget, FindOneOptions } from 'typeorm';
+import { Brackets, FindOperator, QueryFailedError } from 'typeorm';
+import type { EntityTarget, FindManyOptions, FindOneOptions } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter.js';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
@@ -92,9 +92,14 @@ describe('Appointments API', () => {
   let skipDuplicatePrecheck: boolean;
   const afterCommit = vi.fn();
 
-  const isActiveDuplicate = (row: Omit<StoredAppointment, 'id'>) =>
+  // excludedId skips one row, like the id: Not(id) of the update's pre-check.
+  const isActiveDuplicate = (
+    row: Omit<StoredAppointment, 'id'>,
+    excludedId?: string,
+  ) =>
     stored.some(
       (a) =>
+        a.id !== excludedId &&
         a.pet_id === row.pet_id &&
         a.clinic_id === row.clinic_id &&
         a.appointment_date === row.appointment_date &&
@@ -129,8 +134,12 @@ describe('Appointments API', () => {
         }
         if (target === AppointmentEntity) {
           if (skipDuplicatePrecheck) return Promise.resolve(false);
+          const excluded =
+            w.id instanceof FindOperator && w.id.type === 'not'
+              ? (w.id.value as string)
+              : undefined;
           return Promise.resolve(
-            isActiveDuplicate(w as Omit<StoredAppointment, 'id'>),
+            isActiveDuplicate(w as Omit<StoredAppointment, 'id'>, excluded),
           );
         }
         throw new Error('unexpected exists');
@@ -170,8 +179,10 @@ describe('Appointments API', () => {
         return Promise.resolve({ ...stored.find((a) => a.id === w.id)! });
       },
     ),
-    // The guarded UPDATE of the transition service: it changes the row only
-    // while it still has the status read at the start of the transaction.
+    // The guarded UPDATEs of the transition service (status = :from) and of the
+    // update endpoint (status = :status): the row changes only while it still has
+    // that status. Like the partial unique index, an update that would make two
+    // active appointments of one pet, clinic and date fails.
     createQueryBuilder: vi.fn(() => {
       let changes: Record<string, unknown> = {};
       const params: Record<string, unknown> = {};
@@ -191,14 +202,31 @@ describe('Appointments API', () => {
           return qb;
         },
         andWhere: (condition: string, values: Record<string, unknown>) => {
-          if (condition !== 'status = :from') throw new Error(condition);
-          Object.assign(params, values);
+          if (condition === 'status = :from') {
+            params.expected = values.from;
+          } else if (condition === 'status = :status') {
+            params.expected = values.status;
+          } else {
+            throw new Error(condition);
+          }
           return qb;
         },
         execute: () => {
           const row = stored.find(
-            (a) => a.id === params.id && a.status === params.from,
+            (a) => a.id === params.id && a.status === params.expected,
           );
+          const next = row && { ...row, ...changes };
+          if (
+            next &&
+            (ACTIVE_APPOINTMENT_STATUSES as readonly string[]).includes(
+              next.status,
+            ) &&
+            isActiveDuplicate(next, next.id)
+          ) {
+            return Promise.reject(
+              uniqueViolation('UQ_appointments_active_pet_clinic_date'),
+            );
+          }
           if (row) {
             updatesInTransaction?.push({ row, previous: { ...row } });
             Object.assign(row, changes);
@@ -423,6 +451,44 @@ describe('Appointments API', () => {
     return qb;
   }
 
+  // Names of the users who change statuses, for the changed_by of history rows.
+  const userNames: Record<string, string> = {
+    [CUSTOMER_ID]: 'Alice',
+    [CLINIC_ADMIN_ID]: 'Dr. Bob',
+    [ADMIN_ID]: 'Carol Admin',
+  };
+
+  // Reads the in-memory history rows of one appointment, sorted by the order
+  // the service asks for, so a wrong order fails the test.
+  const findHistories = vi.fn(
+    ({ where, order }: FindManyOptions<AppointmentStatusHistoryEntity>) => {
+      const { appointment_id } = where as { appointment_id: string };
+      const keys = Object.entries(order ?? {}) as [string, 'ASC' | 'DESC'][];
+      const rows = histories
+        .filter((row) => row.appointment_id === appointment_id)
+        .sort((a, b) => {
+          for (const [key, direction] of keys) {
+            const left = sortKey(a[key]);
+            const right = sortKey(b[key]);
+            if (left !== right) {
+              const result = left < right ? -1 : 1;
+              return direction === 'ASC' ? result : -result;
+            }
+          }
+          return 0;
+        });
+      return Promise.resolve(
+        rows.map((row) => ({
+          ...row,
+          changer: {
+            id: row.changed_by,
+            full_name: userNames[row.changed_by as string],
+          },
+        })),
+      );
+    },
+  );
+
   let app: INestApplication<App>;
 
   const tokenFor = (sub: string, role: string | string[] = RoleEnum.CUSTOMER) =>
@@ -502,6 +568,10 @@ describe('Appointments API', () => {
             findOneOrFail,
             createQueryBuilder,
           },
+        },
+        {
+          provide: getRepositoryToken(AppointmentStatusHistoryEntity),
+          useValue: { find: findHistories },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -1348,6 +1418,871 @@ describe('Appointments API', () => {
         expect(createQueryBuilder).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('GET /api/appointments/:id/status-history', () => {
+    const APPOINTMENT_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_APPOINTMENT_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const CREATED_ROW_ID = '1b5e6c7d-8a9b-4c0d-9e1f-2a3b4c5d6e7f';
+    const CONFIRMED_ROW_ID = '2c6f7d8e-9b0c-4d1e-8f2a-3b4c5d6e7f80';
+    const CANCELLED_ROW_ID = '3d7a8e9f-0c1d-4e2f-9a3b-4c5d6e7f8091';
+
+    const historyRow = (
+      id: string,
+      appointmentId: string,
+      fields: {
+        changed_by: string;
+        old_status: AppointmentStatusEnum | null;
+        new_status: AppointmentStatusEnum;
+        reason?: string | null;
+        created_at: string;
+      },
+    ) => ({
+      id,
+      appointment_id: appointmentId,
+      reason: null,
+      ...fields,
+      created_at: new Date(fields.created_at),
+    });
+
+    beforeEach(() => {
+      stored = [
+        appointment(APPOINTMENT_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: '2026-12-22',
+          status: AppointmentStatusEnum.CANCELLED,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(OTHER_APPOINTMENT_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+      // Stored out of order, so the endpoint has to sort them.
+      histories = [
+        historyRow(CANCELLED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CUSTOMER_ID,
+          old_status: AppointmentStatusEnum.CONFIRMED,
+          new_status: AppointmentStatusEnum.CANCELLED,
+          reason: 'My pet is better now.',
+          created_at: '2026-12-19T15:00:00.000Z',
+        }),
+        historyRow(
+          '9f0a1b2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c',
+          OTHER_APPOINTMENT_ID,
+          {
+            changed_by: OTHER_CUSTOMER_ID,
+            old_status: null,
+            new_status: AppointmentStatusEnum.PENDING,
+            created_at: '2026-12-18T10:00:00.000Z',
+          },
+        ),
+        historyRow(CREATED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CUSTOMER_ID,
+          old_status: null,
+          new_status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        historyRow(CONFIRMED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.PENDING,
+          new_status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T09:30:00.000Z',
+        }),
+      ];
+    });
+
+    const statusHistory = (
+      id: string,
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .get(`/api/appointments/${id}/status-history`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    it('returns the status changes oldest first, starting with null -> PENDING', async () => {
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toEqual([
+        {
+          id: CREATED_ROW_ID,
+          old_status: null,
+          new_status: 'PENDING',
+          reason: null,
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+          created_at: '2026-12-18T08:00:00.000Z',
+        },
+        {
+          id: CONFIRMED_ROW_ID,
+          old_status: 'PENDING',
+          new_status: 'CONFIRMED',
+          reason: null,
+          changed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+          created_at: '2026-12-18T09:30:00.000Z',
+        },
+        {
+          id: CANCELLED_ROW_ID,
+          old_status: 'CONFIRMED',
+          new_status: 'CANCELLED',
+          reason: 'My pet is better now.',
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+          created_at: '2026-12-19T15:00:00.000Z',
+        },
+      ]);
+    });
+
+    it('asks for created_at then id ascending, only for this appointment, with deleted users', async () => {
+      await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(findHistories).toHaveBeenCalledTimes(1);
+      expect(findHistories).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { appointment_id: APPOINTMENT_ID },
+          order: { created_at: 'ASC', id: 'ASC' },
+          withDeleted: true,
+        }),
+      );
+    });
+
+    it('orders rows written in the same instant by id', async () => {
+      for (const row of histories) {
+        row.created_at = new Date('2026-12-18T08:00:00.000Z');
+      }
+
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body.data.map((row: { id: string }) => row.id)).toEqual([
+        CREATED_ROW_ID,
+        CONFIRMED_ROW_ID,
+        CANCELLED_ROW_ID,
+      ]);
+    });
+
+    it('returns only the creation row for a new appointment', async () => {
+      const response = await statusHistory(OTHER_APPOINTMENT_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(200);
+
+      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data[0]).toMatchObject({
+        old_status: null,
+        new_status: 'PENDING',
+      });
+    });
+
+    it.each([
+      ['the owner', CUSTOMER_ID, RoleEnum.CUSTOMER],
+      ['a clinic admin of the clinic', CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN],
+      ['an admin', ADMIN_ID, RoleEnum.ADMIN],
+    ])('shows the history to %s', async (_case, sub, role) => {
+      const response = await statusHistory(APPOINTMENT_ID, {
+        sub,
+        role,
+      }).expect(200);
+      expect(response.body.data).toHaveLength(3);
+    });
+
+    it.each([
+      ['another customer', OTHER_CUSTOMER_ID, RoleEnum.CUSTOMER],
+      [
+        'a clinic admin of another clinic',
+        OTHER_CLINIC_ADMIN_ID,
+        RoleEnum.CLINIC_ADMIN,
+      ],
+    ])(
+      'answers %s exactly as if the appointment did not exist',
+      async (_case, sub, role) => {
+        const outOfScope = await statusHistory(APPOINTMENT_ID, {
+          sub,
+          role,
+        }).expect(404);
+        const missing = await statusHistory(MISSING_ID, { sub, role }).expect(
+          404,
+        );
+
+        expect(outOfScope.body.message).toBe('Appointment not found.');
+        expect(outOfScope.body).toEqual(missing.body);
+        expect(findHistories).not.toHaveBeenCalled();
+      },
+    );
+
+    it('hides the history from a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await statusHistory(APPOINTMENT_ID, {
+        sub: CLINIC_ADMIN_ID,
+        role: RoleEnum.CLINIC_ADMIN,
+      }).expect(404);
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await statusHistory(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await statusHistory('not-a-uuid', { language }).expect(
+        400,
+      );
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .get(`/api/appointments/${APPOINTMENT_ID}/status-history`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'en',
+        'Your account does not have a role that can view this appointment.',
+      ],
+      ['vi', 'Tài khoản của bạn không có vai trò được xem lịch hẹn này.'],
+    ])(
+      'returns 403 for an account without an appointment role in %s',
+      async (language, message) => {
+        const response = await statusHistory(APPOINTMENT_ID, {
+          role: 'GUEST',
+          language,
+        }).expect(403);
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(findHistories).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lists the rows the transition service writes, after approve and cancel', async () => {
+      histories = [];
+      stored = [
+        appointment(APPOINTMENT_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: tomorrow,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+      ];
+      await request(app.getHttpServer())
+        .post(`/api/appointments/${APPOINTMENT_ID}/approve`)
+        .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/api/appointments/${APPOINTMENT_ID}/cancel`)
+        .auth(tokenFor(CUSTOMER_ID), { type: 'bearer' })
+        .send({ reason: '  Travelling.  ' })
+        .expect(200);
+      // The database fills id and created_at; give them in insert order here.
+      histories.forEach((row, index) => {
+        row.id = `0000000${index}-0000-4000-8000-000000000000`;
+        row.created_at = new Date(Date.UTC(2026, 11, 19, 8, index));
+      });
+
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body.data).toMatchObject([
+        {
+          old_status: 'PENDING',
+          new_status: 'CONFIRMED',
+          reason: null,
+          changed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        },
+        {
+          old_status: 'CONFIRMED',
+          new_status: 'CANCELLED',
+          reason: 'Travelling.',
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+        },
+      ]);
+    });
+  });
+
+  describe('PATCH /api/appointments/:id', () => {
+    const PENDING_ID = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
+    const SAME_PET_OTHER_DAY_ID = '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a';
+    const OTHERS_ID = '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b';
+    const MISSING_ID = '6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c';
+    const SECOND_PET_ID = 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f';
+    const DENTAL_ID = 'd3e4f5a6-b7c8-4d9e-8f0a-1b2c3d4e5f6a';
+    const RETIRED_ID = 'e4f5a6b7-c8d9-4e0f-9a1b-2c3d4e5f6a7b';
+
+    const inDays = (days: number) =>
+      todayInAppTimezone(new Date(Date.now() + days * DAY_MS));
+    const BOOKED_DATE = inDays(5);
+    const OTHER_BOOKED_DATE = inDays(6);
+
+    beforeEach(() => {
+      pets.push({ id: SECOND_PET_ID, owner_user_id: CUSTOMER_ID });
+      services.push(
+        {
+          id: DENTAL_ID,
+          clinic_id: CLINIC_ID,
+          name: 'Dental Cleaning',
+          price: '450000.00',
+          duration_minutes: 45,
+          is_active: true,
+        },
+        {
+          id: RETIRED_ID,
+          clinic_id: CLINIC_ID,
+          name: 'Old Package',
+          price: '100000.00',
+          duration_minutes: 15,
+          is_active: false,
+        },
+      );
+      stored = [
+        appointment(PENDING_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(SAME_PET_OTHER_DAY_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: OTHER_BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T09:00:00.000Z',
+        }),
+        appointment(OTHERS_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const update = (
+      id: string,
+      body: object,
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .patch(`/api/appointments/${id}`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language)
+        .send(body);
+
+    const row = (id: string) => stored.find((a) => a.id === id)!;
+    const snapshotOf = (id: string) => ({ ...row(id) });
+
+    it('changes the sent fields, keeps the others and returns the appointment', async () => {
+      const response = await update(PENDING_ID, {
+        pet_id: SECOND_PET_ID,
+        appointment_date: tomorrow,
+        symptoms: '  Ho khan.  ',
+        notes: 'Muốn khám buổi chiều.',
+      }).expect(200);
+
+      expect(response.body.data).toMatchObject({
+        id: PENDING_ID,
+        status: 'PENDING',
+        appointment_date: tomorrow,
+        symptoms: 'Ho khan.',
+        notes: 'Muốn khám buổi chiều.',
+        service_name_snapshot: 'General Check-up',
+        service_price_snapshot: 200000,
+        service_duration_snapshot: 30,
+        clinic: { id: CLINIC_ID },
+        clinic_service: { id: SERVICE_ID },
+      });
+      expect(row(PENDING_ID)).toMatchObject({
+        pet_id: SECOND_PET_ID,
+        clinic_id: CLINIC_ID,
+        clinic_service_id: SERVICE_ID,
+        requested_by: CUSTOMER_ID,
+        appointment_date: tomorrow,
+        status: AppointmentStatusEnum.PENDING,
+      });
+    });
+
+    it('writes no status history and runs no afterCommit hook', async () => {
+      await update(PENDING_ID, { notes: 'Đổi giờ.' }).expect(200);
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('accepts today as the new date', async () => {
+      await update(PENDING_ID, { appointment_date: today }).expect(200);
+      expect(row(PENDING_ID).appointment_date).toBe(today);
+    });
+
+    it('takes a new snapshot of name, price and duration when the service changes', async () => {
+      const response = await update(PENDING_ID, {
+        clinic_service_id: DENTAL_ID,
+      }).expect(200);
+
+      expect(row(PENDING_ID)).toMatchObject({
+        clinic_service_id: DENTAL_ID,
+        service_name_snapshot: 'Dental Cleaning',
+        service_price_snapshot: '450000.00',
+        service_duration_snapshot: 45,
+      });
+      expect(response.body.data).toMatchObject({
+        clinic_service: { id: DENTAL_ID, name: 'Dental Cleaning' },
+        service_name_snapshot: 'Dental Cleaning',
+        service_price_snapshot: 450000,
+        service_duration_snapshot: 45,
+      });
+    });
+
+    it('keeps the old snapshot when the current service is sent again', async () => {
+      // The clinic raised the price after the booking; resending the same
+      // service must not move the customer to the new price.
+      services[0].price = '999000.00';
+      await update(PENDING_ID, {
+        clinic_service_id: SERVICE_ID,
+        notes: 'x',
+      }).expect(200);
+
+      expect(row(PENDING_ID).service_price_snapshot).toBe('200000.00');
+      expect(manager.findOne).not.toHaveBeenCalledWith(
+        ClinicServiceEntity,
+        expect.anything(),
+      );
+    });
+
+    it('looks the new service up in the appointment’s clinic with a shared lock', async () => {
+      await update(PENDING_ID, { clinic_service_id: DENTAL_ID }).expect(200);
+      expect(manager.findOne).toHaveBeenCalledWith(ClinicServiceEntity, {
+        where: { id: DENTAL_ID, clinic_id: CLINIC_ID },
+        lock: { mode: 'pessimistic_read' },
+      });
+    });
+
+    it.each([
+      ['null', null],
+      ['an empty string', ''],
+      ['whitespace', '   '],
+    ])('clears symptoms and notes sent as %s', async (_label, value) => {
+      row(PENDING_ID).symptoms = 'Ho.';
+      row(PENDING_ID).notes = 'Sáng.';
+      await update(PENDING_ID, { symptoms: value, notes: value }).expect(200);
+      expect(row(PENDING_ID)).toMatchObject({ symptoms: null, notes: null });
+    });
+
+    it('returns the appointment unchanged for an empty body', async () => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {}).expect(200);
+      expect(response.body.data.id).toBe(PENDING_ID);
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(manager.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['clinic_id', OTHER_CLINIC_ID],
+      ['status', 'CONFIRMED'],
+      ['requested_by', OTHER_CUSTOMER_ID],
+      ['reviewed_by', ADMIN_ID],
+      ['rejection_reason', 'x'],
+      ['service_price_snapshot', 1],
+    ])('refuses %s with 400 and changes nothing', async (field, value) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {
+        notes: 'x',
+        [field]: value,
+      }).expect(400);
+
+      expect(response.body.message).toEqual(
+        expect.arrayContaining([`Field ${field} is not allowed.`]),
+      );
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a forbidden field in Vietnamese', async () => {
+      const response = await update(
+        PENDING_ID,
+        { clinic_id: OTHER_CLINIC_ID },
+        { language: 'vi' },
+      ).expect(400);
+      expect(response.body.message).toEqual(
+        expect.arrayContaining(['Trường clinic_id không được phép gửi.']),
+      );
+    });
+
+    it.each([
+      ['pet_id', null, 'Select a valid pet.'],
+      ['pet_id', 'not-a-uuid', 'Select a valid pet.'],
+      ['clinic_service_id', null, 'Select a valid clinic service.'],
+      [
+        'appointment_date',
+        null,
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ],
+      [
+        'appointment_date',
+        '2026-02-30',
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ],
+      ['symptoms', 42, 'Symptoms must be text of at most 1000 characters.'],
+      [
+        'notes',
+        'x'.repeat(1001),
+        'Notes must be text of at most 1000 characters.',
+      ],
+    ])('returns 400 for %s = %j', async (field, value, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, { [field]: value }).expect(400);
+      expect(response.body.message).toEqual(expect.arrayContaining([message]));
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('returns 400 for a past date', async () => {
+      const response = await update(PENDING_ID, {
+        appointment_date: yesterday,
+      }).expect(400);
+      expect(response.body.message).toEqual([
+        'Enter a valid appointment date in YYYY-MM-DD format that is today or later.',
+      ]);
+      expect(row(PENDING_ID).appointment_date).toBe(BOOKED_DATE);
+    });
+
+    it.each([
+      ['en', 'Appointment not found.'],
+      ['vi', 'Không tìm thấy lịch hẹn.'],
+    ])(
+      "answers another customer's request exactly like a missing one, in %s",
+      async (language, message) => {
+        const before = snapshotOf(OTHERS_ID);
+        const theirs = await update(
+          OTHERS_ID,
+          { notes: 'x' },
+          { language },
+        ).expect(404);
+        const missing = await update(
+          MISSING_ID,
+          { notes: 'x' },
+          { language },
+        ).expect(404);
+
+        expect(theirs.body).toEqual(missing.body);
+        expect(theirs.body.message).toBe(message);
+        expect(row(OTHERS_ID)).toEqual(before);
+        expect(transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('does not let a customer who is also a clinic admin edit someone else’s request at their clinic', async () => {
+      const before = snapshotOf(OTHERS_ID);
+      await update(
+        OTHERS_ID,
+        { notes: 'x' },
+        { role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN] },
+      ).expect(404);
+      clinicAdmins.push({ user_id: CUSTOMER_ID, clinic_id: CLINIC_ID });
+      await update(
+        OTHERS_ID,
+        { notes: 'x' },
+        { role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN] },
+      ).expect(404);
+      expect(row(OTHERS_ID)).toEqual(before);
+    });
+
+    it.each([
+      AppointmentStatusEnum.CONFIRMED,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 APPOINTMENT_NOT_PENDING for a %s request',
+      async (status) => {
+        row(PENDING_ID).status = status;
+        const before = snapshotOf(PENDING_ID);
+        const response = await update(PENDING_ID, { notes: 'x' }).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          message: 'Only a pending appointment request can be changed.',
+          error: 'APPOINTMENT_NOT_PENDING',
+        });
+        expect(row(PENDING_ID)).toEqual(before);
+      },
+    );
+
+    it('returns 409 for a request that is no longer pending even with an empty body', async () => {
+      row(PENDING_ID).status = AppointmentStatusEnum.CONFIRMED;
+      await update(PENDING_ID, {}).expect(409);
+    });
+
+    it('returns the 409 message in Vietnamese', async () => {
+      row(PENDING_ID).status = AppointmentStatusEnum.CONFIRMED;
+      const response = await update(
+        PENDING_ID,
+        { notes: 'x' },
+        { language: 'vi' },
+      ).expect(409);
+      expect(response.body.message).toBe(
+        'Chỉ sửa được yêu cầu đặt lịch đang chờ duyệt.',
+      );
+    });
+
+    it('returns 409 and keeps the approval when the clinic approves after the request was read', async () => {
+      // The update reads PENDING, then a concurrent approve commits before its
+      // UPDATE. Only the first read of the appointment is intercepted; every
+      // other lookup (service, or any table read before it) runs as usual.
+      const readRow = manager.findOne.getMockImplementation()!;
+      let intercepted = false;
+      manager.findOne.mockImplementation((target, options) => {
+        if (target !== AppointmentEntity || intercepted) {
+          return readRow(target, options);
+        }
+        intercepted = true;
+        const read = { ...row(PENDING_ID) };
+        Object.assign(row(PENDING_ID), {
+          status: AppointmentStatusEnum.CONFIRMED,
+          reviewed_by: CLINIC_ADMIN_ID,
+        });
+        return Promise.resolve(read);
+      });
+
+      // beforeEach only clears calls, so the original lookup is put back here.
+      let response: request.Response;
+      try {
+        response = await update(PENDING_ID, {
+          clinic_service_id: DENTAL_ID,
+          appointment_date: tomorrow,
+        }).expect(409);
+      } finally {
+        manager.findOne.mockImplementation(readRow);
+      }
+
+      expect(intercepted).toBe(true);
+      expect(response.body.error).toBe('APPOINTMENT_NOT_PENDING');
+      expect(row(PENDING_ID)).toMatchObject({
+        status: AppointmentStatusEnum.CONFIRMED,
+        reviewed_by: CLINIC_ADMIN_ID,
+        clinic_service_id: SERVICE_ID,
+        service_name_snapshot: 'General Check-up',
+        appointment_date: BOOKED_DATE,
+      });
+    });
+
+    it('lets the clinic approve the edited request afterwards', async () => {
+      await update(PENDING_ID, { clinic_service_id: DENTAL_ID }).expect(200);
+      const approved = await request(app.getHttpServer())
+        .post(`/api/appointments/${PENDING_ID}/approve`)
+        .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+      expect(approved.body.data).toMatchObject({
+        status: 'CONFIRMED',
+        service_name_snapshot: 'Dental Cleaning',
+      });
+    });
+
+    it("returns 404 for another customer's pet and for a soft-deleted pet", async () => {
+      const before = snapshotOf(PENDING_ID);
+      const theirs = await update(PENDING_ID, { pet_id: OTHER_PET_ID }).expect(
+        404,
+      );
+      expect(theirs.body.message).toBe('Pet not found.');
+
+      pets.find((p) => p.id === SECOND_PET_ID)!.deleted_at = new Date();
+      await update(PENDING_ID, { pet_id: SECOND_PET_ID }).expect(404);
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('does not check the pet again when the current pet is sent back', async () => {
+      // The pet was soft-deleted after the booking; editing the notes still works.
+      pets.find((p) => p.id === PET_ID)!.deleted_at = new Date();
+      await update(PENDING_ID, { pet_id: PET_ID, notes: 'Sáng.' }).expect(200);
+
+      expect(row(PENDING_ID)).toMatchObject({ pet_id: PET_ID, notes: 'Sáng.' });
+      expect(manager.exists).not.toHaveBeenCalledWith(
+        PetEntity,
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      ['of another clinic', OTHER_CLINIC_SERVICE_ID],
+      ['that does not exist', '0f1e2d3c-4b5a-4968-8776-655443322110'],
+    ])(
+      'returns 422 SERVICE_NOT_IN_CLINIC for a service %s',
+      async (_label, serviceId) => {
+        const before = snapshotOf(PENDING_ID);
+        const response = await update(PENDING_ID, {
+          clinic_service_id: serviceId,
+        }).expect(422);
+        expect(response.body).toMatchObject({
+          message: 'The selected service is not offered by this clinic.',
+          error: 'SERVICE_NOT_IN_CLINIC',
+        });
+        expect(row(PENDING_ID)).toEqual(before);
+      },
+    );
+
+    it('returns 422 SERVICE_INACTIVE for an inactive service, in Vietnamese', async () => {
+      const response = await update(
+        PENDING_ID,
+        { clinic_service_id: RETIRED_ID },
+        { language: 'vi' },
+      ).expect(422);
+      expect(response.body).toMatchObject({
+        message: 'Dịch vụ đã chọn hiện không còn cung cấp.',
+        error: 'SERVICE_INACTIVE',
+      });
+      expect(row(PENDING_ID).clinic_service_id).toBe(SERVICE_ID);
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the new date clashes with another active request of the pet', async () => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(PENDING_ID, {
+        appointment_date: OTHER_BOOKED_DATE,
+      }).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_DUPLICATE');
+      expect(row(PENDING_ID)).toEqual(before);
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the new pet already has an active request that day', async () => {
+      stored.push(
+        appointment('7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d', {
+          pet_id: SECOND_PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: BOOKED_DATE,
+          status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T11:00:00.000Z',
+        }),
+      );
+      await update(PENDING_ID, { pet_id: SECOND_PET_ID }).expect(409);
+      expect(row(PENDING_ID).pet_id).toBe(PET_ID);
+    });
+
+    it('does not count the request itself or an inactive one as a duplicate', async () => {
+      await update(PENDING_ID, {
+        pet_id: PET_ID,
+        appointment_date: BOOKED_DATE,
+      }).expect(200);
+
+      row(SAME_PET_OTHER_DAY_ID).status = AppointmentStatusEnum.CANCELLED;
+      await update(PENDING_ID, { appointment_date: OTHER_BOOKED_DATE }).expect(
+        200,
+      );
+      expect(row(PENDING_ID).appointment_date).toBe(OTHER_BOOKED_DATE);
+    });
+
+    it('excludes this request from the duplicate pre-check by id', async () => {
+      await update(PENDING_ID, { appointment_date: tomorrow }).expect(200);
+      const call = manager.exists.mock.calls.find(
+        ([target]) => target === AppointmentEntity,
+      )!;
+      const where = (call[1] as FindOneOptions<AppointmentEntity>)
+        .where as Record<string, unknown>;
+      expect(where).toMatchObject({
+        pet_id: PET_ID,
+        clinic_id: CLINIC_ID,
+        appointment_date: tomorrow,
+      });
+      expect(where.id).toBeInstanceOf(FindOperator);
+      expect(where.id).toMatchObject({ type: 'not', value: PENDING_ID });
+    });
+
+    it('returns 409 APPOINTMENT_DUPLICATE when the unique index catches a concurrent request', async () => {
+      skipDuplicatePrecheck = true;
+      const response = await update(PENDING_ID, {
+        appointment_date: OTHER_BOOKED_DATE,
+      }).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_DUPLICATE');
+      expect(row(PENDING_ID).appointment_date).toBe(BOOKED_DATE);
+    });
+
+    it.each([
+      [
+        RoleEnum.CLINIC_ADMIN,
+        CLINIC_ADMIN_ID,
+        'en',
+        'Only accounts with the CUSTOMER role can change an appointment request.',
+      ],
+      [
+        RoleEnum.ADMIN,
+        ADMIN_ID,
+        'vi',
+        'Chỉ tài khoản có vai trò CUSTOMER được sửa yêu cầu đặt lịch.',
+      ],
+    ])('returns 403 to %s, in %s', async (role, sub, language, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await update(
+        PENDING_ID,
+        { notes: 'x' },
+        { sub, role, language },
+      ).expect(403);
+      expect(response.body).toMatchObject({ statusCode: 403, message });
+      expect(row(PENDING_ID)).toEqual(before);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await update(
+        'not-a-uuid',
+        { notes: 'x' },
+        { language },
+      ).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const before = snapshotOf(PENDING_ID);
+      const response = await request(app.getHttpServer())
+        .patch(`/api/appointments/${PENDING_ID}`)
+        .set('Accept-Language', language)
+        .send({ notes: 'x' })
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expect(row(PENDING_ID)).toEqual(before);
+    });
   });
 
   describe('POST /api/appointments/:id/approve', () => {
@@ -2400,6 +3335,293 @@ describe('Appointments API', () => {
         .expect(401);
       expect(response.body).toMatchObject({ statusCode: 401, message });
       expectUnchanged(PENDING_ID, S.PENDING);
+    });
+  });
+
+  describe('POST /api/appointments/:id/complete', () => {
+    const CONFIRMED_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_CLINIC_CONFIRMED_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const REVIEWED_AT = new Date('2026-12-19T09:00:00.000Z');
+
+    beforeEach(() => {
+      stored = [
+        {
+          ...appointment(CONFIRMED_ID, {
+            pet_id: PET_ID,
+            clinic_id: CLINIC_ID,
+            requested_by: CUSTOMER_ID,
+            appointment_date: '2026-12-22',
+            status: AppointmentStatusEnum.CONFIRMED,
+            created_at: '2026-12-18T08:00:00.000Z',
+          }),
+          reviewed_by: CLINIC_ADMIN_ID,
+          reviewed_at: REVIEWED_AT,
+        },
+        appointment(OTHER_CLINIC_CONFIRMED_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const complete = (
+      id: string,
+      {
+        sub = CLINIC_ADMIN_ID,
+        role = RoleEnum.CLINIC_ADMIN as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .post(`/api/appointments/${id}/complete`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    const statusOf = (id: string) => stored.find((a) => a.id === id)!.status;
+
+    const expectUnchanged = (id: string, status: AppointmentStatusEnum) => {
+      expect(statusOf(id)).toBe(status);
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    };
+
+    it('completes a confirmed appointment of the clinic admin’s clinic and returns it', async () => {
+      const response = await complete(CONFIRMED_ID).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toMatchObject({
+        id: CONFIRMED_ID,
+        status: 'COMPLETED',
+        // The reviewer of the approval stays; completing is not a review.
+        reviewed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        reviewed_at: REVIEWED_AT.toISOString(),
+        rejection_reason: null,
+        cancellation_reason: null,
+        pet: { id: PET_ID, name: 'Milo', species: 'Dog' },
+        clinic: { id: CLINIC_ID, name: 'Sunrise Pet Clinic' },
+        requested_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+      });
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.COMPLETED);
+      expect(statusOf(OTHER_CLINIC_CONFIRMED_ID)).toBe(
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('writes one status history row, nothing else, and runs afterCommit once', async () => {
+      await complete(CONFIRMED_ID).expect(200);
+
+      expect(histories).toEqual([
+        {
+          appointment_id: CONFIRMED_ID,
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.CONFIRMED,
+          new_status: AppointmentStatusEnum.COMPLETED,
+          reason: null,
+        },
+      ]);
+      // No medical record or other row is created with the completion.
+      expect(manager.insert).toHaveBeenCalledExactlyOnceWith(
+        AppointmentStatusHistoryEntity,
+        expect.anything(),
+      );
+      expect(afterCommit).toHaveBeenCalledExactlyOnceWith({
+        appointmentId: CONFIRMED_ID,
+        fromStatus: AppointmentStatusEnum.CONFIRMED,
+        toStatus: AppointmentStatusEnum.COMPLETED,
+        changedBy: CLINIC_ADMIN_ID,
+        reason: null,
+      });
+    });
+
+    it('lets an admin complete an appointment of any clinic', async () => {
+      const response = await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(200);
+      expect(response.body.data).toMatchObject({
+        status: 'COMPLETED',
+        reviewed_by: null,
+      });
+      expect(histories).toMatchObject([{ changed_by: ADMIN_ID }]);
+    });
+
+    it('answers a clinic admin of another clinic exactly as if the appointment did not exist', async () => {
+      const outOfScope = await complete(OTHER_CLINIC_CONFIRMED_ID).expect(404);
+      const missing = await complete(MISSING_ID).expect(404);
+
+      expect(outOfScope.body.message).toBe('Appointment not found.');
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(
+        OTHER_CLINIC_CONFIRMED_ID,
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('returns 404 to a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await complete(CONFIRMED_ID).expect(404);
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
+    });
+
+    it('does not let a clinic admin who is also a customer complete their own booking at another clinic', async () => {
+      const response = await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: OTHER_CUSTOMER_ID,
+        role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+      }).expect(404);
+
+      expect(response.body.message).toBe('Appointment not found.');
+      expect(listConditions).not.toContain(
+        'appointment.requested_by = :scopeUserId',
+      );
+      expectUnchanged(
+        OTHER_CLINIC_CONFIRMED_ID,
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await complete(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      AppointmentStatusEnum.PENDING,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 for an appointment that is %s and changes nothing',
+      async (status) => {
+        stored[0].status = status;
+        const response = await complete(CONFIRMED_ID).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          message:
+            "This status change is not allowed for the appointment's current status or your role.",
+          error: 'APPOINTMENT_INVALID_TRANSITION',
+        });
+        expectUnchanged(CONFIRMED_ID, status);
+      },
+    );
+
+    it('returns 409 to an admin for a pending appointment', async () => {
+      stored[1].status = AppointmentStatusEnum.PENDING;
+      await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(409);
+      expectUnchanged(OTHER_CLINIC_CONFIRMED_ID, AppointmentStatusEnum.PENDING);
+    });
+
+    it('returns the 409 message in Vietnamese', async () => {
+      stored[0].status = AppointmentStatusEnum.PENDING;
+      const response = await complete(CONFIRMED_ID, { language: 'vi' }).expect(
+        409,
+      );
+      expect(response.body.message).toBe(
+        'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
+      );
+    });
+
+    it('returns 409 when another request changed the status after it was read', async () => {
+      // The transaction reads CONFIRMED, but a concurrent cancel has already committed.
+      manager.findOne.mockImplementationOnce(() => {
+        const row = { ...stored[0] };
+        stored[0].status = AppointmentStatusEnum.CANCELLED;
+        return Promise.resolve(row);
+      });
+
+      const response = await complete(CONFIRMED_ID).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CANCELLED);
+    });
+
+    it('lets only one of two concurrent completions succeed', async () => {
+      const responses = await Promise.all([
+        complete(CONFIRMED_ID),
+        complete(CONFIRMED_ID, { sub: ADMIN_ID, role: RoleEnum.ADMIN }),
+      ]);
+
+      expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+        200, 409,
+      ]);
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.COMPLETED);
+      expect(histories).toHaveLength(1);
+      expect(afterCommit).toHaveBeenCalledOnce();
+    });
+
+    it('rolls the status back when the history row cannot be written', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      manager.insert.mockRejectedValueOnce(new Error('history insert failed'));
+
+      await complete(CONFIRMED_ID).expect(500);
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.CONFIRMED);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('still returns 200 when the afterCommit hook fails', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      afterCommit.mockRejectedValueOnce(new Error('notification down'));
+
+      const response = await complete(CONFIRMED_ID).expect(200);
+      expect(response.body.data.status).toBe('COMPLETED');
+      expect(histories).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'en',
+        'Only accounts with the ADMIN or CLINIC_ADMIN role can complete an appointment.',
+      ],
+      [
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn.',
+      ],
+    ])(
+      'returns 403 to the customer who booked it, in %s',
+      async (language, message) => {
+        const response = await complete(CONFIRMED_ID, {
+          sub: CUSTOMER_ID,
+          role: RoleEnum.CUSTOMER,
+          language,
+        }).expect(403);
+
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
+      },
+    );
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await complete('not-a-uuid', { language }).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .post(`/api/appointments/${CONFIRMED_ID}/complete`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
     });
   });
 
