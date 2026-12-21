@@ -79,8 +79,10 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
   // PATCH /:id/status names the status action so a 403 does not reuse either.
   // DELETE names the delete action so a 403 does not reuse the create message.
   // GET /:clinicId/admins names the list action so a 403 does not reuse create.
+  // POST /:clinicId/admins names the assign action so a 403 does not reuse create.
   private forbiddenKey(host: ArgumentsHost): string {
     const request = host.switchToHttp().getRequest<Request>();
+    const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
 
     if (request.method === 'DELETE') {
       return 'errors.clinics.forbidden_delete';
@@ -90,11 +92,13 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
       return 'errors.clinics.forbidden_admins';
     }
 
+    if (request.method === 'POST' && path.endsWith('/admins')) {
+      return 'errors.clinics.forbidden_assign_admin';
+    }
+
     if (request.method !== 'PATCH') {
       return 'errors.clinics.forbidden';
     }
-
-    const path = (request.originalUrl ?? request.url ?? '').split('?')[0];
 
     if (path.includes('/services/')) {
       return 'errors.clinics.service_status_forbidden';

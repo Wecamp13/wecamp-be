@@ -6,6 +6,7 @@ import { PassportModule } from '@nestjs/passport';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -22,6 +23,7 @@ import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
 import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
+import { RoleEntity } from '../roles/entities/role.entity.js';
 
 describe('Clinics API', () => {
   const secret = 'clinics-endpoint-test-secret';
@@ -229,8 +231,19 @@ describe('Clinics API', () => {
   const adminCreate = vi.fn((values: Partial<ClinicAdminEntity>) => ({
     ...values,
   }));
-  const adminSave = vi.fn(async (entities: Partial<ClinicAdminEntity>[]) =>
-    entities.map((entity) => ({ ...entity })),
+  const adminSave = vi.fn(
+    async (
+      entities: Partial<ClinicAdminEntity> | Partial<ClinicAdminEntity>[],
+    ) => {
+      if (Array.isArray(entities)) {
+        return entities.map((entity) => ({ ...entity }));
+      }
+
+      return {
+        ...entities,
+        joined_at: entities.joined_at ?? createdAt,
+      };
+    },
   );
   const adminFind = vi.fn();
   const adminFindOne = vi.fn(
@@ -241,12 +254,17 @@ describe('Clinics API', () => {
       return (
         adminRows.find(
           (row) =>
-            row.user_id === where.user_id && row.clinic_id === where.clinic_id,
+            (where.user_id === undefined || row.user_id === where.user_id) &&
+            (where.clinic_id === undefined ||
+              row.clinic_id === where.clinic_id),
         ) ?? null
       );
     },
   );
   const userFind = vi.fn();
+  const userFindOne = vi.fn();
+  const userSave = vi.fn(async (entity: Partial<UserEntity>) => entity);
+  const roleFindOne = vi.fn();
   const softDelete = vi.fn(async (id: string) => {
     const row = rows.find((item) => item.id === id && item.deleted_at == null);
     if (!row) {
@@ -274,10 +292,18 @@ describe('Clinics API', () => {
         return clinicRepository;
       }
       if (entity === ClinicAdminEntity) {
-        return { create: adminCreate, save: adminSave, find: adminFind };
+        return {
+          create: adminCreate,
+          save: adminSave,
+          find: adminFind,
+          findOne: adminFindOne,
+        };
       }
       if (entity === UserEntity) {
-        return { find: userFind };
+        return { find: userFind, findOne: userFindOne, save: userSave };
+      }
+      if (entity === RoleEntity) {
+        return { findOne: roleFindOne };
       }
       throw new Error('Unexpected repository requested');
     }),
@@ -286,6 +312,12 @@ describe('Clinics API', () => {
     async (callback: (manager: typeof transactionManager) => unknown) =>
       callback(transactionManager),
   );
+  const dataSource = {
+    transaction: vi.fn(
+      async (callback: (manager: typeof transactionManager) => unknown) =>
+        callback(transactionManager),
+    ),
+  };
 
   let app: INestApplication<App>;
 
@@ -351,6 +383,10 @@ describe('Clinics API', () => {
           },
         },
         {
+          provide: DataSource,
+          useValue: dataSource,
+        },
+        {
           provide: 'REDIS_CLIENT',
           useValue: { get: redisGet },
         },
@@ -388,10 +424,19 @@ describe('Clinics API', () => {
     adminFind.mockReset();
     adminFindOne.mockClear();
     userFind.mockReset();
+    userFindOne.mockReset();
+    userSave.mockClear();
+    roleFindOne.mockReset();
     clinicRepository.manager.transaction.mockClear();
+    dataSource.transaction.mockClear();
     transactionManager.getRepository.mockClear();
     adminFind.mockResolvedValue([]);
     userFind.mockResolvedValue([]);
+    userFindOne.mockResolvedValue(null);
+    roleFindOne.mockResolvedValue({
+      id: 'role-clinic-admin',
+      name: RoleEnum.CLINIC_ADMIN,
+    });
     redisGet.mockReset();
     redisGet.mockResolvedValue(null);
     sunrise.deleted_at = undefined;
@@ -2789,6 +2834,322 @@ describe('Clinics API', () => {
           'application/json': {
             schema: {
               $ref: '#/components/schemas/ClinicAdminListResponseDto',
+            },
+          },
+        },
+      });
+    });
+  });
+
+  describe('POST /api/clinics/:clinicId/admins', () => {
+    const unknownClinicId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const unknownUserId = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    const newAdminId = 'd4e5f6a7-b8c9-4012-8def-012345678901';
+    const newAdmin = {
+      id: newAdminId,
+      email: 'hoa.admin@example.com',
+      full_name: 'Hoa Le',
+      phone: '0903333333',
+      avatar_url: null,
+      password_hash: 'secret-hash-must-not-leak',
+      roles: [{ name: RoleEnum.CUSTOMER }],
+    };
+    const existingClinicAdmin = {
+      id: newAdminId,
+      email: 'hoa.admin@example.com',
+      full_name: 'Hoa Le',
+      phone: '0903333333',
+      avatar_url: null,
+      password_hash: 'secret-hash-must-not-leak',
+      roles: [{ name: RoleEnum.CLINIC_ADMIN }],
+    };
+    const notFound = (message: string) => ({
+      statusCode: 404,
+      message,
+      error: 'Not Found',
+    });
+    const assignedAdmin = (joinedAt: string) => ({
+      user_id: newAdminId,
+      clinic_id: riverside.id,
+      joined_at: joinedAt,
+      email: newAdmin.email,
+      full_name: newAdmin.full_name,
+      phone: newAdmin.phone,
+      avatar_url: newAdmin.avatar_url,
+    });
+
+    it('lets ADMIN assign a clinic administrator and returns 201 without password_hash', async () => {
+      userFindOne.mockResolvedValue(existingClinicAdmin);
+
+      const response = await request(app.getHttpServer())
+        .post(`/api/clinics/${riverside.id}/admins`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ user_id: newAdminId })
+        .expect(201);
+
+      const joinedAt = (response.body as { data: { joined_at: string } }).data
+        .joined_at;
+
+      expect(response.body).toEqual({
+        code: 201,
+        message: 'Success',
+        data: assignedAdmin(joinedAt),
+      });
+      expect(JSON.stringify(response.body)).not.toContain('password_hash');
+      expect(dataSource.transaction).toHaveBeenCalledOnce();
+      expect(transactionManager.getRepository).toHaveBeenCalledWith(UserEntity);
+      expect(transactionManager.getRepository).toHaveBeenCalledWith(
+        ClinicAdminEntity,
+      );
+      expect(userSave).not.toHaveBeenCalled();
+      expect(adminSave).toHaveBeenCalledOnce();
+      expect(adminSave.mock.calls[0]?.[0]).toMatchObject({
+        user_id: newAdminId,
+        clinic_id: riverside.id,
+      });
+      expect(adminSave.mock.calls[0]?.[0]).toHaveProperty('joined_at');
+    });
+
+    it('adds the CLINIC_ADMIN role inside the transaction when the user does not have it', async () => {
+      userFindOne.mockResolvedValue({ ...newAdmin });
+
+      await request(app.getHttpServer())
+        .post(`/api/clinics/${riverside.id}/admins`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ user_id: newAdminId })
+        .expect(201);
+
+      expect(dataSource.transaction).toHaveBeenCalledOnce();
+      expect(transactionManager.getRepository).toHaveBeenCalledWith(UserEntity);
+      expect(transactionManager.getRepository).toHaveBeenCalledWith(RoleEntity);
+      expect(transactionManager.getRepository).toHaveBeenCalledWith(
+        ClinicAdminEntity,
+      );
+      expect(userSave).toHaveBeenCalledOnce();
+      expect(userSave.mock.calls[0]?.[0]?.roles).toEqual([
+        { name: RoleEnum.CUSTOMER },
+        { id: 'role-clinic-admin', name: RoleEnum.CLINIC_ADMIN },
+      ]);
+      expect(adminSave).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['en', 'User not found'],
+      ['vi', 'Không tìm thấy người dùng'],
+    ])(
+      'returns 404 in %s when the user is missing and does not save',
+      async (language, message) => {
+        userFindOne.mockResolvedValue(null);
+
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${riverside.id}/admins`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ user_id: unknownUserId })
+          .expect(404, notFound(message));
+
+        expect(adminSave).not.toHaveBeenCalled();
+        expect(userSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s when the clinic is missing and does not save',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${unknownClinicId}/admins`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ user_id: newAdminId })
+          .expect(404, notFound(message));
+
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+        expect(userSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'Clinic not found.'],
+      ['vi', 'Không tìm thấy phòng khám.'],
+    ])(
+      'returns 404 in %s for a soft-deleted clinic and does not save',
+      async (language, message) => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${deleted.id}/admins`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ user_id: newAdminId })
+          .expect(404, notFound(message));
+
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        'One or more clinic administrators are already assigned to another clinic.',
+      ],
+      [
+        'vi',
+        'Một hoặc nhiều quản trị viên phòng khám đã được gán cho phòng khám khác.',
+      ],
+    ])(
+      'returns 409 in %s for a duplicate assignment and does not save twice',
+      async (language, message) => {
+        userFindOne.mockResolvedValue({
+          ...existingClinicAdmin,
+          id: sunriseAdmin.user_id,
+        });
+
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${sunrise.id}/admins`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ user_id: sunriseAdmin.user_id })
+          .expect(409, {
+            statusCode: 409,
+            message,
+            error: 'Conflict',
+          });
+
+        expect(adminFindOne).toHaveBeenCalledWith({
+          where: { user_id: sunriseAdmin.user_id },
+        });
+        expect(adminSave).not.toHaveBeenCalled();
+        expect(userSave).not.toHaveBeenCalled();
+      },
+    );
+
+    it('does not leave a partial assignment when the clinic_admins write fails', async () => {
+      userFindOne.mockResolvedValue({ ...newAdmin });
+      adminSave.mockRejectedValueOnce(new Error('clinic_admins write failed'));
+
+      await request(app.getHttpServer())
+        .post(`/api/clinics/${riverside.id}/admins`)
+        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+        .send({ user_id: newAdminId })
+        .expect(500);
+
+      expect(dataSource.transaction).toHaveBeenCalledOnce();
+      expect(userSave).toHaveBeenCalledOnce();
+      expect(adminSave).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('rejects a missing token in %s', async (language, message) => {
+      await request(app.getHttpServer())
+        .post(`/api/clinics/${riverside.id}/admins`)
+        .set('Accept-Language', language)
+        .send({ user_id: newAdminId })
+        .expect(401, {
+          statusCode: 401,
+          message,
+          error: 'Unauthorized',
+        });
+
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(adminSave).not.toHaveBeenCalled();
+      expect(userSave).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.CUSTOMER,
+        'en',
+        'Only accounts with the ADMIN role can assign a clinic administrator.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được gán quản trị viên phòng khám.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'en',
+        'Only accounts with the ADMIN role can assign a clinic administrator.',
+      ],
+      [
+        RoleEnum.CLINIC_ADMIN,
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN được gán quản trị viên phòng khám.',
+      ],
+    ])(
+      'rejects %s in %s and does not write',
+      async (role, language, message) => {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${riverside.id}/admins`)
+          .set('Accept-Language', language)
+          .auth(tokenFor('staff', role), { type: 'bearer' })
+          .send({ user_id: newAdminId })
+          .expect(403, {
+            statusCode: 403,
+            message,
+            error: 'Forbidden',
+          });
+
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(adminSave).not.toHaveBeenCalled();
+        expect(userSave).not.toHaveBeenCalled();
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it('documents ADMIN assign with 201, 400, 401, 403, 404, and 409', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics/{clinicId}/admins']?.post;
+
+      expect(operation?.tags).toEqual(['Clinics']);
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation).toMatchObject({
+        summary: 'Gán quản trị viên phòng khám',
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'path',
+            name: 'clinicId',
+            required: true,
+            schema: { type: 'string', format: 'uuid' },
+          }),
+        ]),
+        responses: {
+          '201': {
+            description: 'Quản trị viên đã được gán cho phòng khám.',
+          },
+          '400': {
+            description: 'ID phòng khám hoặc dữ liệu gán không hợp lệ.',
+          },
+          '401': {
+            description:
+              'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+          },
+          '403': {
+            description:
+              'Chỉ tài khoản có vai trò ADMIN được gán quản trị viên phòng khám.',
+          },
+          '404': {
+            description: 'Không tìm thấy phòng khám hoặc người dùng.',
+          },
+          '409': {
+            description:
+              'Người dùng đã được gán làm quản trị viên của phòng khám này hoặc phòng khám khác.',
+          },
+        },
+      });
+      expect(operation?.responses?.['201']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              $ref: '#/components/schemas/ClinicAdminAssignmentResponseDto',
             },
           },
         },

@@ -5,10 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
-import type { EntityManager, Repository } from 'typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
@@ -20,6 +20,7 @@ import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import type { ClinicAdminListItemDto } from './dto/clinic-admin-list-item.dto.js';
 import type { ClinicAdminsQueryDto } from './dto/clinic-admins-query.dto.js';
+import type { AssignClinicAdminDto } from './dto/assign-clinic-admin.dto.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
@@ -35,6 +36,8 @@ export class ClinicsService {
     private readonly clinics: Repository<ClinicEntity>,
     @InjectRepository(ClinicAdminEntity)
     private readonly clinicAdmins: Repository<ClinicAdminEntity>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     private readonly i18n: I18nService,
   ) {}
 
@@ -394,6 +397,86 @@ export class ClinicsService {
         total_pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  async assignAdmin(
+    clinicId: string,
+    dto: AssignClinicAdminDto,
+  ): Promise<ClinicAdminListItemDto> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const userRepo = manager.getRepository(UserEntity);
+        const roleRepo = manager.getRepository(RoleEntity);
+        const clinicAdminRepo = manager.getRepository(ClinicAdminEntity);
+
+        const user = await userRepo.findOne({
+          where: { id: dto.user_id },
+          relations: { roles: true },
+        });
+
+        if (!user) {
+          throw new NotFoundException(
+            this.i18n.t('errors.clinics.user_not_found'),
+          );
+        }
+
+        // Create and register reject a user who already has any clinic_admins
+        // row. The composite primary key is (user_id, clinic_id), but those
+        // endpoints still treat an existing assignment as a conflict.
+        const existingAssignment = await clinicAdminRepo.findOne({
+          where: { user_id: dto.user_id },
+        });
+
+        if (existingAssignment) {
+          throw new ConflictException(
+            this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+          );
+        }
+
+        const hasClinicAdminRole = user.roles?.some(
+          (role) => role.name === RoleEnum.CLINIC_ADMIN,
+        );
+
+        if (!hasClinicAdminRole) {
+          const clinicAdminRole = await roleRepo.findOne({
+            where: { name: RoleEnum.CLINIC_ADMIN },
+          });
+
+          if (!clinicAdminRole) {
+            throw new NotFoundException(
+              this.i18n.t('errors.clinics.clinic_admin_role_not_found'),
+            );
+          }
+
+          user.roles = [...(user.roles ?? []), clinicAdminRole];
+          await userRepo.save(user);
+        }
+
+        const saved = await clinicAdminRepo.save(
+          clinicAdminRepo.create({
+            user_id: user.id,
+            clinic_id: clinicId,
+            joined_at: new Date(),
+          }),
+        );
+        saved.user = user;
+
+        return this.toAdminListItem(saved);
+      });
+    } catch (error) {
+      this.rethrowConstraintViolation(error);
+      throw error;
+    }
   }
 
   async register(userId: string, dto: ClinicRegisterDto) {
