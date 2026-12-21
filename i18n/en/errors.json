@@ -118,6 +118,8 @@
     "duplicate": "This pet already has a pending or confirmed appointment at this clinic on the selected date.",
     "unauthorized": "You are not signed in or your session is invalid.",
     "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment.",
-    "list_forbidden": "Your account does not have a role that can view appointments."
+    "list_forbidden": "Your account does not have a role that can view appointments.",
+    "view_forbidden": "Your account does not have a role that can view this appointment.",
+    "invalid_id": "The appointment ID is invalid."
   }
 }

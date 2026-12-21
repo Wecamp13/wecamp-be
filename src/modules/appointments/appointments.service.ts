@@ -7,7 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
-import type { Repository } from 'typeorm';
+import type { Repository, SelectQueryBuilder } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
@@ -180,19 +180,7 @@ export class AppointmentsService {
     // Counted before the joins: no filter uses them, so the count stays a
     // single-table query.
     const countQuery = qb.clone();
-    const pageQuery = qb
-      // Only the columns the response shows; a soft-deleted pet or clinic still appears.
-      .withDeleted()
-      .leftJoin('appointment.pet', 'pet')
-      .addSelect(['pet.id', 'pet.name', 'pet.species'])
-      .leftJoin('appointment.clinic', 'clinic')
-      .addSelect(['clinic.id', 'clinic.name'])
-      .leftJoin('appointment.clinic_service', 'clinic_service')
-      .addSelect(['clinic_service.id', 'clinic_service.name'])
-      .leftJoin('appointment.requester', 'requester')
-      .addSelect(['requester.id', 'requester.full_name'])
-      .leftJoin('appointment.reviewer', 'reviewer')
-      .addSelect(['reviewer.id', 'reviewer.full_name'])
+    const pageQuery = this.joinResponseRelations(qb)
       .orderBy(sortColumn, sort_order)
       .addOrderBy('appointment.id', 'DESC')
       // Every join is many-to-one, so plain OFFSET/LIMIT pages the rows correctly.
@@ -207,6 +195,55 @@ export class AppointmentsService {
       items: appointments.map((appointment) => this.toDto(appointment)),
       meta: { total, page, limit, total_pages: Math.ceil(total / limit) },
     };
+  }
+
+  async findOne(
+    id: string,
+    viewer: AppointmentViewer,
+  ): Promise<AppointmentDto> {
+    return this.toDto(await this.findOneInScope(id, viewer));
+  }
+
+  /**
+   * Loads one appointment the actor may see, with the related columns the
+   * response shows. An appointment outside the actor's scope gets the same 404
+   * as a missing one, so its existence is not revealed. Any endpoint that works on a
+   * single appointment should look it up here to share these rules.
+   *
+   * The result is for reading only. Its relations hold just the columns the
+   * response shows, and TypeORM takes a foreign key from a loaded relation over
+   * the column, so changing clinic_service_id on it and calling save() would
+   * keep the old service without an error. To write, use update() by id.
+   */
+  async findOneInScope(
+    id: string,
+    actor: AppointmentViewer,
+  ): Promise<AppointmentEntity> {
+    const qb = applyAppointmentScope(
+      this.appointments.createQueryBuilder('appointment'),
+      actor,
+    ).andWhere('appointment.id = :id', { id });
+    const appointment = await this.joinResponseRelations(qb).getOne();
+    if (!appointment) throw this.notFound('errors.appointments.not_found');
+    return appointment;
+  }
+
+  // Only the columns the response shows; a soft-deleted pet or clinic still appears.
+  private joinResponseRelations(
+    qb: SelectQueryBuilder<AppointmentEntity>,
+  ): SelectQueryBuilder<AppointmentEntity> {
+    return qb
+      .withDeleted()
+      .leftJoin('appointment.pet', 'pet')
+      .addSelect(['pet.id', 'pet.name', 'pet.species'])
+      .leftJoin('appointment.clinic', 'clinic')
+      .addSelect(['clinic.id', 'clinic.name'])
+      .leftJoin('appointment.clinic_service', 'clinic_service')
+      .addSelect(['clinic_service.id', 'clinic_service.name'])
+      .leftJoin('appointment.requester', 'requester')
+      .addSelect(['requester.id', 'requester.full_name'])
+      .leftJoin('appointment.reviewer', 'reviewer')
+      .addSelect(['reviewer.id', 'reviewer.full_name']);
   }
 
   private async findDto(id: string): Promise<AppointmentDto> {
