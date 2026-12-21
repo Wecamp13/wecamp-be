@@ -40,6 +40,10 @@ export const CANCELLER_ROLES = [
   RoleEnum.ADMIN,
 ] as const;
 
+// Roles that may mark a CONFIRMED appointment as COMPLETED. The complete endpoint uses
+// it for @Roles and for the scope lookup.
+export const COMPLETER_ROLES = [RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN] as const;
+
 export function allowedRolesFor(
   from: AppointmentStatusEnum,
   to: AppointmentStatusEnum,

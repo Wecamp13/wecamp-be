@@ -34,7 +34,11 @@ import {
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
-import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
+import {
+  CANCELLER_ROLES,
+  COMPLETER_ROLES,
+  REVIEWER_ROLES,
+} from './appointment-transitions.js';
 import { AppointmentsAccessExceptionFilter } from './appointments-access-exception.filter.js';
 import { AppointmentsService } from './appointments.service.js';
 import {
@@ -388,5 +392,45 @@ export class AppointmentsController {
     @Body(cancelBodyPipe) dto: Readonly<CancelAppointmentDto>,
   ): Promise<AppointmentDto> {
     return this.appointmentsService.cancel(id, request.user, dto.reason);
+  }
+
+  @Post(':id/complete')
+  @HttpCode(HttpStatus.OK)
+  @Roles(...COMPLETER_ROLES)
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Đánh dấu lịch hẹn đã hoàn thành (CONFIRMED -> COMPLETED)',
+    description:
+      'Không có request body. CLINIC_ADMIN chỉ hoàn thành được lịch hẹn của phòng khám được gán cho mình, ADMIN hoàn thành được tất cả. Chỉ lịch hẹn CONFIRMED mới hoàn thành được; một dòng lịch sử trạng thái được ghi lại. Không tự tạo hồ sơ bệnh án. Lịch hẹn ngoài phạm vi trả về 404 giống như lịch hẹn không tồn tại.',
+  })
+  @ApiOkResponse({
+    type: AppointmentResponseDto,
+    description: 'Hoàn thành thành công, trả về lịch hẹn đã cập nhật.',
+  })
+  @ApiBadRequestResponse({ description: 'ID lịch hẹn không phải UUID.' })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Lịch hẹn không tồn tại hoặc nằm ngoài phạm vi phòng khám của bạn.',
+  })
+  @ApiConflictResponse({
+    description:
+      'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không ở trạng thái CONFIRMED (còn chờ duyệt, hoặc đã từ chối, hủy hay hoàn thành).',
+  })
+  @UseFilters(
+    new AppointmentsAccessExceptionFilter(
+      'errors.appointments.complete_forbidden',
+    ),
+  )
+  complete(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseAppointmentIdPipe) id: string,
+  ): Promise<AppointmentDto> {
+    return this.appointmentsService.complete(id, request.user);
   }
 }

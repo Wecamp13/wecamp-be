@@ -2403,6 +2403,293 @@ describe('Appointments API', () => {
     });
   });
 
+  describe('POST /api/appointments/:id/complete', () => {
+    const CONFIRMED_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_CLINIC_CONFIRMED_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const REVIEWED_AT = new Date('2026-12-19T09:00:00.000Z');
+
+    beforeEach(() => {
+      stored = [
+        {
+          ...appointment(CONFIRMED_ID, {
+            pet_id: PET_ID,
+            clinic_id: CLINIC_ID,
+            requested_by: CUSTOMER_ID,
+            appointment_date: '2026-12-22',
+            status: AppointmentStatusEnum.CONFIRMED,
+            created_at: '2026-12-18T08:00:00.000Z',
+          }),
+          reviewed_by: CLINIC_ADMIN_ID,
+          reviewed_at: REVIEWED_AT,
+        },
+        appointment(OTHER_CLINIC_CONFIRMED_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+    });
+
+    const complete = (
+      id: string,
+      {
+        sub = CLINIC_ADMIN_ID,
+        role = RoleEnum.CLINIC_ADMIN as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .post(`/api/appointments/${id}/complete`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    const statusOf = (id: string) => stored.find((a) => a.id === id)!.status;
+
+    const expectUnchanged = (id: string, status: AppointmentStatusEnum) => {
+      expect(statusOf(id)).toBe(status);
+      expect(histories).toEqual([]);
+      expect(afterCommit).not.toHaveBeenCalled();
+    };
+
+    it('completes a confirmed appointment of the clinic admin’s clinic and returns it', async () => {
+      const response = await complete(CONFIRMED_ID).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toMatchObject({
+        id: CONFIRMED_ID,
+        status: 'COMPLETED',
+        // The reviewer of the approval stays; completing is not a review.
+        reviewed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        reviewed_at: REVIEWED_AT.toISOString(),
+        rejection_reason: null,
+        cancellation_reason: null,
+        pet: { id: PET_ID, name: 'Milo', species: 'Dog' },
+        clinic: { id: CLINIC_ID, name: 'Sunrise Pet Clinic' },
+        requested_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+      });
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.COMPLETED);
+      expect(statusOf(OTHER_CLINIC_CONFIRMED_ID)).toBe(
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('writes one status history row, nothing else, and runs afterCommit once', async () => {
+      await complete(CONFIRMED_ID).expect(200);
+
+      expect(histories).toEqual([
+        {
+          appointment_id: CONFIRMED_ID,
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.CONFIRMED,
+          new_status: AppointmentStatusEnum.COMPLETED,
+          reason: null,
+        },
+      ]);
+      // No medical record or other row is created with the completion.
+      expect(manager.insert).toHaveBeenCalledExactlyOnceWith(
+        AppointmentStatusHistoryEntity,
+        expect.anything(),
+      );
+      expect(afterCommit).toHaveBeenCalledExactlyOnceWith({
+        appointmentId: CONFIRMED_ID,
+        fromStatus: AppointmentStatusEnum.CONFIRMED,
+        toStatus: AppointmentStatusEnum.COMPLETED,
+        changedBy: CLINIC_ADMIN_ID,
+        reason: null,
+      });
+    });
+
+    it('lets an admin complete an appointment of any clinic', async () => {
+      const response = await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(200);
+      expect(response.body.data).toMatchObject({
+        status: 'COMPLETED',
+        reviewed_by: null,
+      });
+      expect(histories).toMatchObject([{ changed_by: ADMIN_ID }]);
+    });
+
+    it('answers a clinic admin of another clinic exactly as if the appointment did not exist', async () => {
+      const outOfScope = await complete(OTHER_CLINIC_CONFIRMED_ID).expect(404);
+      const missing = await complete(MISSING_ID).expect(404);
+
+      expect(outOfScope.body.message).toBe('Appointment not found.');
+      expect(outOfScope.body).toEqual(missing.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expectUnchanged(
+        OTHER_CLINIC_CONFIRMED_ID,
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('returns 404 to a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await complete(CONFIRMED_ID).expect(404);
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
+    });
+
+    it('does not let a clinic admin who is also a customer complete their own booking at another clinic', async () => {
+      const response = await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: OTHER_CUSTOMER_ID,
+        role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+      }).expect(404);
+
+      expect(response.body.message).toBe('Appointment not found.');
+      expect(listConditions).not.toContain(
+        'appointment.requested_by = :scopeUserId',
+      );
+      expectUnchanged(
+        OTHER_CLINIC_CONFIRMED_ID,
+        AppointmentStatusEnum.CONFIRMED,
+      );
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await complete(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      AppointmentStatusEnum.PENDING,
+      AppointmentStatusEnum.REJECTED,
+      AppointmentStatusEnum.CANCELLED,
+      AppointmentStatusEnum.COMPLETED,
+    ])(
+      'returns 409 for an appointment that is %s and changes nothing',
+      async (status) => {
+        stored[0].status = status;
+        const response = await complete(CONFIRMED_ID).expect(409);
+
+        expect(response.body).toMatchObject({
+          statusCode: 409,
+          message:
+            "This status change is not allowed for the appointment's current status or your role.",
+          error: 'APPOINTMENT_INVALID_TRANSITION',
+        });
+        expectUnchanged(CONFIRMED_ID, status);
+      },
+    );
+
+    it('returns 409 to an admin for a pending appointment', async () => {
+      stored[1].status = AppointmentStatusEnum.PENDING;
+      await complete(OTHER_CLINIC_CONFIRMED_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(409);
+      expectUnchanged(OTHER_CLINIC_CONFIRMED_ID, AppointmentStatusEnum.PENDING);
+    });
+
+    it('returns the 409 message in Vietnamese', async () => {
+      stored[0].status = AppointmentStatusEnum.PENDING;
+      const response = await complete(CONFIRMED_ID, { language: 'vi' }).expect(
+        409,
+      );
+      expect(response.body.message).toBe(
+        'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
+      );
+    });
+
+    it('returns 409 when another request changed the status after it was read', async () => {
+      // The transaction reads CONFIRMED, but a concurrent cancel has already committed.
+      manager.findOne.mockImplementationOnce(() => {
+        const row = { ...stored[0] };
+        stored[0].status = AppointmentStatusEnum.CANCELLED;
+        return Promise.resolve(row);
+      });
+
+      const response = await complete(CONFIRMED_ID).expect(409);
+      expect(response.body.error).toBe('APPOINTMENT_INVALID_TRANSITION');
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CANCELLED);
+    });
+
+    it('lets only one of two concurrent completions succeed', async () => {
+      const responses = await Promise.all([
+        complete(CONFIRMED_ID),
+        complete(CONFIRMED_ID, { sub: ADMIN_ID, role: RoleEnum.ADMIN }),
+      ]);
+
+      expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+        200, 409,
+      ]);
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.COMPLETED);
+      expect(histories).toHaveLength(1);
+      expect(afterCommit).toHaveBeenCalledOnce();
+    });
+
+    it('rolls the status back when the history row cannot be written', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      manager.insert.mockRejectedValueOnce(new Error('history insert failed'));
+
+      await complete(CONFIRMED_ID).expect(500);
+      expect(statusOf(CONFIRMED_ID)).toBe(AppointmentStatusEnum.CONFIRMED);
+      expect(afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('still returns 200 when the afterCommit hook fails', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      afterCommit.mockRejectedValueOnce(new Error('notification down'));
+
+      const response = await complete(CONFIRMED_ID).expect(200);
+      expect(response.body.data.status).toBe('COMPLETED');
+      expect(histories).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'en',
+        'Only accounts with the ADMIN or CLINIC_ADMIN role can complete an appointment.',
+      ],
+      [
+        'vi',
+        'Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn.',
+      ],
+    ])(
+      'returns 403 to the customer who booked it, in %s',
+      async (language, message) => {
+        const response = await complete(CONFIRMED_ID, {
+          sub: CUSTOMER_ID,
+          role: RoleEnum.CUSTOMER,
+          language,
+        }).expect(403);
+
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
+      },
+    );
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await complete('not-a-uuid', { language }).expect(400);
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .post(`/api/appointments/${CONFIRMED_ID}/complete`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expectUnchanged(CONFIRMED_ID, AppointmentStatusEnum.CONFIRMED);
+    });
+  });
+
   describe('applyAppointmentScope', () => {
     it('matches nothing for a viewer with no appointment role', () => {
       const qb = createQueryBuilder('appointment');

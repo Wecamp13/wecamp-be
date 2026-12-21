@@ -123,6 +123,7 @@
     "invalid_id": "ID lịch hẹn không hợp lệ.",
     "approve_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được duyệt lịch hẹn.",
     "reject_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được từ chối lịch hẹn.",
-    "cancel_forbidden": "Tài khoản của bạn không có vai trò được hủy lịch hẹn."
+    "cancel_forbidden": "Tài khoản của bạn không có vai trò được hủy lịch hẹn.",
+    "complete_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn."
   }
 }
