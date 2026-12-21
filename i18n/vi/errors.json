@@ -86,7 +86,8 @@
     "not_found": "Không tìm thấy hồ sơ người dùng",
     "phone_already_exists": "Số điện thoại này đã được sử dụng",
     "passwords_do_not_match": "Mật khẩu mới và mật khẩu xác nhận không khớp",
-    "old_password_incorrect": "Mật khẩu hiện tại không chính xác"
+    "old_password_incorrect": "Mật khẩu hiện tại không chính xác",
+    "new_password_same_as_current": "Mật khẩu mới phải khác mật khẩu hiện tại"
   },
   "auth": {
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ",

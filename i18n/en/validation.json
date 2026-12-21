@@ -23,6 +23,18 @@
     "duration_positive": "Service duration must be greater than zero.",
     "is_active_must_be_boolean": "is_active must be a boolean."
   },
+  "users": {
+    "password": "Password must be a string.",
+    "password_min_length": "Password must be at least 8 characters long.",
+    "password_complexity": "Password must contain at least one uppercase letter, one lowercase letter and one number."
+  },
+  "profile": {
+    "old_password": "Enter your current password.",
+    "new_password": "Enter a new password.",
+    "new_password_min_length": "The new password must be at least 8 characters long.",
+    "new_password_complexity": "The new password must contain at least one uppercase letter, one lowercase letter and one number.",
+    "confirm_password": "Enter the confirmation password."
+  },
   "appointments": {
     "unexpected_field": "Field {property} is not allowed.",
     "pet_id": "Select a valid pet.",
