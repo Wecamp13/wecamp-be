@@ -211,8 +211,30 @@ export class AppointmentsService {
    * transition service, which also runs the afterCommit hook once it commits.
    */
   async approve(id: string, actor: AppointmentViewer): Promise<AppointmentDto> {
+    return this.review(id, actor, AppointmentStatusEnum.CONFIRMED);
+  }
+
+  /**
+   * Rejects a pending request: PENDING -> REJECTED. Like approve, and the
+   * trimmed reason is stored both as rejection_reason and as the reason of the
+   * status history row.
+   */
+  async reject(
+    id: string,
+    actor: AppointmentViewer,
+    reason: string,
+  ): Promise<AppointmentDto> {
+    return this.review(id, actor, AppointmentStatusEnum.REJECTED, reason);
+  }
+
+  private async review(
+    id: string,
+    actor: AppointmentViewer,
+    toStatus: AppointmentStatusEnum.CONFIRMED | AppointmentStatusEnum.REJECTED,
+    reason?: string,
+  ): Promise<AppointmentDto> {
     // Only the reviewer roles count for the scope. An account that is also a
-    // CUSTOMER would otherwise find, and approve, its own booking at a clinic
+    // CUSTOMER would otherwise find, and review, its own booking at a clinic
     // it does not manage.
     const reviewer: AppointmentViewer = {
       sub: actor.sub,
@@ -223,11 +245,7 @@ export class AppointmentsService {
     // Scope first, so an appointment outside the reviewer's clinics is a 404,
     // never a 409 that would reveal its status.
     await this.findOneInScope(id, reviewer);
-    await this.transitions.transition(
-      id,
-      AppointmentStatusEnum.CONFIRMED,
-      reviewer,
-    );
+    await this.transitions.transition(id, toStatus, reviewer, reason);
     return this.findDto(id);
   }
 

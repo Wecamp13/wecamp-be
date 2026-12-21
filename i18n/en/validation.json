@@ -51,6 +51,7 @@
     "status": "Status must be one of {values}.",
     "from_date": "Enter a valid from date in YYYY-MM-DD format.",
     "to_date": "Enter a valid to date in YYYY-MM-DD format.",
-    "date_range": "The to date cannot be earlier than the from date."
+    "date_range": "The to date cannot be earlier than the from date.",
+    "reason": "Enter a rejection reason of 1 to {max} characters."
   }
 }
