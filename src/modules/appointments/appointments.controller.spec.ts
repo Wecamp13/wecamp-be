@@ -9,7 +9,7 @@ import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { Brackets, QueryFailedError } from 'typeorm';
-import type { EntityTarget, FindOneOptions } from 'typeorm';
+import type { EntityTarget, FindManyOptions, FindOneOptions } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter.js';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
@@ -423,6 +423,44 @@ describe('Appointments API', () => {
     return qb;
   }
 
+  // Names of the users who change statuses, for the changed_by of history rows.
+  const userNames: Record<string, string> = {
+    [CUSTOMER_ID]: 'Alice',
+    [CLINIC_ADMIN_ID]: 'Dr. Bob',
+    [ADMIN_ID]: 'Carol Admin',
+  };
+
+  // Reads the in-memory history rows of one appointment, sorted by the order
+  // the service asks for, so a wrong order fails the test.
+  const findHistories = vi.fn(
+    ({ where, order }: FindManyOptions<AppointmentStatusHistoryEntity>) => {
+      const { appointment_id } = where as { appointment_id: string };
+      const keys = Object.entries(order ?? {}) as [string, 'ASC' | 'DESC'][];
+      const rows = histories
+        .filter((row) => row.appointment_id === appointment_id)
+        .sort((a, b) => {
+          for (const [key, direction] of keys) {
+            const left = sortKey(a[key]);
+            const right = sortKey(b[key]);
+            if (left !== right) {
+              const result = left < right ? -1 : 1;
+              return direction === 'ASC' ? result : -result;
+            }
+          }
+          return 0;
+        });
+      return Promise.resolve(
+        rows.map((row) => ({
+          ...row,
+          changer: {
+            id: row.changed_by,
+            full_name: userNames[row.changed_by as string],
+          },
+        })),
+      );
+    },
+  );
+
   let app: INestApplication<App>;
 
   const tokenFor = (sub: string, role: string | string[] = RoleEnum.CUSTOMER) =>
@@ -502,6 +540,10 @@ describe('Appointments API', () => {
             findOneOrFail,
             createQueryBuilder,
           },
+        },
+        {
+          provide: getRepositoryToken(AppointmentStatusHistoryEntity),
+          useValue: { find: findHistories },
         },
         {
           provide: 'REDIS_CLIENT',
@@ -1348,6 +1390,315 @@ describe('Appointments API', () => {
         expect(createQueryBuilder).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('GET /api/appointments/:id/status-history', () => {
+    const APPOINTMENT_ID = '6f1c2d3e-4b5a-4c69-8d7e-9f0a1b2c3d4e';
+    const OTHER_APPOINTMENT_ID = '7a2d3e4f-5c6b-4d7a-9e8f-0a1b2c3d4e5f';
+    const MISSING_ID = '8b3e4f5a-6d7c-4e8b-8f9a-1b2c3d4e5f6a';
+    const CREATED_ROW_ID = '1b5e6c7d-8a9b-4c0d-9e1f-2a3b4c5d6e7f';
+    const CONFIRMED_ROW_ID = '2c6f7d8e-9b0c-4d1e-8f2a-3b4c5d6e7f80';
+    const CANCELLED_ROW_ID = '3d7a8e9f-0c1d-4e2f-9a3b-4c5d6e7f8091';
+
+    const historyRow = (
+      id: string,
+      appointmentId: string,
+      fields: {
+        changed_by: string;
+        old_status: AppointmentStatusEnum | null;
+        new_status: AppointmentStatusEnum;
+        reason?: string | null;
+        created_at: string;
+      },
+    ) => ({
+      id,
+      appointment_id: appointmentId,
+      reason: null,
+      ...fields,
+      created_at: new Date(fields.created_at),
+    });
+
+    beforeEach(() => {
+      stored = [
+        appointment(APPOINTMENT_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: '2026-12-22',
+          status: AppointmentStatusEnum.CANCELLED,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        appointment(OTHER_APPOINTMENT_ID, {
+          pet_id: OTHER_PET_ID,
+          clinic_id: OTHER_CLINIC_ID,
+          requested_by: OTHER_CUSTOMER_ID,
+          appointment_date: '2026-12-23',
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T10:00:00.000Z',
+        }),
+      ];
+      // Stored out of order, so the endpoint has to sort them.
+      histories = [
+        historyRow(CANCELLED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CUSTOMER_ID,
+          old_status: AppointmentStatusEnum.CONFIRMED,
+          new_status: AppointmentStatusEnum.CANCELLED,
+          reason: 'My pet is better now.',
+          created_at: '2026-12-19T15:00:00.000Z',
+        }),
+        historyRow(
+          '9f0a1b2c-3d4e-4f5a-8b6c-7d8e9f0a1b2c',
+          OTHER_APPOINTMENT_ID,
+          {
+            changed_by: OTHER_CUSTOMER_ID,
+            old_status: null,
+            new_status: AppointmentStatusEnum.PENDING,
+            created_at: '2026-12-18T10:00:00.000Z',
+          },
+        ),
+        historyRow(CREATED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CUSTOMER_ID,
+          old_status: null,
+          new_status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+        historyRow(CONFIRMED_ROW_ID, APPOINTMENT_ID, {
+          changed_by: CLINIC_ADMIN_ID,
+          old_status: AppointmentStatusEnum.PENDING,
+          new_status: AppointmentStatusEnum.CONFIRMED,
+          created_at: '2026-12-18T09:30:00.000Z',
+        }),
+      ];
+    });
+
+    const statusHistory = (
+      id: string,
+      {
+        sub = CUSTOMER_ID,
+        role = RoleEnum.CUSTOMER as string | string[],
+        language = 'en',
+      } = {},
+    ) =>
+      request(app.getHttpServer())
+        .get(`/api/appointments/${id}/status-history`)
+        .auth(tokenFor(sub, role), { type: 'bearer' })
+        .set('Accept-Language', language);
+
+    it('returns the status changes oldest first, starting with null -> PENDING', async () => {
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body).toMatchObject({ code: 200, message: 'Success' });
+      expect(response.body.data).toEqual([
+        {
+          id: CREATED_ROW_ID,
+          old_status: null,
+          new_status: 'PENDING',
+          reason: null,
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+          created_at: '2026-12-18T08:00:00.000Z',
+        },
+        {
+          id: CONFIRMED_ROW_ID,
+          old_status: 'PENDING',
+          new_status: 'CONFIRMED',
+          reason: null,
+          changed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+          created_at: '2026-12-18T09:30:00.000Z',
+        },
+        {
+          id: CANCELLED_ROW_ID,
+          old_status: 'CONFIRMED',
+          new_status: 'CANCELLED',
+          reason: 'My pet is better now.',
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+          created_at: '2026-12-19T15:00:00.000Z',
+        },
+      ]);
+    });
+
+    it('asks for created_at then id ascending, only for this appointment, with deleted users', async () => {
+      await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(findHistories).toHaveBeenCalledTimes(1);
+      expect(findHistories).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { appointment_id: APPOINTMENT_ID },
+          order: { created_at: 'ASC', id: 'ASC' },
+          withDeleted: true,
+        }),
+      );
+    });
+
+    it('orders rows written in the same instant by id', async () => {
+      for (const row of histories) {
+        row.created_at = new Date('2026-12-18T08:00:00.000Z');
+      }
+
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body.data.map((row: { id: string }) => row.id)).toEqual([
+        CREATED_ROW_ID,
+        CONFIRMED_ROW_ID,
+        CANCELLED_ROW_ID,
+      ]);
+    });
+
+    it('returns only the creation row for a new appointment', async () => {
+      const response = await statusHistory(OTHER_APPOINTMENT_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+      }).expect(200);
+
+      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data[0]).toMatchObject({
+        old_status: null,
+        new_status: 'PENDING',
+      });
+    });
+
+    it.each([
+      ['the owner', CUSTOMER_ID, RoleEnum.CUSTOMER],
+      ['a clinic admin of the clinic', CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN],
+      ['an admin', ADMIN_ID, RoleEnum.ADMIN],
+    ])('shows the history to %s', async (_case, sub, role) => {
+      const response = await statusHistory(APPOINTMENT_ID, {
+        sub,
+        role,
+      }).expect(200);
+      expect(response.body.data).toHaveLength(3);
+    });
+
+    it.each([
+      ['another customer', OTHER_CUSTOMER_ID, RoleEnum.CUSTOMER],
+      [
+        'a clinic admin of another clinic',
+        OTHER_CLINIC_ADMIN_ID,
+        RoleEnum.CLINIC_ADMIN,
+      ],
+    ])(
+      'answers %s exactly as if the appointment did not exist',
+      async (_case, sub, role) => {
+        const outOfScope = await statusHistory(APPOINTMENT_ID, {
+          sub,
+          role,
+        }).expect(404);
+        const missing = await statusHistory(MISSING_ID, { sub, role }).expect(
+          404,
+        );
+
+        expect(outOfScope.body.message).toBe('Appointment not found.');
+        expect(outOfScope.body).toEqual(missing.body);
+        expect(findHistories).not.toHaveBeenCalled();
+      },
+    );
+
+    it('hides the history from a clinic admin without an assigned clinic', async () => {
+      clinicAdmins = [];
+      await statusHistory(APPOINTMENT_ID, {
+        sub: CLINIC_ADMIN_ID,
+        role: RoleEnum.CLINIC_ADMIN,
+      }).expect(404);
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an admin for an id that does not exist, in Vietnamese', async () => {
+      const response = await statusHistory(MISSING_ID, {
+        sub: ADMIN_ID,
+        role: RoleEnum.ADMIN,
+        language: 'vi',
+      }).expect(404);
+      expect(response.body.message).toBe('Không tìm thấy lịch hẹn.');
+    });
+
+    it.each([
+      ['en', 'The appointment ID is invalid.'],
+      ['vi', 'ID lịch hẹn không hợp lệ.'],
+    ])('returns 400 for an invalid uuid in %s', async (language, message) => {
+      const response = await statusHistory('not-a-uuid', { language }).expect(
+        400,
+      );
+      expect(response.body.message).toBe(message);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'You are not signed in or your session is invalid.'],
+      ['vi', 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.'],
+    ])('returns 401 without a token in %s', async (language, message) => {
+      const response = await request(app.getHttpServer())
+        .get(`/api/appointments/${APPOINTMENT_ID}/status-history`)
+        .set('Accept-Language', language)
+        .expect(401);
+      expect(response.body).toMatchObject({ statusCode: 401, message });
+      expect(findHistories).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'en',
+        'Your account does not have a role that can view this appointment.',
+      ],
+      ['vi', 'Tài khoản của bạn không có vai trò được xem lịch hẹn này.'],
+    ])(
+      'returns 403 for an account without an appointment role in %s',
+      async (language, message) => {
+        const response = await statusHistory(APPOINTMENT_ID, {
+          role: 'GUEST',
+          language,
+        }).expect(403);
+        expect(response.body).toMatchObject({ statusCode: 403, message });
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+        expect(findHistories).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lists the rows the transition service writes, after approve and cancel', async () => {
+      histories = [];
+      stored = [
+        appointment(APPOINTMENT_ID, {
+          pet_id: PET_ID,
+          clinic_id: CLINIC_ID,
+          requested_by: CUSTOMER_ID,
+          appointment_date: tomorrow,
+          status: AppointmentStatusEnum.PENDING,
+          created_at: '2026-12-18T08:00:00.000Z',
+        }),
+      ];
+      await request(app.getHttpServer())
+        .post(`/api/appointments/${APPOINTMENT_ID}/approve`)
+        .auth(tokenFor(CLINIC_ADMIN_ID, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/api/appointments/${APPOINTMENT_ID}/cancel`)
+        .auth(tokenFor(CUSTOMER_ID), { type: 'bearer' })
+        .send({ reason: '  Travelling.  ' })
+        .expect(200);
+      // The database fills id and created_at; give them in insert order here.
+      histories.forEach((row, index) => {
+        row.id = `0000000${index}-0000-4000-8000-000000000000`;
+        row.created_at = new Date(Date.UTC(2026, 11, 19, 8, index));
+      });
+
+      const response = await statusHistory(APPOINTMENT_ID).expect(200);
+
+      expect(response.body.data).toMatchObject([
+        {
+          old_status: 'PENDING',
+          new_status: 'CONFIRMED',
+          reason: null,
+          changed_by: { id: CLINIC_ADMIN_ID, full_name: 'Dr. Bob' },
+        },
+        {
+          old_status: 'CONFIRMED',
+          new_status: 'CANCELLED',
+          reason: 'Travelling.',
+          changed_by: { id: CUSTOMER_ID, full_name: 'Alice' },
+        },
+      ]);
+    });
   });
 
   describe('POST /api/appointments/:id/approve', () => {

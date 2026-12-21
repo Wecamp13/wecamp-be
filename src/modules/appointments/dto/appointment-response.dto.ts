@@ -130,3 +130,32 @@ export class AppointmentListResponseDto extends OmitType(ApiResponseDto, [
   @ApiProperty({ type: AppointmentListDto })
   data!: AppointmentListDto;
 }
+
+// One status change of an appointment; old_status is null on the first row (null -> PENDING).
+export class AppointmentStatusHistoryDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ enum: AppointmentStatusEnum, nullable: true })
+  old_status!: AppointmentStatusEnum | null;
+
+  @ApiProperty({ enum: AppointmentStatusEnum })
+  new_status!: AppointmentStatusEnum;
+
+  @ApiProperty({ type: String, nullable: true })
+  reason!: string | null;
+
+  @ApiProperty({ type: AppointmentUserDto })
+  changed_by!: AppointmentUserDto;
+
+  @ApiProperty()
+  created_at!: Date;
+}
+
+export class AppointmentStatusHistoryResponseDto extends OmitType(
+  ApiResponseDto,
+  ['data'],
+) {
+  @ApiProperty({ type: [AppointmentStatusHistoryDto] })
+  data!: AppointmentStatusHistoryDto[];
+}
