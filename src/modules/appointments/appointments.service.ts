@@ -15,7 +15,11 @@ import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
-import { CANCELLER_ROLES, REVIEWER_ROLES } from './appointment-transitions.js';
+import {
+  CANCELLER_ROLES,
+  COMPLETER_ROLES,
+  REVIEWER_ROLES,
+} from './appointment-transitions.js';
 import type { AppointmentViewer } from './appointment-scope.js';
 import { applyAppointmentScope } from './appointment-scope.js';
 import type { AppointmentDto } from './dto/appointment-response.dto.js';
@@ -257,6 +261,23 @@ export class AppointmentsService {
       CANCELLER_ROLES,
       AppointmentStatusEnum.CANCELLED,
       reason,
+    );
+  }
+
+  /**
+   * Marks a confirmed appointment as done: CONFIRMED -> COMPLETED, by an ADMIN
+   * or a CLINIC_ADMIN of the appointment's clinic. It writes only the status and
+   * a status history row; no medical record is created here.
+   */
+  async complete(
+    id: string,
+    actor: AppointmentViewer,
+  ): Promise<AppointmentDto> {
+    return this.changeStatus(
+      id,
+      actor,
+      COMPLETER_ROLES,
+      AppointmentStatusEnum.COMPLETED,
     );
   }
 

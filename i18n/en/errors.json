@@ -118,6 +118,7 @@
     "invalid_id": "The appointment ID is invalid.",
     "approve_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can approve an appointment.",
     "reject_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can reject an appointment.",
-    "cancel_forbidden": "Your account does not have a role that can cancel an appointment."
+    "cancel_forbidden": "Your account does not have a role that can cancel an appointment.",
+    "complete_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can complete an appointment."
   }
 }
