@@ -13,6 +13,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
@@ -47,6 +48,8 @@ import { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
 import { ClinicAdminsQueryDto } from './dto/clinic-admins-query.dto.js';
 import type { ClinicAdminListItemDto } from './dto/clinic-admin-list-item.dto.js';
 import { ClinicAdminListResponseDto } from './dto/clinic-admin-list-item.dto.js';
+import { AssignClinicAdminDto } from './dto/assign-clinic-admin.dto.js';
+import { ClinicAdminAssignmentResponseDto } from './dto/clinic-admin-assignment-response.dto.js';
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 
@@ -121,6 +124,49 @@ export class ClinicsController {
     @Query() query: ClinicAdminsQueryDto,
   ): Promise<PaginationResult<ClinicAdminListItemDto>> {
     return this.clinicsService.findAdmins(clinicId, query);
+  }
+
+  @Post(':clinicId/admins')
+  @Roles(RoleEnum.ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Gán quản trị viên phòng khám',
+    description:
+      'Chỉ tài khoản ADMIN. Gán một người dùng hiện có làm quản trị viên của phòng khám. ' +
+      'Máy chủ ghi joined_at. Nếu người dùng chưa có vai trò CLINIC_ADMIN, vai trò đó được thêm trong cùng giao dịch. ' +
+      'Không tạo người dùng mới và không xóa vai trò khác. ' +
+      'Người dùng đã được gán cho phòng khám này hoặc phòng khám khác trả về 409. ' +
+      'Phòng khám đã xóa hoặc không tồn tại, hoặc người dùng không tồn tại, trả về 404. ' +
+      'Không trả password_hash.',
+  })
+  @ApiParam({ name: 'clinicId', schema: { type: 'string', format: 'uuid' } })
+  @ApiCreatedResponse({
+    description: 'Quản trị viên đã được gán cho phòng khám.',
+    type: ClinicAdminAssignmentResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'ID phòng khám hoặc dữ liệu gán không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Chỉ tài khoản có vai trò ADMIN được gán quản trị viên phòng khám.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy phòng khám hoặc người dùng.',
+  })
+  @ApiConflictResponse({
+    description:
+      'Người dùng đã được gán làm quản trị viên của phòng khám này hoặc phòng khám khác.',
+  })
+  assignAdmin(
+    @Param('clinicId', ParseClinicIdPipe) clinicId: string,
+    @Body() body: AssignClinicAdminDto,
+  ): Promise<ClinicAdminListItemDto> {
+    return this.clinicsService.assignAdmin(clinicId, body);
   }
 
   @Public()
