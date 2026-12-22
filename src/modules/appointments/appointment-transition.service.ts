@@ -4,19 +4,25 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import type { EntityManager, Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { todayInAppTimezone } from '../../common/utils/date.util.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { allowedRolesFor } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
 import { AppointmentStatusEnum } from './enums/appointment-status.enum.js';
 
 export const APPOINTMENT_INVALID_TRANSITION = 'APPOINTMENT_INVALID_TRANSITION';
+export const APPOINTMENT_SELF_APPROVAL = 'APPOINTMENT_SELF_APPROVAL';
+export const APPOINTMENT_DATE_PASSED = 'APPOINTMENT_DATE_PASSED';
+export const CLINIC_INACTIVE = 'CLINIC_INACTIVE';
 
 export type TransitionActor = Pick<AuthenticatedUser, 'sub' | 'roles'>;
 
@@ -72,6 +78,14 @@ export class AppointmentTransitionService {
           actor,
         );
         this.assertAllowed(appointment, toStatus, actor, managesClinic);
+        if (toStatus === AppointmentStatusEnum.CONFIRMED) {
+          this.assertApprovable(appointment, actor);
+        }
+        // Cancelling stays possible at a closed clinic: it is the only way left to
+        // end an open appointment there.
+        if (toStatus !== AppointmentStatusEnum.CANCELLED) {
+          await this.assertClinicOperating(manager, appointment.clinic_id);
+        }
 
         const changes: Partial<AppointmentEntity> = { status: toStatus };
         if (
@@ -157,6 +171,46 @@ export class AppointmentTransitionService {
     }
   }
 
+  // Refuses work on an existing appointment whose clinic is inactive or soft-deleted
+  // (findOne hides a soft-deleted row). The shared lock keeps the clinic from being
+  // deactivated or deleted until the caller's transaction commits.
+  async assertClinicOperating(
+    manager: EntityManager,
+    clinicId: string,
+  ): Promise<void> {
+    const clinic = await manager.findOne(ClinicEntity, {
+      select: { id: true, is_active: true },
+      where: { id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!clinic?.is_active) {
+      throw this.unprocessable(
+        'errors.appointments.clinic_not_operating',
+        CLINIC_INACTIVE,
+      );
+    }
+  }
+
+  // Nobody approves their own booking, whatever their role, and a date that has
+  // passed can no longer be confirmed. An appointment for today still can.
+  private assertApprovable(
+    appointment: AppointmentEntity,
+    actor: TransitionActor,
+  ): void {
+    if (appointment.requested_by === actor.sub) {
+      throw this.unprocessable(
+        'errors.appointments.self_approval',
+        APPOINTMENT_SELF_APPROVAL,
+      );
+    }
+    if (appointment.appointment_date < todayInAppTimezone()) {
+      throw this.unprocessable(
+        'errors.appointments.date_passed',
+        APPOINTMENT_DATE_PASSED,
+      );
+    }
+  }
+
   // True when the actor holds CLINIC_ADMIN and is assigned to the appointment's clinic.
   private async managesClinic(
     manager: EntityManager,
@@ -209,6 +263,13 @@ export class AppointmentTransitionService {
     return new ConflictException({
       message: this.i18n.t('errors.appointments.invalid_transition'),
       error: APPOINTMENT_INVALID_TRANSITION,
+    });
+  }
+
+  private unprocessable(key: string, error: string) {
+    return new UnprocessableEntityException({
+      message: this.i18n.t(key),
+      error,
     });
   }
 

@@ -330,7 +330,7 @@ export class AppointmentsController {
   })
   @ApiUnprocessableEntityResponse({
     description:
-      'SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: dịch vụ không thuộc phòng khám của lịch hẹn hoặc đã ngừng cung cấp.',
+      'SERVICE_NOT_IN_CLINIC hoặc SERVICE_INACTIVE: dịch vụ không thuộc phòng khám của lịch hẹn hoặc đã ngừng cung cấp. CLINIC_INACTIVE: phòng khám của lịch hẹn đã ngừng hoạt động hoặc đã bị xóa.',
   })
   @UseFilters(
     new AppointmentsAccessExceptionFilter(
@@ -374,6 +374,10 @@ export class AppointmentsController {
   @ApiConflictResponse({
     description:
       'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không còn ở trạng thái PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành).',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'APPOINTMENT_SELF_APPROVAL: người duyệt chính là người đặt lịch. APPOINTMENT_DATE_PASSED: ngày hẹn đã qua. CLINIC_INACTIVE: phòng khám của lịch hẹn đã ngừng hoạt động hoặc đã bị xóa.',
   })
   @UseFilters(
     new AppointmentsAccessExceptionFilter(
@@ -427,6 +431,10 @@ export class AppointmentsController {
   @ApiConflictResponse({
     description:
       'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không còn ở trạng thái PENDING (đã được duyệt, từ chối, hủy hoặc hoàn thành).',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'CLINIC_INACTIVE: phòng khám của lịch hẹn đã ngừng hoạt động hoặc đã bị xóa.',
   })
   @UseFilters(
     new AppointmentsAccessExceptionFilter(
@@ -527,6 +535,10 @@ export class AppointmentsController {
   @ApiConflictResponse({
     description:
       'APPOINTMENT_INVALID_TRANSITION: lịch hẹn không ở trạng thái CONFIRMED (còn chờ duyệt, hoặc đã từ chối, hủy hay hoàn thành).',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'CLINIC_INACTIVE: phòng khám của lịch hẹn đã ngừng hoạt động hoặc đã bị xóa.',
   })
   @UseFilters(
     new AppointmentsAccessExceptionFilter(

@@ -502,6 +502,12 @@ describe('Appointments API', () => {
   const tomorrow = todayInAppTimezone(new Date(Date.now() + DAY_MS));
   const yesterday = todayInAppTimezone(new Date(Date.now() - DAY_MS));
 
+  const closeClinic = (state: string) => {
+    const clinic = clinics.find((c) => c.id === CLINIC_ID)!;
+    if (state === 'inactive') clinic.is_active = false;
+    else clinic.deleted_at = new Date();
+  };
+
   const validBody = {
     pet_id: PET_ID,
     clinic_id: CLINIC_ID,
@@ -1904,6 +1910,27 @@ describe('Appointments API', () => {
       expect(row(PENDING_ID)).toMatchObject({ symptoms: null, notes: null });
     });
 
+    it.each(['inactive', 'soft-deleted'])(
+      'returns 422 CLINIC_INACTIVE at a clinic that is %s and changes nothing',
+      async (state) => {
+        closeClinic(state);
+        const before = { ...stored[0] };
+        const response = await update(PENDING_ID, {
+          notes: 'Đổi giờ.',
+        }).expect(422);
+
+        expect(response.body).toMatchObject({
+          statusCode: 422,
+          message:
+            'This clinic is inactive or has been deleted, so its appointments can only be cancelled.',
+          error: 'CLINIC_INACTIVE',
+        });
+        expect(stored[0]).toEqual(before);
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
+
     it('returns the appointment unchanged for an empty body', async () => {
       const before = snapshotOf(PENDING_ID);
       const response = await update(PENDING_ID, {}).expect(200);
@@ -2296,7 +2323,7 @@ describe('Appointments API', () => {
           pet_id: PET_ID,
           clinic_id: CLINIC_ID,
           requested_by: CUSTOMER_ID,
-          appointment_date: '2026-12-22',
+          appointment_date: tomorrow,
           status: AppointmentStatusEnum.PENDING,
           created_at: '2026-12-18T08:00:00.000Z',
         }),
@@ -2304,7 +2331,7 @@ describe('Appointments API', () => {
           pet_id: OTHER_PET_ID,
           clinic_id: OTHER_CLINIC_ID,
           requested_by: OTHER_CUSTOMER_ID,
-          appointment_date: '2026-12-23',
+          appointment_date: tomorrow,
           status: AppointmentStatusEnum.PENDING,
           created_at: '2026-12-18T10:00:00.000Z',
         }),
@@ -2464,6 +2491,72 @@ describe('Appointments API', () => {
       );
     });
 
+    it.each(['inactive', 'soft-deleted'])(
+      'returns 422 CLINIC_INACTIVE at a clinic that is %s and changes nothing',
+      async (state) => {
+        closeClinic(state);
+        const before = { ...stored[0] };
+        const response = await approve(PENDING_ID).expect(422);
+
+        expect(response.body).toMatchObject({
+          statusCode: 422,
+          message:
+            'This clinic is inactive or has been deleted, so its appointments can only be cancelled.',
+          error: 'CLINIC_INACTIVE',
+        });
+        expect(stored[0]).toEqual(before);
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['en', 'You cannot approve an appointment you booked yourself.'],
+      ['vi', 'Bạn không thể tự duyệt lịch hẹn do chính mình đặt.'],
+    ])(
+      'returns 422 when a clinic admin approves their own booking at their clinic (%s)',
+      async (language, message) => {
+        stored[0].requested_by = CLINIC_ADMIN_ID;
+        const response = await approve(PENDING_ID, {
+          role: [RoleEnum.CUSTOMER, RoleEnum.CLINIC_ADMIN],
+          language,
+        }).expect(422);
+
+        expect(response.body).toMatchObject({
+          message,
+          error: 'APPOINTMENT_SELF_APPROVAL',
+        });
+        expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.PENDING);
+        expect(histories).toEqual([]);
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        "This appointment's date has passed, so it can no longer be approved.",
+      ],
+      ['vi', 'Ngày hẹn đã qua nên không thể duyệt lịch hẹn này.'],
+    ])(
+      'returns 422 for an appointment whose date has passed (%s)',
+      async (language, message) => {
+        stored[0].appointment_date = yesterday;
+        const response = await approve(PENDING_ID, { language }).expect(422);
+
+        expect(response.body).toMatchObject({
+          message,
+          error: 'APPOINTMENT_DATE_PASSED',
+        });
+        expect(statusOf(PENDING_ID)).toBe(AppointmentStatusEnum.PENDING);
+        expect(histories).toEqual([]);
+      },
+    );
+
+    it('approves an appointment for today', async () => {
+      stored[0].appointment_date = today;
+      await approve(PENDING_ID).expect(200);
+    });
+
     it('returns 409 when another request changed the status after it was read', async () => {
       // The transaction reads PENDING, but a concurrent reject has already committed.
       manager.findOne.mockImplementationOnce(() => {
@@ -2558,7 +2651,7 @@ describe('Appointments API', () => {
           pet_id: PET_ID,
           clinic_id: CLINIC_ID,
           requested_by: CUSTOMER_ID,
-          appointment_date: '2026-12-22',
+          appointment_date: tomorrow,
           status: AppointmentStatusEnum.PENDING,
           created_at: '2026-12-18T08:00:00.000Z',
         }),
@@ -2566,7 +2659,7 @@ describe('Appointments API', () => {
           pet_id: OTHER_PET_ID,
           clinic_id: OTHER_CLINIC_ID,
           requested_by: OTHER_CUSTOMER_ID,
-          appointment_date: '2026-12-23',
+          appointment_date: tomorrow,
           status: AppointmentStatusEnum.PENDING,
           created_at: '2026-12-18T10:00:00.000Z',
         }),
@@ -2805,6 +2898,25 @@ describe('Appointments API', () => {
         'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
       );
     });
+
+    it.each(['inactive', 'soft-deleted'])(
+      'returns 422 CLINIC_INACTIVE at a clinic that is %s and changes nothing',
+      async (state) => {
+        closeClinic(state);
+        const before = { ...stored[0] };
+        const response = await reject(PENDING_ID).expect(422);
+
+        expect(response.body).toMatchObject({
+          statusCode: 422,
+          message:
+            'This clinic is inactive or has been deleted, so its appointments can only be cancelled.',
+          error: 'CLINIC_INACTIVE',
+        });
+        expect(stored[0]).toEqual(before);
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
 
     it('returns 409 when another request changed the status after it was read', async () => {
       // The transaction reads PENDING, but a concurrent approve has already committed.
@@ -3217,6 +3329,15 @@ describe('Appointments API', () => {
       expectUnchanged(PENDING_ID, S.PENDING);
     });
 
+    it.each(['inactive', 'soft-deleted'])(
+      'still lets the customer cancel at a clinic that is %s',
+      async (state) => {
+        closeClinic(state);
+        await cancel(PENDING_ID).expect(200);
+        expect(row(PENDING_ID).status).toBe(S.CANCELLED);
+      },
+    );
+
     it('returns 409 when another request changed the status after it was read', async () => {
       // The transaction reads PENDING, but a concurrent reject has already committed.
       manager.findOne.mockImplementationOnce(() => {
@@ -3533,6 +3654,25 @@ describe('Appointments API', () => {
         'Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.',
       );
     });
+
+    it.each(['inactive', 'soft-deleted'])(
+      'returns 422 CLINIC_INACTIVE at a clinic that is %s and changes nothing',
+      async (state) => {
+        closeClinic(state);
+        const before = { ...stored[0] };
+        const response = await complete(CONFIRMED_ID).expect(422);
+
+        expect(response.body).toMatchObject({
+          statusCode: 422,
+          message:
+            'This clinic is inactive or has been deleted, so its appointments can only be cancelled.',
+          error: 'CLINIC_INACTIVE',
+        });
+        expect(stored[0]).toEqual(before);
+        expect(histories).toEqual([]);
+        expect(afterCommit).not.toHaveBeenCalled();
+      },
+    );
 
     it('returns 409 when another request changed the status after it was read', async () => {
       // The transaction reads CONFIRMED, but a concurrent cancel has already committed.
