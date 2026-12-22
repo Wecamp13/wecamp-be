@@ -59,7 +59,10 @@ describe('ClinicServiceStatusService', () => {
     query
       .mockResolvedValueOnce([row])
       .mockResolvedValueOnce([{ has_active_appointments: false }])
-      .mockResolvedValueOnce([{ ...row, is_active: false, price: '250000.00' }]);
+      .mockResolvedValueOnce([
+        [{ ...row, is_active: false, price: '250000.00' }],
+        1,
+      ]);
 
     const result = await service.updateStatus(
       clinicId,
@@ -68,7 +71,7 @@ describe('ClinicServiceStatusService', () => {
       adminUser,
     );
 
-    expect(result).toMatchObject({ is_active: false, price: 250000 });
+    expect(result).toEqual({ ...row, is_active: false, price: 250000 });
     expect(findClinicAdmin).not.toHaveBeenCalled();
     expect(query.mock.calls[0]?.[1]).toEqual([serviceId, clinicId]);
     expect(query.mock.calls[2]?.[0]).toContain(
@@ -86,7 +89,7 @@ describe('ClinicServiceStatusService', () => {
     query
       .mockResolvedValueOnce([row])
       .mockResolvedValueOnce([{ has_active_appointments: false }])
-      .mockResolvedValueOnce([{ ...row, is_active: false }]);
+      .mockResolvedValueOnce([[{ ...row, is_active: false }], 1]);
 
     const result = await service.updateStatus(
       clinicId,
@@ -139,13 +142,14 @@ describe('ClinicServiceStatusService', () => {
   });
 
   it('allows activation without checking appointment conflicts', async () => {
-    query.mockResolvedValueOnce([{ ...row, is_active: false }]).mockResolvedValueOnce([
-      { ...row, is_active: true },
-    ]);
+    query
+      .mockResolvedValueOnce([{ ...row, is_active: false }])
+      .mockResolvedValueOnce([[{ ...row, is_active: true }], 1]);
 
     const result = await service.updateStatus(clinicId, serviceId, true, adminUser);
 
     expect(result.is_active).toBe(true);
+    expect(result).not.toHaveProperty('0');
     expect(query).toHaveBeenCalledTimes(2);
   });
 });

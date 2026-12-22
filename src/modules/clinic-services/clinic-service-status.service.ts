@@ -95,14 +95,14 @@ export class ClinicServiceStatusService {
         }
       }
 
-      const updatedRows = (await manager.query(
+      const [updatedRows] = (await manager.query(
         `UPDATE clinic_services
          SET is_active = $1, updated_at = CURRENT_TIMESTAMP
          WHERE id = $2 AND clinic_id = $3 AND deleted_at IS NULL
          RETURNING id, clinic_id, name, description, price, duration_minutes,
                    is_active, created_at, updated_at`,
         [isActive, serviceId, clinicId],
-      )) as ClinicServiceRow[];
+      )) as [ClinicServiceRow[], number];
       const updated = updatedRows[0];
 
       if (!updated) {
