@@ -25,11 +25,19 @@ export class HttpExceptionFilter implements ExceptionFilter {
       typeof exceptionResponse === 'object' && 'error' in exceptionResponse
         ? (exceptionResponse as { error?: string }).error
         : (HttpStatus[statusCode] ?? 'Error');
+    const code =
+      typeof exceptionResponse === 'object' &&
+      exceptionResponse !== null &&
+      'code' in exceptionResponse &&
+      typeof (exceptionResponse as { code?: unknown }).code === 'string'
+        ? (exceptionResponse as { code: string }).code
+        : undefined;
 
     response.status(statusCode).json({
       statusCode,
       message,
       error,
+      ...(code ? { code } : {}),
     });
   }
 }

@@ -43,7 +43,18 @@
     "unauthorized": "You are not signed in or your session is invalid.",
     "forbidden": "Only accounts with the ADMIN role can create a clinic.",
     "forbidden_update": "Only accounts with the ADMIN role can update a clinic.",
+    "update_scope_forbidden": "You can only update a clinic assigned to you.",
     "forbidden_status": "Only accounts with the ADMIN role can change a clinic's status.",
+    "forbidden_delete": "Only accounts with the ADMIN role can delete a clinic.",
+    "forbidden_admins": "Only accounts with the ADMIN role can list clinic administrators.",
+    "forbidden_assign_admin": "Only accounts with the ADMIN role can assign a clinic administrator.",
+    "forbidden_remove_admin": "Only accounts with the ADMIN role can remove a clinic administrator.",
+    "invalid_user_id": "The user ID is invalid.",
+    "assignment_not_found": "Clinic administrator assignment not found.",
+    "service_status_forbidden": "You are not assigned to manage this clinic.",
+    "service_not_found": "Clinic service not found.",
+    "service_has_active_appointments": "Resolve pending or confirmed appointments before deactivating this service.",
+    "invalid_service_is_active": "Service is_active must be a boolean.",
     "invalid_is_active": "Clinic is_active must be a boolean.",
     "invalid_name": "Clinic name must be a non-empty string.",
     "invalid_description": "Clinic description must be a string.",
@@ -67,11 +78,23 @@
     "customer_role_required": "Only customers can register a clinic",
     "clinic_admin_role_not_found": "Clinic administrator role not found"
   },
+  "clinic_services": {
+    "invalid_id": "The clinic ID is invalid.",
+    "invalid_service_id": "The service ID is invalid.",
+    "clinic_not_found": "Clinic not found.",
+    "service_not_found": "Service not found.",
+    "create_forbidden": "Only ADMIN or an assigned CLINIC_ADMIN can create clinic services.",
+    "clinic_admin_not_assigned": "You are not assigned to manage this clinic.",
+    "patch_body_invalid": "The PATCH body must contain editable service fields only.",
+    "patch_field_required": "At least one editable service field is required.",
+    "service_has_active_appointments": "Resolve pending or confirmed appointments before removing this service."
+  },
   "profile": {
     "not_found": "User profile not found",
     "phone_already_exists": "This phone number has already been used",
     "passwords_do_not_match": "New password and confirmation password do not match",
-    "old_password_incorrect": "The current password is incorrect"
+    "old_password_incorrect": "The current password is incorrect",
+    "new_password_same_as_current": "The new password must be different from the current password"
   },
   "auth": {
     "unauthorized": "You are not authenticated",
@@ -93,6 +116,26 @@
   "appointments": {
     "not_found": "Appointment not found.",
     "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
-    "rejection_reason_required": "A reason is required to reject an appointment."
+    "rejection_reason_required": "A reason is required to reject an appointment.",
+    "pet_not_found": "Pet not found.",
+    "clinic_not_found": "Clinic not found.",
+    "clinic_inactive": "This clinic is not accepting appointments right now.",
+    "service_not_in_clinic": "The selected service is not offered by this clinic.",
+    "service_inactive": "The selected service is no longer available.",
+    "duplicate": "This pet already has a pending or confirmed appointment at this clinic on the selected date.",
+    "unauthorized": "You are not signed in or your session is invalid.",
+    "create_forbidden": "Only accounts with the CUSTOMER role can book an appointment.",
+    "list_forbidden": "Your account does not have a role that can view appointments.",
+    "view_forbidden": "Your account does not have a role that can view this appointment.",
+    "invalid_id": "The appointment ID is invalid.",
+    "approve_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can approve an appointment.",
+    "reject_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can reject an appointment.",
+    "cancel_forbidden": "Your account does not have a role that can cancel an appointment.",
+    "complete_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can complete an appointment.",
+    "not_pending": "Only a pending appointment request can be changed.",
+    "update_forbidden": "Only accounts with the CUSTOMER role can change an appointment request.",
+    "clinic_not_operating": "This clinic is inactive or has been deleted, so its appointments can only be cancelled.",
+    "self_approval": "You cannot approve an appointment you booked yourself.",
+    "date_passed": "This appointment's date has passed, so it can no longer be approved."
   }
 }

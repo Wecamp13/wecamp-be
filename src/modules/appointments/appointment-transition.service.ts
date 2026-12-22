@@ -4,18 +4,25 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import type { EntityManager, Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { todayInAppTimezone } from '../../common/utils/date.util.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { allowedRolesFor } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
 import { AppointmentStatusEnum } from './enums/appointment-status.enum.js';
 
 export const APPOINTMENT_INVALID_TRANSITION = 'APPOINTMENT_INVALID_TRANSITION';
+export const APPOINTMENT_SELF_APPROVAL = 'APPOINTMENT_SELF_APPROVAL';
+export const APPOINTMENT_DATE_PASSED = 'APPOINTMENT_DATE_PASSED';
+export const CLINIC_INACTIVE = 'CLINIC_INACTIVE';
 
 export type TransitionActor = Pick<AuthenticatedUser, 'sub' | 'roles'>;
 
@@ -39,9 +46,10 @@ export class AppointmentTransitionService {
     private readonly i18n: I18nService,
   ) {}
 
-  // Caller contract: this checks the role matrix and the ownership of a CUSTOMER only.
-  // It does not limit a CLINIC_ADMIN to their own clinics, so every endpoint must first
-  // load the appointment in the actor's scope (404 when it is outside it), then call this.
+  // Checks the role matrix, the ownership of a CUSTOMER and the clinic of a CLINIC_ADMIN
+  // (assigned to it in clinic_admins). Endpoints still load the appointment in the
+  // actor's scope first, so a 404 for an out-of-scope row comes before any 409; this
+  // check is the last line for a caller that skips that lookup.
   // It opens its own transaction, so do not call it inside another one.
   async transition(
     appointmentId: string,
@@ -64,7 +72,20 @@ export class AppointmentTransitionService {
         });
         if (!appointment) throw this.notFound();
         const fromStatus = appointment.status;
-        this.assertAllowed(appointment, toStatus, actor);
+        const managesClinic = await this.managesClinic(
+          manager,
+          appointment,
+          actor,
+        );
+        this.assertAllowed(appointment, toStatus, actor, managesClinic);
+        if (toStatus === AppointmentStatusEnum.CONFIRMED) {
+          this.assertApprovable(appointment, actor);
+        }
+        // Cancelling stays possible at a closed clinic: it is the only way left to
+        // end an open appointment there.
+        if (toStatus !== AppointmentStatusEnum.CANCELLED) {
+          await this.assertClinicOperating(manager, appointment.clinic_id);
+        }
 
         const changes: Partial<AppointmentEntity> = { status: toStatus };
         if (
@@ -150,25 +171,77 @@ export class AppointmentTransitionService {
     }
   }
 
+  // Refuses work on an existing appointment whose clinic is inactive or soft-deleted
+  // (findOne hides a soft-deleted row). The shared lock keeps the clinic from being
+  // deactivated or deleted until the caller's transaction commits.
+  async assertClinicOperating(
+    manager: EntityManager,
+    clinicId: string,
+  ): Promise<void> {
+    const clinic = await manager.findOne(ClinicEntity, {
+      select: { id: true, is_active: true },
+      where: { id: clinicId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!clinic?.is_active) {
+      throw this.unprocessable(
+        'errors.appointments.clinic_not_operating',
+        CLINIC_INACTIVE,
+      );
+    }
+  }
+
+  // Nobody approves their own booking, whatever their role, and a date that has
+  // passed can no longer be confirmed. An appointment for today still can.
+  private assertApprovable(
+    appointment: AppointmentEntity,
+    actor: TransitionActor,
+  ): void {
+    if (appointment.requested_by === actor.sub) {
+      throw this.unprocessable(
+        'errors.appointments.self_approval',
+        APPOINTMENT_SELF_APPROVAL,
+      );
+    }
+    if (appointment.appointment_date < todayInAppTimezone()) {
+      throw this.unprocessable(
+        'errors.appointments.date_passed',
+        APPOINTMENT_DATE_PASSED,
+      );
+    }
+  }
+
+  // True when the actor holds CLINIC_ADMIN and is assigned to the appointment's clinic.
+  private async managesClinic(
+    manager: EntityManager,
+    appointment: AppointmentEntity,
+    actor: TransitionActor,
+  ): Promise<boolean> {
+    if (!actor.roles.includes(RoleEnum.CLINIC_ADMIN)) return false;
+    return manager.exists(ClinicAdminEntity, {
+      where: { user_id: actor.sub, clinic_id: appointment.clinic_id },
+    });
+  }
+
   private assertAllowed(
     appointment: AppointmentEntity,
     toStatus: AppointmentStatusEnum,
     actor: TransitionActor,
+    managesClinic: boolean,
   ): void {
     const isOwner = appointment.requested_by === actor.sub;
-    // Any CLINIC_ADMIN counts as staff here; the clinic scope is checked by the caller.
-    // TODO: check the clinic scope here once clinic admins are linked to their clinics.
-    const isStaff = actor.roles.some(
-      (role) => role === RoleEnum.ADMIN || role === RoleEnum.CLINIC_ADMIN,
-    );
-    // A customer sees only their own appointments. Anyone else's is reported as
-    // missing, so the response does not reveal that it exists.
-    if (!isStaff && !isOwner) throw this.notFound();
+    const isAdmin = actor.roles.includes(RoleEnum.ADMIN);
+    // Anyone who may not see the appointment gets the same 404 as for a missing
+    // one, so the response does not reveal that it exists.
+    if (!isAdmin && !managesClinic && !isOwner) throw this.notFound();
 
-    // The CUSTOMER role grants a transition only to the customer who booked it.
+    // CUSTOMER grants a transition only to the customer who booked it, and
+    // CLINIC_ADMIN only to an admin of the appointment's clinic.
     const permitted = allowedRolesFor(appointment.status, toStatus).some(
       (role) =>
-        actor.roles.includes(role) && (role !== RoleEnum.CUSTOMER || isOwner),
+        actor.roles.includes(role) &&
+        (role !== RoleEnum.CUSTOMER || isOwner) &&
+        (role !== RoleEnum.CLINIC_ADMIN || managesClinic),
     );
     if (!permitted) throw this.invalidTransition();
   }
@@ -190,6 +263,13 @@ export class AppointmentTransitionService {
     return new ConflictException({
       message: this.i18n.t('errors.appointments.invalid_transition'),
       error: APPOINTMENT_INVALID_TRANSITION,
+    });
+  }
+
+  private unprocessable(key: string, error: string) {
+    return new UnprocessableEntityException({
+      message: this.i18n.t(key),
+      error,
     });
   }
 

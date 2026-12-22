@@ -32,22 +32,19 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
-
 import { CreatePetDto } from './dto/create-pet.dto.js';
+import { PetSpecies } from './enums/pet-species.enum.js';
 import {
   CreatedPetResponseDto,
   PetDetailsResponseDto,
-  PetListItemDto,
   PetListResponseDto,
   UpdatedPetResponseDto,
 } from './dto/pet-list-item.dto.js';
 import { QueryPetDto } from './dto/query-pet.dto.js';
 import { UpdatePetDto } from './dto/update-pet.dto.js';
-import { PetSpecies } from './enums/pet-species.enum.js';
 import { ParsePetIdPipe } from './parse-pet-id.pipe.js';
 import { PetsAccessExceptionFilter } from './pets-access-exception.filter.js';
 import { PetsService } from './pets.service.js';
@@ -118,7 +115,7 @@ export class PetsController {
     // Readonly emits Object metadata so only the localized pipe validates this DTO.
     @Body(petBodyPipe(CreatePetDto))
     dto: Readonly<CreatePetDto>,
-  ): Promise<PetListItemDto> {
+  ): Promise<CreatedPetResponseDto['data']> {
     return this.petsService.create(request.user.sub, dto);
   }
 

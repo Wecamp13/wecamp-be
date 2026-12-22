@@ -23,7 +23,6 @@ export class PetsAccessExceptionFilter implements ExceptionFilter {
         DELETE: 'errors.pets.delete_forbidden',
         PATCH: 'errors.pets.update_forbidden',
       }[method] ?? 'errors.pets.forbidden';
-
     const message = this.i18n.t(
       unauthorized ? 'errors.pets.unauthorized' : forbiddenKey,
     );

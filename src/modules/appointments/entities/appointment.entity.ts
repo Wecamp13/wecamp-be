@@ -10,6 +10,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import type { Relation } from 'typeorm';
+import { ClinicServiceEntity } from '../../clinic-services/entities/clinic-service.entity.js';
 import { ClinicEntity } from '../../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../../pets/entities/pet.entity.js';
 import { UserEntity } from '../../users/entities/user.entity.js';
@@ -51,9 +52,13 @@ export class AppointmentEntity {
   @JoinColumn({ name: 'clinic_id' })
   clinic!: Relation<ClinicEntity>;
 
-  // TODO(SCRUM-123): add the ManyToOne to ClinicServiceEntity once clinic_services is merged.
+  // Nullable per the ERD: the snapshot columns keep the booked service details.
   @Column({ type: 'uuid', nullable: true })
   clinic_service_id!: string | null;
+
+  @ManyToOne(() => ClinicServiceEntity, { nullable: true })
+  @JoinColumn({ name: 'clinic_service_id' })
+  clinic_service!: Relation<ClinicServiceEntity> | null;
 
   @Column({ type: 'uuid' })
   requested_by!: string;

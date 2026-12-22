@@ -43,7 +43,18 @@
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
     "forbidden": "Chỉ tài khoản có vai trò ADMIN được tạo phòng khám.",
     "forbidden_update": "Chỉ tài khoản có vai trò ADMIN được cập nhật phòng khám.",
+    "update_scope_forbidden": "Bạn chỉ được cập nhật phòng khám đã được phân công cho bạn.",
     "forbidden_status": "Chỉ tài khoản có vai trò ADMIN được đổi trạng thái phòng khám.",
+    "forbidden_delete": "Chỉ tài khoản có vai trò ADMIN được xóa phòng khám.",
+    "forbidden_admins": "Chỉ tài khoản có vai trò ADMIN được xem danh sách quản trị viên phòng khám.",
+    "forbidden_assign_admin": "Chỉ tài khoản có vai trò ADMIN được gán quản trị viên phòng khám.",
+    "forbidden_remove_admin": "Chỉ tài khoản có vai trò ADMIN được gỡ quản trị viên phòng khám.",
+    "invalid_user_id": "ID người dùng không hợp lệ.",
+    "assignment_not_found": "Không tìm thấy phân công quản trị viên phòng khám.",
+    "service_status_forbidden": "Bạn không được phân công quản lý phòng khám này.",
+    "service_not_found": "Không tìm thấy dịch vụ của phòng khám.",
+    "service_has_active_appointments": "Hãy xử lý các lịch hẹn đang chờ hoặc đã xác nhận trước khi ngừng dịch vụ này.",
+    "invalid_service_is_active": "is_active của dịch vụ phải là giá trị boolean.",
     "invalid_is_active": "Trạng thái hoạt động của phòng khám phải là boolean.",
     "invalid_name": "Tên phòng khám phải là chuỗi không rỗng.",
     "invalid_description": "Mô tả phòng khám phải là chuỗi.",
@@ -67,11 +78,23 @@
     "customer_role_required": "Chỉ khách hàng mới có thể đăng ký phòng khám",
     "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám"
   },
+  "clinic_services": {
+    "invalid_id": "ID phòng khám không hợp lệ.",
+    "invalid_service_id": "ID dịch vụ không hợp lệ.",
+    "clinic_not_found": "Không tìm thấy phòng khám.",
+    "service_not_found": "Không tìm thấy dịch vụ.",
+    "create_forbidden": "Chỉ ADMIN hoặc CLINIC_ADMIN được phân công mới có thể tạo dịch vụ.",
+    "clinic_admin_not_assigned": "Bạn không được phân công quản lý phòng khám này.",
+    "patch_body_invalid": "Nội dung PATCH chỉ được chứa các trường dịch vụ có thể chỉnh sửa.",
+    "patch_field_required": "Cần cung cấp ít nhất một trường dịch vụ có thể chỉnh sửa.",
+    "service_has_active_appointments": "Hãy xử lý các lịch hẹn đang chờ hoặc đã xác nhận trước khi xóa dịch vụ này."
+  },
   "profile": {
     "not_found": "Không tìm thấy hồ sơ người dùng",
     "phone_already_exists": "Số điện thoại này đã được sử dụng",
     "passwords_do_not_match": "Mật khẩu mới và mật khẩu xác nhận không khớp",
-    "old_password_incorrect": "Mật khẩu hiện tại không chính xác"
+    "old_password_incorrect": "Mật khẩu hiện tại không chính xác",
+    "new_password_same_as_current": "Mật khẩu mới phải khác mật khẩu hiện tại"
   },
   "auth": {
     "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ",
@@ -93,6 +116,26 @@
   "appointments": {
     "not_found": "Không tìm thấy lịch hẹn.",
     "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
-    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn."
+    "rejection_reason_required": "Vui lòng nhập lý do khi từ chối lịch hẹn.",
+    "pet_not_found": "Không tìm thấy thú cưng.",
+    "clinic_not_found": "Không tìm thấy phòng khám.",
+    "clinic_inactive": "Phòng khám hiện không nhận lịch hẹn.",
+    "service_not_in_clinic": "Dịch vụ đã chọn không thuộc phòng khám này.",
+    "service_inactive": "Dịch vụ đã chọn hiện không còn cung cấp.",
+    "duplicate": "Thú cưng đã có lịch hẹn đang chờ duyệt hoặc đã xác nhận tại phòng khám này vào ngày đã chọn.",
+    "unauthorized": "Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.",
+    "create_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được đặt lịch hẹn.",
+    "list_forbidden": "Tài khoản của bạn không có vai trò được xem lịch hẹn.",
+    "view_forbidden": "Tài khoản của bạn không có vai trò được xem lịch hẹn này.",
+    "invalid_id": "ID lịch hẹn không hợp lệ.",
+    "approve_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được duyệt lịch hẹn.",
+    "reject_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được từ chối lịch hẹn.",
+    "cancel_forbidden": "Tài khoản của bạn không có vai trò được hủy lịch hẹn.",
+    "complete_forbidden": "Chỉ tài khoản có vai trò ADMIN hoặc CLINIC_ADMIN được hoàn thành lịch hẹn.",
+    "not_pending": "Chỉ sửa được yêu cầu đặt lịch đang chờ duyệt.",
+    "update_forbidden": "Chỉ tài khoản có vai trò CUSTOMER được sửa yêu cầu đặt lịch.",
+    "clinic_not_operating": "Phòng khám đã ngừng hoạt động hoặc đã bị xóa nên lịch hẹn chỉ có thể hủy.",
+    "self_approval": "Bạn không thể tự duyệt lịch hẹn do chính mình đặt.",
+    "date_passed": "Ngày hẹn đã qua nên không thể duyệt lịch hẹn này."
   }
 }

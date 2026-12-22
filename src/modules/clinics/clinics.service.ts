@@ -1,13 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
-import type { EntityManager, Repository } from 'typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
@@ -17,18 +18,26 @@ import type { UpdateClinicDto } from './dto/update-clinic.dto.js';
 import type { UpdateClinicStatusDto } from './dto/update-clinic-status.dto.js';
 import type { ClinicListItemDto } from './dto/clinic-list-item.dto.js';
 import type { ClinicListQueryDto } from './dto/clinic-list-query.dto.js';
+import type { ClinicAdminListItemDto } from './dto/clinic-admin-list-item.dto.js';
+import type { ClinicAdminsQueryDto } from './dto/clinic-admins-query.dto.js';
+import type { AssignClinicAdminDto } from './dto/assign-clinic-admin.dto.js';
 import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
 
 const CLINIC_SORT_FIELDS = ['name', 'city', 'created_at'];
+const CLINIC_ADMIN_SORT_FIELDS = ['joined_at'];
 
 @Injectable()
 export class ClinicsService {
   constructor(
     @InjectRepository(ClinicEntity)
     private readonly clinics: Repository<ClinicEntity>,
+    @InjectRepository(ClinicAdminEntity)
+    private readonly clinicAdmins: Repository<ClinicAdminEntity>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     private readonly i18n: I18nService,
   ) {}
 
@@ -215,7 +224,11 @@ export class ClinicsService {
     }
   }
 
-  async update(id: string, dto: UpdateClinicDto): Promise<ClinicListItemDto> {
+  async update(
+    id: string,
+    dto: UpdateClinicDto,
+    user: AuthenticatedUser,
+  ): Promise<ClinicListItemDto> {
     const clinic = await this.clinics
       .createQueryBuilder('clinic')
       .andWhere('clinic.id = :id', { id })
@@ -226,11 +239,35 @@ export class ClinicsService {
       throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
     }
 
+    await this.assertClinicUpdateScope(id, user);
+
     const saved = await this.clinics.save(
       Object.assign({}, clinic, this.profilePatch(dto)),
     );
 
     return this.toListItem(saved);
+  }
+
+  // ADMIN may update any non-deleted clinic. CLINIC_ADMIN must have a
+  // clinic_admins row for this user and this clinic. The table primary key is
+  // composite (user_id, clinic_id), so both columns are required.
+  private async assertClinicUpdateScope(
+    clinicId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    if (user.roles?.includes(RoleEnum.ADMIN) === true) {
+      return;
+    }
+
+    const assignment = await this.clinicAdmins.findOne({
+      where: { user_id: user.sub, clinic_id: clinicId },
+    });
+
+    if (!assignment) {
+      throw new ForbiddenException(
+        this.i18n.t('errors.clinics.update_scope_forbidden'),
+      );
+    }
   }
 
   async updateStatus(
@@ -252,6 +289,21 @@ export class ClinicsService {
     );
 
     return this.toListItem(saved);
+  }
+
+  async remove(id: string): Promise<null> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    await this.clinics.softDelete(id);
+    return null;
   }
 
   async findOne(
@@ -278,6 +330,185 @@ export class ClinicsService {
     }
 
     return this.toListItem(clinic);
+  }
+
+  async findAdmins(
+    clinicId: string,
+    query: ClinicAdminsQueryDto,
+  ): Promise<PaginationResult<ClinicAdminListItemDto>> {
+    const page = Number(query.page);
+    const limit = Number(query.limit);
+    const sortBy = query.sort_by || 'joined_at';
+    const sortOrder = (query.sort_order || 'DESC').toUpperCase();
+
+    if (!CLINIC_ADMIN_SORT_FIELDS.includes(sortBy)) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_sort_field'),
+      );
+    }
+
+    if (sortOrder !== 'ASC' && sortOrder !== 'DESC') {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_sort_order'),
+      );
+    }
+
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    const qb = this.clinicAdmins
+      .createQueryBuilder('clinic_admin')
+      .innerJoinAndSelect('clinic_admin.user', 'user')
+      .andWhere('clinic_admin.clinic_id = :clinicId', { clinicId })
+      .andWhere('user.deleted_at IS NULL')
+      .orderBy(`clinic_admin.${sortBy}`, sortOrder);
+
+    if (limit === -1) {
+      const items = await qb.getMany();
+
+      return {
+        items: items.map((assignment) => this.toAdminListItem(assignment)),
+        meta: {
+          total: items.length,
+          page: 1,
+          limit,
+          total_pages: 1,
+        },
+      };
+    }
+
+    qb.skip((page - 1) * limit).take(limit);
+
+    const [items, total] = await qb.getManyAndCount();
+
+    return {
+      items: items.map((assignment) => this.toAdminListItem(assignment)),
+      meta: {
+        total,
+        page,
+        limit,
+        total_pages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async assignAdmin(
+    clinicId: string,
+    dto: AssignClinicAdminDto,
+  ): Promise<ClinicAdminListItemDto> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const userRepo = manager.getRepository(UserEntity);
+        const roleRepo = manager.getRepository(RoleEntity);
+        const clinicAdminRepo = manager.getRepository(ClinicAdminEntity);
+
+        const user = await userRepo.findOne({
+          where: { id: dto.user_id },
+          relations: { roles: true },
+        });
+
+        if (!user) {
+          throw new NotFoundException(
+            this.i18n.t('errors.clinics.user_not_found'),
+          );
+        }
+
+        // Create and register reject a user who already has any clinic_admins
+        // row. The composite primary key is (user_id, clinic_id), but those
+        // endpoints still treat an existing assignment as a conflict.
+        const existingAssignment = await clinicAdminRepo.findOne({
+          where: { user_id: dto.user_id },
+        });
+
+        if (existingAssignment) {
+          throw new ConflictException(
+            this.i18n.t('errors.clinics.clinic_admin_already_assigned'),
+          );
+        }
+
+        const hasClinicAdminRole = user.roles?.some(
+          (role) => role.name === RoleEnum.CLINIC_ADMIN,
+        );
+
+        if (!hasClinicAdminRole) {
+          const clinicAdminRole = await roleRepo.findOne({
+            where: { name: RoleEnum.CLINIC_ADMIN },
+          });
+
+          if (!clinicAdminRole) {
+            throw new NotFoundException(
+              this.i18n.t('errors.clinics.clinic_admin_role_not_found'),
+            );
+          }
+
+          user.roles = [...(user.roles ?? []), clinicAdminRole];
+          await userRepo.save(user);
+        }
+
+        const saved = await clinicAdminRepo.save(
+          clinicAdminRepo.create({
+            user_id: user.id,
+            clinic_id: clinicId,
+            joined_at: new Date(),
+          }),
+        );
+        saved.user = user;
+
+        return this.toAdminListItem(saved);
+      });
+    } catch (error) {
+      this.rethrowConstraintViolation(error);
+      throw error;
+    }
+  }
+
+  async removeAdmin(clinicId: string, userId: string): Promise<null> {
+    const clinic = await this.clinics
+      .createQueryBuilder('clinic')
+      .andWhere('clinic.id = :id', { id: clinicId })
+      .andWhere('clinic.deleted_at IS NULL')
+      .getOne();
+
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+
+    const assignment = await this.clinicAdmins.findOne({
+      where: { user_id: userId, clinic_id: clinicId },
+    });
+
+    if (!assignment) {
+      throw new NotFoundException(
+        this.i18n.t('errors.clinics.assignment_not_found'),
+      );
+    }
+
+    // Only this clinic_admins row is removed. The user account and the
+    // CLINIC_ADMIN role stay in place, including when this was the last
+    // assignment for that user.
+    await this.clinicAdmins.delete({
+      user_id: userId,
+      clinic_id: clinicId,
+    });
+
+    return null;
   }
 
   async register(userId: string, dto: ClinicRegisterDto) {
@@ -479,6 +710,20 @@ export class ClinicsService {
       is_active: clinic.is_active,
       created_at: new Date(clinic.created_at).toISOString(),
       updated_at: new Date(clinic.updated_at).toISOString(),
+    };
+  }
+
+  private toAdminListItem(
+    assignment: ClinicAdminEntity,
+  ): ClinicAdminListItemDto {
+    return {
+      user_id: assignment.user_id,
+      clinic_id: assignment.clinic_id,
+      joined_at: new Date(assignment.joined_at).toISOString(),
+      email: assignment.user.email,
+      full_name: assignment.user.full_name,
+      phone: assignment.user.phone ?? null,
+      avatar_url: assignment.user.avatar_url ?? null,
     };
   }
 }

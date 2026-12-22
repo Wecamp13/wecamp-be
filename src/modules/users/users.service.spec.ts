@@ -6,6 +6,10 @@ import { UsersService } from './users.service.js';
 import { UserEntity } from './entities/user.entity.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
 import type { QueryUserDto } from './dto/query-user.dto.js';
+import {
+  comparePassword,
+  hashPassword,
+} from '../../common/utils/password.util.js';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -23,6 +27,15 @@ describe('UsersService', () => {
 
   const userRepo = {
     createQueryBuilder: vi.fn(() => queryBuilder),
+    exists: vi.fn(),
+    create: vi.fn(),
+    save: vi.fn(),
+    findOne: vi.fn(),
+    softDelete: vi.fn(),
+  };
+
+  const roleRepo = {
+    find: vi.fn(),
   };
 
   const i18nServiceMock = {
@@ -42,7 +55,7 @@ describe('UsersService', () => {
       providers: [
         UsersService,
         { provide: getRepositoryToken(UserEntity), useValue: userRepo },
-        { provide: getRepositoryToken(RoleEntity), useValue: {} },
+        { provide: getRepositoryToken(RoleEntity), useValue: roleRepo },
         { provide: I18nService, useValue: i18nServiceMock },
       ],
     }).compile();
@@ -85,6 +98,93 @@ describe('UsersService', () => {
       limit: -1,
       total: 0,
       total_pages: 1,
+    });
+  });
+
+  describe('create', () => {
+    it('hashes the password before persisting the user', async () => {
+      const role = { id: 'role-1', name: 'CUSTOMER' } as RoleEntity;
+      userRepo.exists.mockResolvedValue(false);
+      roleRepo.find.mockResolvedValue([role]);
+      userRepo.create.mockImplementation((data: Partial<UserEntity>) => ({
+        ...data,
+      }));
+      let savedUser: Partial<UserEntity> | undefined;
+      userRepo.save.mockImplementation(async (user: Partial<UserEntity>) => {
+        user.id = 'user-1';
+        savedUser = user;
+        return user;
+      });
+      userRepo.findOne.mockResolvedValue({
+        id: 'user-1',
+        email: 'john.doe@gmail.com',
+        roles: [role],
+      });
+
+      await service.create({
+        email: 'john.doe@gmail.com',
+        password: 'StrongPassword123!',
+        full_name: 'John Doe',
+        role_ids: ['role-1'],
+      });
+
+      const persisted = savedUser as Partial<UserEntity>;
+      expect(persisted.password_hash).toBeDefined();
+      expect(persisted.password_hash).not.toBe('StrongPassword123!');
+      expect(
+        await comparePassword('StrongPassword123!', persisted.password_hash!),
+      ).toBe(true);
+      expect(userRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'john.doe@gmail.com',
+          password_hash: expect.not.stringMatching(/^StrongPassword123!$/),
+        }),
+      );
+    });
+  });
+
+  describe('update', () => {
+    it('hashes a provided password before persisting', async () => {
+      const oldHash = await hashPassword('OldPassword123!');
+      const user = {
+        id: 'user-1',
+        email: 'john.doe@gmail.com',
+        password_hash: oldHash,
+        roles: [],
+      } as unknown as UserEntity;
+      userRepo.findOne.mockResolvedValue(user);
+      userRepo.save.mockImplementation(async (entity: UserEntity) => entity);
+
+      await service.update('user-1', { password: 'NewPassword123!' });
+
+      expect(user.password_hash).not.toBe('NewPassword123!');
+      expect(user.password_hash).not.toBe(oldHash);
+      expect(await comparePassword('NewPassword123!', user.password_hash)).toBe(
+        true,
+      );
+      expect(await comparePassword('OldPassword123!', user.password_hash)).toBe(
+        false,
+      );
+      expect(userRepo.save).toHaveBeenCalledWith(user);
+    });
+
+    it('keeps the existing password when updating other fields', async () => {
+      const oldHash = await hashPassword('OldPassword123!');
+      const user = {
+        id: 'user-1',
+        email: 'john.doe@gmail.com',
+        full_name: 'John Doe',
+        password_hash: oldHash,
+        roles: [],
+      } as unknown as UserEntity;
+      userRepo.findOne.mockResolvedValue(user);
+      userRepo.save.mockImplementation(async (entity: UserEntity) => entity);
+
+      await service.update('user-1', { full_name: 'Updated Name' });
+
+      expect(user.full_name).toBe('Updated Name');
+      expect(user.password_hash).toBe(oldHash);
+      expect(userRepo.save).toHaveBeenCalledWith(user);
     });
   });
 });

@@ -7,9 +7,15 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { i18nValidationMessage } from 'nestjs-i18n';
+import {
+  PASSWORD_COMPLEXITY_REGEX,
+  PASSWORD_MIN_LENGTH,
+} from '../../../common/validation/password-policy.js';
 
 export class CreateUserDto {
   @IsEmail()
@@ -17,9 +23,16 @@ export class CreateUserDto {
   @ApiProperty({ example: 'john.doe@gmail.com' })
   email!: string;
 
-  @IsString()
-  @MinLength(3)
+  @IsString({
+    message: i18nValidationMessage('validation.users.password'),
+  })
+  @MinLength(PASSWORD_MIN_LENGTH, {
+    message: i18nValidationMessage('validation.users.password_min_length'),
+  })
   @MaxLength(72)
+  @Matches(PASSWORD_COMPLEXITY_REGEX, {
+    message: i18nValidationMessage('validation.users.password_complexity'),
+  })
   @ApiProperty({ example: 'StrongPassword123!' })
   password!: string;
 

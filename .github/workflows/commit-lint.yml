@@ -64,7 +64,8 @@ jobs:
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
 
-          COMMITS=$(git rev-list --reverse "$BASE_SHA..$HEAD_SHA")
+          # Exclude merge commits from validation
+          COMMITS=$(git rev-list --reverse --no-merges "$BASE_SHA..$HEAD_SHA")
 
           if [ -z "$COMMITS" ]; then
             echo "No commits found."

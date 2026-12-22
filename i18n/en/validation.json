@@ -11,5 +11,48 @@
     "color": "Color must be text.",
     "notes": "Notes must be text.",
     "avatar_file_id": "The avatar file ID is invalid."
+  },
+  "clinic_services": {
+    "name_must_be_string": "Service name must be a string.",
+    "name_required": "Service name is required.",
+    "name_too_long": "Service name must not exceed 255 characters.",
+    "description_must_be_string": "Service description must be a string or null.",
+    "price_must_be_number": "Service price must be a number.",
+    "price_non_negative": "Service price must be zero or greater.",
+    "duration_must_be_integer": "Service duration must be an integer.",
+    "duration_positive": "Service duration must be greater than zero.",
+    "is_active_must_be_boolean": "is_active must be a boolean."
+  },
+  "users": {
+    "password": "Password must be a string.",
+    "password_min_length": "Password must be at least 8 characters long.",
+    "password_complexity": "Password must contain at least one uppercase letter, one lowercase letter and one number."
+  },
+  "profile": {
+    "old_password": "Enter your current password.",
+    "new_password": "Enter a new password.",
+    "new_password_min_length": "The new password must be at least 8 characters long.",
+    "new_password_complexity": "The new password must contain at least one uppercase letter, one lowercase letter and one number.",
+    "confirm_password": "Enter the confirmation password."
+  },
+  "appointments": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "pet_id": "Select a valid pet.",
+    "clinic_id": "Select a valid clinic.",
+    "clinic_service_id": "Select a valid clinic service.",
+    "appointment_date": "Enter a valid appointment date in YYYY-MM-DD format that is today or later.",
+    "symptoms": "Symptoms must be text of at most 1000 characters.",
+    "notes": "Notes must be text of at most 1000 characters.",
+    "unexpected_query": "Query parameter {property} is not allowed.",
+    "page": "Page must be a whole number of 1 or more.",
+    "limit": "Limit must be a whole number from 1 to 100.",
+    "sort_by": "Sort by must be one of {values}.",
+    "sort_order": "Sort order must be one of {values}.",
+    "status": "Status must be one of {values}.",
+    "from_date": "Enter a valid from date in YYYY-MM-DD format.",
+    "to_date": "Enter a valid to date in YYYY-MM-DD format.",
+    "date_range": "The to date cannot be earlier than the from date.",
+    "reason": "Enter a rejection reason of 1 to {max} characters.",
+    "cancellation_reason": "The cancellation reason must be text of at most {max} characters."
   }
 }

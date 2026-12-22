@@ -37,7 +37,7 @@ export class MediaController {
     description: `
 Hỗ trợ 3 loại ảnh thông qua trường \`purpose\`:
 - **AVATAR**: Ảnh đại diện người dùng - (ADMIN || CLINIC_ADMIN || CUSTOMER)
-- **CLINIC_IMAGE**: Ảnh phòng khám - (ADMIN || CLINIC_ADMIN)
+- **CLINIC_IMAGE**: Ảnh phòng khám - (ADMIN || CLINIC_ADMIN || CUSTOMER)
 - **AVATAR_PET**: Ảnh đại diện thú cưng - (ADMIN || CUSTOMER)`,
   })
   @ApiConsumes('multipart/form-data')
