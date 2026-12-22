@@ -133,6 +133,9 @@
     "cancel_forbidden": "Your account does not have a role that can cancel an appointment.",
     "complete_forbidden": "Only accounts with the ADMIN or CLINIC_ADMIN role can complete an appointment.",
     "not_pending": "Only a pending appointment request can be changed.",
-    "update_forbidden": "Only accounts with the CUSTOMER role can change an appointment request."
+    "update_forbidden": "Only accounts with the CUSTOMER role can change an appointment request.",
+    "clinic_not_operating": "This clinic is inactive or has been deleted, so its appointments can only be cancelled.",
+    "self_approval": "You cannot approve an appointment you booked yourself.",
+    "date_passed": "This appointment's date has passed, so it can no longer be approved."
   }
 }

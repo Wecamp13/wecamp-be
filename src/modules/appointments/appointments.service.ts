@@ -14,7 +14,10 @@ import { ClinicServiceEntity } from '../clinic-services/entities/clinic-service.
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import type { AppointmentTransitionEvent } from './appointment-transition.service.js';
-import { AppointmentTransitionService } from './appointment-transition.service.js';
+import {
+  AppointmentTransitionService,
+  CLINIC_INACTIVE,
+} from './appointment-transition.service.js';
 import {
   CANCELLER_ROLES,
   COMPLETER_ROLES,
@@ -40,7 +43,6 @@ import {
 } from './enums/appointment-status.enum.js';
 
 export const APPOINTMENT_DUPLICATE = 'APPOINTMENT_DUPLICATE';
-export const CLINIC_INACTIVE = 'CLINIC_INACTIVE';
 export const SERVICE_NOT_IN_CLINIC = 'SERVICE_NOT_IN_CLINIC';
 export const SERVICE_INACTIVE = 'SERVICE_INACTIVE';
 export const APPOINTMENT_NOT_PENDING = 'APPOINTMENT_NOT_PENDING';
@@ -160,7 +162,8 @@ export class AppointmentsService {
    * date, symptoms or notes. The clinic stays the same: to book elsewhere the
    * customer cancels and creates a new request. A sent field is checked like on
    * create; an omitted one keeps its value. Changing the service takes a new
-   * snapshot of its name, price and duration. The status does not change, so no
+   * snapshot of its name, price and duration. A request at an inactive or
+   * soft-deleted clinic cannot be changed. The status does not change, so no
    * status history row is written and no afterCommit hook runs.
    */
   async update(
@@ -187,6 +190,10 @@ export class AppointmentsService {
         if (current.status !== AppointmentStatusEnum.PENDING) {
           throw this.notPending();
         }
+        await this.transitions.assertClinicOperating(
+          manager,
+          current.clinic_id,
+        );
 
         const changes: Partial<AppointmentEntity> = {};
 
@@ -382,6 +389,7 @@ export class AppointmentsService {
    * Approves a pending request: PENDING -> CONFIRMED, with reviewed_by,
    * reviewed_at and a status history row written in one transaction by the
    * transition service, which also runs the afterCommit hook once it commits.
+   * Refused for the reviewer's own booking and for a date that has passed.
    */
   async approve(id: string, actor: AppointmentViewer): Promise<AppointmentDto> {
     return this.changeStatus(
