@@ -8,6 +8,7 @@ import {
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import {
+  In,
   IsNull,
   type DataSource,
   type EntityManager,
@@ -16,6 +17,8 @@ import {
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
+import { ACTIVE_APPOINTMENT_STATUSES } from '../appointments/enums/appointment-status.enum.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
@@ -157,11 +160,12 @@ export class ClinicServicesService {
     clinicId: string,
     serviceId: string,
     requester: AuthenticatedUser,
-  ): Promise<never> {
+  ): Promise<null> {
     return this.dataSource.transaction(async (manager) => {
       await this.assertClinicWriteAccess(manager, clinicId, requester);
 
-      const service = await manager.getRepository(ClinicServiceEntity).findOne({
+      const serviceRepository = manager.getRepository(ClinicServiceEntity);
+      const service = await serviceRepository.findOne({
         where: { id: serviceId, clinic_id: clinicId, deleted_at: IsNull() },
         lock: { mode: 'pessimistic_write' },
       });
@@ -172,11 +176,38 @@ export class ClinicServicesService {
         );
       }
 
-      throw new ConflictException(
-        this.i18n.t(
-          'errors.clinic_services.appointment_policy_not_configured',
-        ),
+      const hasActiveAppointments = await manager
+        .getRepository(AppointmentEntity)
+        .exists({
+          where: {
+            clinic_id: clinicId,
+            clinic_service_id: serviceId,
+            status: In([...ACTIVE_APPOINTMENT_STATUSES]),
+          },
+        });
+
+      if (hasActiveAppointments) {
+        throw new ConflictException({
+          code: 'SERVICE_HAS_ACTIVE_APPOINTMENTS',
+          message: this.i18n.t(
+            'errors.clinic_services.service_has_active_appointments',
+          ),
+        });
+      }
+
+      const now = new Date();
+      const result = await serviceRepository.update(
+        { id: serviceId, clinic_id: clinicId, deleted_at: IsNull() },
+        { deleted_at: now, updated_at: now },
       );
+
+      if (!result.affected) {
+        throw new NotFoundException(
+          this.i18n.t('errors.clinic_services.service_not_found'),
+        );
+      }
+
+      return null;
     });
   }
 
