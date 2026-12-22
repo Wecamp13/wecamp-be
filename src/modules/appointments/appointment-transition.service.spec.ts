@@ -3,16 +3,22 @@ import {
   ConflictException,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import type { EntityManager } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { todayInAppTimezone } from '../../common/utils/date.util.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import {
+  APPOINTMENT_DATE_PASSED,
   APPOINTMENT_INVALID_TRANSITION,
+  APPOINTMENT_SELF_APPROVAL,
   AppointmentTransitionService,
+  CLINIC_INACTIVE,
 } from './appointment-transition.service.js';
 import {
   allowedRolesFor,
@@ -30,6 +36,10 @@ const CLINIC_ID = 'clinic-1';
 const OTHER_CLINIC_ID = 'clinic-2';
 const CLINIC_ADMIN_ID = 'clinic_admin-1';
 const OTHER_CLINIC_ADMIN_ID = 'clinic-admin-of-clinic-2';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const inDays = (days: number) =>
+  todayInAppTimezone(new Date(Date.now() + days * DAY_MS));
 
 // Written out independently of ALLOWED_TRANSITIONS so the test checks the agreed rule,
 // not a copy of the implementation.
@@ -80,12 +90,15 @@ function appointment(status: S): AppointmentEntity {
     status,
     requested_by: OWNER_ID,
     clinic_id: CLINIC_ID,
+    appointment_date: inDays(1),
   } as AppointmentEntity;
 }
 
 describe('AppointmentTransitionService', () => {
   let service: AppointmentTransitionService;
   let stored: AppointmentEntity;
+  // The clinic row findOne sees: null stands for a missing or soft-deleted clinic.
+  let clinic: { id: string; is_active: boolean } | null;
 
   const updateQuery = {
     update: vi.fn(),
@@ -116,7 +129,10 @@ describe('AppointmentTransitionService', () => {
       updateQuery[step].mockReturnValue(updateQuery);
     }
     updateQuery.execute.mockResolvedValue({ affected: 1 });
-    manager.findOne.mockImplementation(() => Promise.resolve(stored));
+    clinic = { id: CLINIC_ID, is_active: true };
+    manager.findOne.mockImplementation((entity: unknown) =>
+      Promise.resolve(entity === ClinicEntity ? clinic : stored),
+    );
     manager.findOneOrFail.mockImplementation(() =>
       Promise.resolve(
         Object.assign({}, stored, updateQuery.set.mock.lastCall?.[0]),
@@ -331,6 +347,161 @@ describe('AppointmentTransitionService', () => {
           service.transition(APPOINTMENT_ID, S.COMPLETED, actor),
         ).rejects.toBeInstanceOf(ConflictException);
       });
+    });
+  });
+
+  const expectRefused = async (
+    change: Promise<unknown>,
+    exception: new () => Error,
+    error: string,
+  ) => {
+    const thrown = await change.catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(exception);
+    expect(
+      (thrown as UnprocessableEntityException).getResponse(),
+    ).toMatchObject({ error });
+    expect(updateQuery.execute).not.toHaveBeenCalled();
+    expect(manager.insert).not.toHaveBeenCalled();
+  };
+
+  describe('approving', () => {
+    it.each([RoleEnum.CLINIC_ADMIN, RoleEnum.ADMIN])(
+      'refuses a %s approving their own booking',
+      async (role) => {
+        const actor = actorFor(role);
+        stored = { ...appointment(S.PENDING), requested_by: actor.sub };
+
+        await expectRefused(
+          service.transition(APPOINTMENT_ID, S.CONFIRMED, actor),
+          UnprocessableEntityException,
+          APPOINTMENT_SELF_APPROVAL,
+        );
+      },
+    );
+
+    it('still lets a clinic admin reject their own booking', async () => {
+      const actor = actorFor(RoleEnum.CLINIC_ADMIN);
+      stored = { ...appointment(S.PENDING), requested_by: actor.sub };
+
+      await expect(
+        service.transition(APPOINTMENT_ID, S.REJECTED, actor, 'a reason'),
+      ).resolves.toMatchObject({ status: S.REJECTED });
+    });
+
+    it('refuses a date that has passed', async () => {
+      stored = { ...appointment(S.PENDING), appointment_date: inDays(-1) };
+
+      await expectRefused(
+        service.transition(
+          APPOINTMENT_ID,
+          S.CONFIRMED,
+          actorFor(RoleEnum.ADMIN),
+        ),
+        UnprocessableEntityException,
+        APPOINTMENT_DATE_PASSED,
+      );
+    });
+
+    it('accepts an appointment for today', async () => {
+      stored = { ...appointment(S.PENDING), appointment_date: inDays(0) };
+
+      await expect(
+        service.transition(
+          APPOINTMENT_ID,
+          S.CONFIRMED,
+          actorFor(RoleEnum.ADMIN),
+        ),
+      ).resolves.toMatchObject({ status: S.CONFIRMED });
+    });
+
+    it.each([
+      [S.PENDING, S.REJECTED],
+      [S.PENDING, S.CANCELLED],
+      [S.CONFIRMED, S.COMPLETED],
+    ])('still moves a past appointment %s -> %s', async (from, to) => {
+      stored = { ...appointment(from), appointment_date: inDays(-1) };
+
+      await expect(
+        service.transition(
+          APPOINTMENT_ID,
+          to,
+          actorFor(RoleEnum.ADMIN),
+          'a reason',
+        ),
+      ).resolves.toMatchObject({ status: to });
+    });
+  });
+
+  describe.each([
+    ['inactive', { id: CLINIC_ID, is_active: false }],
+    ['soft-deleted', null],
+  ])('at a clinic that is %s', (_state, closedClinic) => {
+    beforeEach(() => {
+      clinic = closedClinic;
+    });
+
+    it.each([
+      [S.PENDING, S.CONFIRMED],
+      [S.PENDING, S.REJECTED],
+      [S.CONFIRMED, S.COMPLETED],
+    ])('refuses %s -> %s', async (from, to) => {
+      stored = appointment(from);
+
+      await expectRefused(
+        service.transition(
+          APPOINTMENT_ID,
+          to,
+          actorFor(RoleEnum.ADMIN),
+          'a reason',
+        ),
+        UnprocessableEntityException,
+        CLINIC_INACTIVE,
+      );
+    });
+
+    it.each([S.PENDING, S.CONFIRMED])(
+      'still lets the customer cancel a %s appointment',
+      async (from) => {
+        stored = appointment(from);
+
+        await expect(
+          service.transition(
+            APPOINTMENT_ID,
+            S.CANCELLED,
+            actorFor(RoleEnum.CUSTOMER),
+          ),
+        ).resolves.toMatchObject({ status: S.CANCELLED });
+      },
+    );
+
+    it('reports a status that cannot change before the closed clinic', async () => {
+      stored = appointment(S.COMPLETED);
+
+      await expectRefused(
+        service.transition(
+          APPOINTMENT_ID,
+          S.CONFIRMED,
+          actorFor(RoleEnum.ADMIN),
+        ),
+        ConflictException,
+        APPOINTMENT_INVALID_TRANSITION,
+      );
+    });
+  });
+
+  it('reads the clinic with a shared lock', async () => {
+    stored = appointment(S.PENDING);
+
+    await service.transition(
+      APPOINTMENT_ID,
+      S.CONFIRMED,
+      actorFor(RoleEnum.ADMIN),
+    );
+
+    expect(manager.findOne).toHaveBeenCalledWith(ClinicEntity, {
+      select: { id: true, is_active: true },
+      where: { id: CLINIC_ID },
+      lock: { mode: 'pessimistic_read' },
     });
   });
 
