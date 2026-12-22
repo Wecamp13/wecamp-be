@@ -260,13 +260,13 @@ export class ClinicServicesController {
   })
   @ApiConflictResponse({
     description:
-      'Deletion is blocked until the upcoming appointment policy is defined.',
+      'The service has PENDING or CONFIRMED appointments and cannot be removed.',
   })
   delete(
     @Param('clinicId', ParseClinicIdPipe) clinicId: string,
     @Param('serviceId', ParseClinicServiceIdPipe) serviceId: string,
     @Req() request: RequestWithUser,
-  ): Promise<never> {
+  ): Promise<null> {
     return this.clinicServices.deleteForClinic(
       clinicId,
       serviceId,

@@ -20,6 +20,7 @@ import { TransformInterceptor } from '../../common/interceptors/transform.interc
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicsAuthReader } from '../clinics/clinics-auth.reader.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
@@ -73,6 +74,9 @@ describe('Clinic services API', () => {
   const transactionClinicAdminRepository = {
     findOne: vi.fn(),
   };
+  const transactionAppointmentRepository = {
+    exists: vi.fn(),
+  };
   const transactionClinicServiceRepository = {
     create: vi.fn(),
     save: vi.fn(),
@@ -88,6 +92,10 @@ describe('Clinic services API', () => {
 
       if (entity === ClinicAdminEntity) {
         return transactionClinicAdminRepository;
+      }
+
+      if (entity === AppointmentEntity) {
+        return transactionAppointmentRepository;
       }
 
       return transactionClinicServiceRepository;
@@ -232,6 +240,8 @@ describe('Clinic services API', () => {
     transactionClinicServiceRepository.findOneBy.mockResolvedValue(
       clinicService,
     );
+    transactionAppointmentRepository.exists.mockReset();
+    transactionAppointmentRepository.exists.mockResolvedValue(false);
     transactionClinicServiceRepository.create.mockClear();
     transactionClinicServiceRepository.save.mockClear();
     transactionClinicServiceRepository.findOne.mockClear();
@@ -971,16 +981,11 @@ describe('Clinic services API', () => {
     });
 
     describe('DELETE /api/clinics/:clinicId/services/:serviceId', () => {
-      it('requires an authenticated ADMIN and blocks deletion until appointment policy exists', async () => {
+      it('requires an authenticated ADMIN and soft-deletes a service without active appointments', async () => {
         await request(app.getHttpServer())
           .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
           .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
-          .expect(409, {
-            statusCode: 409,
-            message:
-              'Service deletion is blocked until the upcoming appointment policy is defined.',
-            error: 'Conflict',
-          });
+          .expect(200, { code: 200, message: 'Success', data: null });
 
         expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -992,18 +997,45 @@ describe('Clinic services API', () => {
             lock: { mode: 'pessimistic_write' },
           }),
         );
-        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+        expect(transactionAppointmentRepository.exists).toHaveBeenCalledOnce();
+        expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
+          {
+            id: clinicService.id,
+            clinic_id: clinicId,
+            deleted_at: expect.anything(),
+          },
+          {
+            deleted_at: expect.any(Date),
+            updated_at: expect.any(Date),
+          },
+        );
         expect(transactionClinicServiceRepository.save).not.toHaveBeenCalled();
       });
 
-      it('checks assignment for CLINIC_ADMIN and preserves service and appointment data', async () => {
+      it('returns 409 and keeps the service when pending or confirmed appointments exist', async () => {
+        transactionAppointmentRepository.exists.mockResolvedValue(true);
+
+        const response = await request(app.getHttpServer())
+          .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
+          .auth(token([RoleEnum.ADMIN], 'system-admin'), { type: 'bearer' })
+          .expect(409);
+
+        expect(response.body).toMatchObject({
+          code: 'SERVICE_HAS_ACTIVE_APPOINTMENTS',
+          message:
+            'Resolve pending or confirmed appointments before removing this service.',
+        });
+        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+      });
+
+      it('checks assignment for CLINIC_ADMIN and preserves appointment history on delete', async () => {
         await request(app.getHttpServer())
           .delete(`/api/clinics/${clinicId}/services/${clinicService.id}`)
           .auth(
             token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
             { type: 'bearer' },
           )
-          .expect(409);
+          .expect(200, { code: 200, message: 'Success', data: null });
 
         expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
           user_id: 'assigned-clinic-admin',
@@ -1013,7 +1045,7 @@ describe('Clinic services API', () => {
           where: { user_id: 'assigned-clinic-admin', clinic_id: clinicId },
           lock: { mode: 'pessimistic_read' },
         });
-        expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+        expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
       });
 
       it('rejects unauthenticated callers', async () => {

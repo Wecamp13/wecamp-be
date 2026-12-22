@@ -4,6 +4,7 @@ import { I18nService } from 'nestjs-i18n';
 import { DataSource, type Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
@@ -35,6 +36,9 @@ describe('ClinicServicesService', () => {
   const transactionClinicAdminRepository = {
     findOne: vi.fn(),
   };
+  const transactionAppointmentRepository = {
+    exists: vi.fn(),
+  };
   const transactionClinicServiceRepository = {
     create: vi.fn((values: Partial<ClinicServiceEntity>) =>
       Object.assign(new ClinicServiceEntity(), {
@@ -57,6 +61,10 @@ describe('ClinicServicesService', () => {
 
       if (entity === ClinicAdminEntity) {
         return transactionClinicAdminRepository;
+      }
+
+      if (entity === AppointmentEntity) {
+        return transactionAppointmentRepository;
       }
 
       return transactionClinicServiceRepository;
@@ -104,6 +112,7 @@ describe('ClinicServicesService', () => {
     transactionClinicServiceRepository.findOneBy.mockResolvedValue(
       activeService,
     );
+    transactionAppointmentRepository.exists.mockResolvedValue(false);
     transaction.mockClear();
 
     const moduleRef = await Test.createTestingModule({
@@ -680,7 +689,53 @@ describe('ClinicServicesService', () => {
     expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
   });
 
-  it('fails closed until the upcoming appointment policy is defined', async () => {
+  it('soft-deletes a service when it has no pending or confirmed appointments', async () => {
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await expect(
+      service.deleteForClinic(clinicId, activeService.id, admin),
+    ).resolves.toBeNull();
+
+    expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith({
+      where: {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+    expect(transactionAppointmentRepository.exists).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        clinic_id: clinicId,
+        clinic_service_id: activeService.id,
+        status: expect.anything(),
+      },
+    });
+    expect(
+      transactionAppointmentRepository.exists.mock.calls[0]?.[0].where.status
+        .value,
+    ).toEqual(['PENDING', 'CONFIRMED']);
+    expect(transactionClinicServiceRepository.update).toHaveBeenCalledWith(
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      {
+        deleted_at: expect.any(Date),
+        updated_at: expect.any(Date),
+      },
+    );
+  });
+
+  it('blocks deletion while pending or confirmed appointments exist', async () => {
+    transactionAppointmentRepository.exists.mockResolvedValue(true);
     const admin: AuthenticatedUser = {
       sub: 'system-admin',
       email: 'admin@example.test',
@@ -694,20 +749,11 @@ describe('ClinicServicesService', () => {
     ).rejects.toMatchObject({
       status: 409,
       response: {
-        statusCode: 409,
-        message: 'errors.clinic_services.appointment_policy_not_configured',
-        error: 'Conflict',
+        code: 'SERVICE_HAS_ACTIVE_APPOINTMENTS',
+        message: 'errors.clinic_services.service_has_active_appointments',
       },
     });
 
-    expect(transactionClinicServiceRepository.findOne).toHaveBeenCalledWith({
-      where: {
-        id: activeService.id,
-        clinic_id: clinicId,
-        deleted_at: expect.anything(),
-      },
-      lock: { mode: 'pessimistic_write' },
-    });
     expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
   });
 
@@ -725,10 +771,11 @@ describe('ClinicServicesService', () => {
       service.deleteForClinic(clinicId, activeService.id, admin),
     ).rejects.toMatchObject({ status: 404 });
 
+    expect(transactionAppointmentRepository.exists).not.toHaveBeenCalled();
     expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
   });
 
-  it('checks clinic assignment before blocking a clinic admin delete', async () => {
+  it('checks clinic assignment before allowing a clinic admin delete', async () => {
     const clinicAdmin: AuthenticatedUser = {
       sub: 'clinic-admin-user',
       email: 'clinic-admin@example.test',
@@ -739,13 +786,13 @@ describe('ClinicServicesService', () => {
 
     await expect(
       service.deleteForClinic(clinicId, activeService.id, clinicAdmin),
-    ).rejects.toMatchObject({ status: 409 });
+    ).resolves.toBeNull();
 
     expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
       where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
       lock: { mode: 'pessimistic_read' },
     });
-    expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+    expect(transactionClinicServiceRepository.update).toHaveBeenCalledOnce();
   });
 
   it('propagates service lookup failures without modifying appointment history', async () => {
@@ -763,6 +810,7 @@ describe('ClinicServicesService', () => {
       service.deleteForClinic(clinicId, activeService.id, admin),
     ).rejects.toBe(error);
 
+    expect(transactionAppointmentRepository.exists).not.toHaveBeenCalled();
     expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
   });
 });
