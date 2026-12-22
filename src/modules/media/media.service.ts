@@ -77,7 +77,7 @@ export class MediaService {
   // Author matrix:
   // AVATAR: ADMIN, CLINIC_ADMIN, CUSTOMER
   // AVATAR_PET: ADMIN, CUSTOMER
-  // CLINIC_IMAGE: ADMIN, CLINIC_ADMIN
+  // CLINIC_IMAGE: ADMIN, CLINIC_ADMIN, CUSTOMER
 
   private assertPurposeAllowed(
     purpose: MediaPurpose,
@@ -105,7 +105,7 @@ export class MediaService {
         break;
 
       case MediaPurpose.CLINIC_IMAGE:
-        allowed = isAdmin || isClinicAdmin;
+        allowed = isAdmin || isClinicAdmin || isCustomer;
         break;
     }
 
