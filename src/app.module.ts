@@ -23,6 +23,7 @@ import { PetsModule } from './modules/pets/pets.module.js';
 import { ClinicsModule } from './modules/clinics/clinics.module.js';
 import { AppointmentsModule } from './modules/appointments/appointments.module.js';
 import { ClinicServicesModule } from './modules/clinic-services/clinic-services.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -81,6 +82,7 @@ const __dirname = dirname(__filename);
     ClinicsModule,
     AppointmentsModule,
     ClinicServicesModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
