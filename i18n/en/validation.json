@@ -1,4 +1,19 @@
 {
+  "vaccinations": {
+    "page": "Page must be a positive integer.",
+    "limit": "Limit must be an integer from 1 to 100.",
+    "sort_by": "Invalid sort field.",
+    "sort_order": "Sort order must be ASC or DESC.",
+    "scope": "Scope must be mine, clinic or all.",
+    "source": "Invalid vaccination source.",
+    "search": "Search must be text up to 100 characters.",
+    "pet_id": "Invalid pet ID.",
+    "clinic_id": "Invalid clinic ID.",
+    "date": "Enter a valid date in YYYY-MM-DD format.",
+    "date_range": "The end date cannot precede the start date.",
+    "unexpected_query": "Unsupported query parameter.",
+    "scope_required": "Select a scope for accounts with multiple roles."
+  },
   "pets": {
     "unexpected_field": "Field {property} is not allowed.",
     "name": "Enter a pet name.",
@@ -54,5 +69,22 @@
     "date_range": "The to date cannot be earlier than the from date.",
     "reason": "Enter a rejection reason of 1 to {max} characters.",
     "cancellation_reason": "The cancellation reason must be text of at most {max} characters."
+  },
+  "prescriptions": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "unexpected_query": "Query parameter {property} is not allowed.",
+    "instructions": "Instructions must be text.",
+    "issued_at": "Enter a valid issue date in YYYY-MM-DD format.",
+    "medication_name": "Enter a medication name.",
+    "dosage": "Enter a dosage.",
+    "frequency": "Enter a frequency.",
+    "duration_days": "Duration must be a whole number of days greater than 0.",
+    "item_instructions": "Item instructions must be text.",
+    "empty_update": "Provide at least one of instructions or issued_at.",
+    "empty_item_update": "Provide at least one medication field to update.",
+    "page": "Page must be a whole number of 1 or more.",
+    "limit": "Limit must be a whole number from 1 to 100.",
+    "sort_by": "Sort by must be one of {values}.",
+    "sort_order": "Sort order must be one of {values}."
   }
 }

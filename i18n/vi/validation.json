@@ -1,4 +1,19 @@
 {
+  "vaccinations": {
+    "page": "Trang phải là số nguyên dương.",
+    "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
+    "sort_by": "Trường sắp xếp không hợp lệ.",
+    "sort_order": "Thứ tự sắp xếp phải là ASC hoặc DESC.",
+    "scope": "Phạm vi phải là mine, clinic hoặc all.",
+    "source": "Nguồn bản ghi tiêm chủng không hợp lệ.",
+    "search": "Từ khóa phải là chuỗi tối đa 100 ký tự.",
+    "pet_id": "Mã thú cưng không hợp lệ.",
+    "clinic_id": "Mã phòng khám không hợp lệ.",
+    "date": "Nhập ngày hợp lệ theo định dạng YYYY-MM-DD.",
+    "date_range": "Ngày kết thúc không được trước ngày bắt đầu.",
+    "unexpected_query": "Tham số truy vấn không được hỗ trợ.",
+    "scope_required": "Tài khoản có nhiều vai trò cần chọn phạm vi xem (scope)."
+  },
   "pets": {
     "unexpected_field": "Trường {property} không được phép gửi.",
     "name": "Vui lòng nhập tên thú cưng.",
@@ -54,5 +69,22 @@
     "date_range": "Ngày kết thúc không được trước ngày bắt đầu.",
     "reason": "Vui lòng nhập lý do từ chối, từ 1 đến {max} ký tự.",
     "cancellation_reason": "Lý do hủy phải là văn bản, tối đa {max} ký tự."
+  },
+  "prescriptions": {
+    "unexpected_field": "Trường {property} không được phép gửi.",
+    "unexpected_query": "Không được dùng tham số truy vấn {property}.",
+    "instructions": "Hướng dẫn phải là văn bản.",
+    "issued_at": "Vui lòng nhập ngày kê đơn hợp lệ theo định dạng YYYY-MM-DD.",
+    "medication_name": "Vui lòng nhập tên thuốc.",
+    "dosage": "Vui lòng nhập liều dùng.",
+    "frequency": "Vui lòng nhập tần suất dùng thuốc.",
+    "duration_days": "Số ngày dùng thuốc phải là số nguyên lớn hơn 0.",
+    "item_instructions": "Hướng dẫn dùng thuốc phải là văn bản.",
+    "empty_update": "Vui lòng gửi ít nhất một trong các trường instructions hoặc issued_at.",
+    "empty_item_update": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",
+    "page": "Số trang phải là số nguyên từ 1 trở lên.",
+    "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
+    "sort_by": "Chỉ được sắp xếp theo một trong các giá trị {values}.",
+    "sort_order": "Thứ tự sắp xếp phải là một trong các giá trị {values}."
   }
 }
