@@ -4,6 +4,11 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { PetEntity } from '../../modules/pets/entities/pet.entity.js';
 import { UserEntity } from '../../modules/users/entities/user.entity.js';
 
+export const PET_SEED_IDS = {
+  MILO: 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf',
+  LUNA: '88de8ff0-7bee-4e0c-a38d-534a163ea652',
+} as const;
+
 export default class PetSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
     const email = process.env.SEED_CUSTOMER_EMAIL;
@@ -28,7 +33,7 @@ export default class PetSeeder implements Seeder {
       .insert()
       .values([
         {
-          id: 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf',
+          id: PET_SEED_IDS.MILO,
           owner_user_id: owner.id,
           name: 'Milo',
           species: 'Dog',
@@ -41,7 +46,7 @@ export default class PetSeeder implements Seeder {
           avatar_url: 'https://placehold.co/256x256/png?text=Milo',
         },
         {
-          id: '88de8ff0-7bee-4e0c-a38d-534a163ea652',
+          id: PET_SEED_IDS.LUNA,
           owner_user_id: owner.id,
           name: 'Luna',
           species: 'Cat',

@@ -1,4 +1,19 @@
 {
+  "vaccinations": {
+    "page": "Trang phải là số nguyên dương.",
+    "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
+    "sort_by": "Trường sắp xếp không hợp lệ.",
+    "sort_order": "Thứ tự sắp xếp phải là ASC hoặc DESC.",
+    "scope": "Phạm vi phải là mine, clinic hoặc all.",
+    "source": "Nguồn bản ghi tiêm chủng không hợp lệ.",
+    "search": "Từ khóa phải là chuỗi tối đa 100 ký tự.",
+    "pet_id": "Mã thú cưng không hợp lệ.",
+    "clinic_id": "Mã phòng khám không hợp lệ.",
+    "date": "Nhập ngày hợp lệ theo định dạng YYYY-MM-DD.",
+    "date_range": "Ngày kết thúc không được trước ngày bắt đầu.",
+    "unexpected_query": "Tham số truy vấn không được hỗ trợ.",
+    "scope_required": "Tài khoản có nhiều vai trò cần chọn phạm vi xem (scope)."
+  },
   "pets": {
     "unexpected_field": "Trường {property} không được phép gửi.",
     "name": "Vui lòng nhập tên thú cưng.",
