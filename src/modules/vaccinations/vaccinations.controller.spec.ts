@@ -1,0 +1,217 @@
+import { fileURLToPath } from 'node:url';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
+import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { VaccinationsService } from './vaccinations.service.js';
+import { VaccinationsController } from './vaccinations.controller.js';
+import { VaccinationRecordEntity } from './entities/vaccination-record.entity.js';
+
+// Compile the real PostgreSQL joins and predicates without connecting to a database.
+class TestDataSource extends DataSource {
+  prepare() {
+    return this.buildMetadatas();
+  }
+}
+
+describe('GET /api/vaccinations', () => {
+  const secret = 'vaccination-test-only';
+  const jwt = new JwtService({ secret });
+  const viewer = '11111111-1111-4111-8111-111111111111';
+  const id = '22222222-2222-4222-8222-222222222222';
+  const sql =
+    vi.fn<
+      (query: string, params?: unknown) => Promise<{ records: object[] }>
+    >();
+  let app: INestApplication<App>;
+  beforeAll(async () => {
+    vi.stubEnv('JWT_SECRET', secret);
+    const db = new TestDataSource({
+      type: 'postgres',
+      entities: getMetadataArgsStorage().tables.map((t) => t.target),
+    });
+    await db.prepare();
+    const runner = db.createQueryRunner();
+    vi.spyOn(runner, 'query').mockImplementation(sql);
+    vi.spyOn(db, 'createQueryRunner').mockReturnValue(runner);
+    const module = await Test.createTestingModule({
+      imports: [
+        PassportModule.register({ defaultStrategy: 'jwt' }),
+        I18nModule.forRoot({
+          fallbackLanguage: 'en',
+          loaderOptions: {
+            path: fileURLToPath(new URL('../../../i18n', import.meta.url)),
+          },
+          resolvers: [AcceptLanguageResolver],
+        }),
+      ],
+      controllers: [VaccinationsController],
+      providers: [
+        VaccinationsService,
+        JwtStrategy,
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+        {
+          provide: 'REDIS_CLIENT',
+          useValue: { get: vi.fn().mockResolvedValue(null) },
+        },
+        {
+          provide: getRepositoryToken(VaccinationRecordEntity),
+          useValue: db.getRepository(VaccinationRecordEntity),
+        },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ transform: true, whitelist: true }),
+    );
+    app.useGlobalInterceptors(new TransformInterceptor());
+    await app.init();
+  });
+  afterAll(async () => {
+    await app?.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  beforeEach(() => {
+    sql.mockReset().mockResolvedValue({ records: [] });
+  });
+  const get = (...roles: string[]) =>
+    request(app.getHttpServer())
+      .get('/api/vaccinations')
+      .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' });
+  it('requires authentication and a supported role', async () => {
+    await request(app.getHttpServer()).get('/api/vaccinations').expect(401);
+    await get('OTHER').expect(403);
+  });
+  it('requires an explicit scope for multiple roles and refuses escalation', async () => {
+    await get('CUSTOMER', 'ADMIN')
+      .set('Accept-Language', 'vi')
+      .expect(400)
+      .expect(/nhiều vai trò/);
+    await get('CUSTOMER').query({ scope: 'all' }).expect(403);
+    await get('ADMIN').query({ scope: 'clinic' }).expect(403);
+    expect(sql).not.toHaveBeenCalled();
+  });
+  it.each([
+    'scope=bad',
+    'page=0',
+    'limit=101',
+    'sort_by=id',
+    'sort_order=bad',
+    'source=bad',
+    'pet_id=bad',
+    'clinic_id=bad',
+    'from_date=2026-02-30',
+    'from_date=2026-01-02&to_date=2026-01-01',
+    'owner_user_id=x',
+  ])('rejects %s', async (query) => {
+    await get('ADMIN').query(query).expect(400);
+    expect(sql).not.toHaveBeenCalled();
+  });
+  it('limits both items and count to owned active pets and escapes search wildcards', async () => {
+    const res = await get('ADMIN', 'CUSTOMER')
+      .query({
+        scope: 'mine',
+        search: '  A%_ ',
+        pet_id: id,
+        source: 'SELF_REPORTED',
+        from_date: '2026-01-01',
+        to_date: '2026-12-31',
+        page: 2,
+        limit: 5,
+      })
+      .expect(200);
+    expect(res.body).toMatchObject({
+      code: 200,
+      data: {
+        items: [],
+        meta: { total: 0, page: 2, limit: 5, total_pages: 0 },
+      },
+    });
+    expect(sql).toHaveBeenCalledTimes(2);
+    for (const [query, params] of sql.mock.calls) {
+      expect(query).toContain('"pet"."owner_user_id" =');
+      expect(query).toContain('"pet"."deleted_at" IS NULL');
+      expect(query).toContain('"v"."deleted_at" IS NULL');
+      expect(params).toEqual(
+        expect.arrayContaining([
+          viewer,
+          id,
+          'SELF_REPORTED',
+          '2026-01-01',
+          '2026-12-31',
+          '%A\\%\\_%',
+        ]),
+      );
+    }
+    expect(sql.mock.calls.some(([q]) => q.includes('LIMIT 5 OFFSET 5'))).toBe(
+      true,
+    );
+  });
+  it('restricts a clinic filter to assigned clinics even with the customer role', async () => {
+    await get('CUSTOMER', 'CLINIC_ADMIN')
+      .query({ scope: 'clinic', clinic_id: id })
+      .expect(200);
+    expect(sql).toHaveBeenCalledTimes(2);
+    for (const [query, params] of sql.mock.calls) {
+      expect(query).toContain('"v"."recorded_by_clinic_id" IN (SELECT');
+      expect(query).toContain('"clinic_admins"');
+      expect(query).not.toContain('owner_user_id');
+      expect(params).toEqual([viewer, id]);
+    }
+  });
+  it('infers admin scope and returns only public list fields for an external vaccination', async () => {
+    sql.mockImplementation(async (query) => ({
+      records: query.includes('COUNT(')
+        ? [{ cnt: '1' }]
+        : [
+            {
+              v_id: id,
+              v_vaccine_name: 'Rabies',
+              v_source: 'SELF_REPORTED',
+              v_administered_at: '2026-03-01',
+              v_next_due_at: null,
+              v_administering_clinic_name: 'External',
+              pet_id: viewer,
+              pet_name: 'Mit',
+              pet_species: 'Cat',
+              pet_avatar_url: null,
+              clinic_id: null,
+              clinic_name: null,
+            },
+          ],
+    }));
+    const res = await get('ADMIN').expect(200);
+    expect(res.body).toMatchObject({
+      data: {
+        meta: { total: 1, total_pages: 1 },
+        items: [
+          {
+            id,
+            vaccine_name: 'Rabies',
+            pet: { name: 'Mit' },
+            recorded_by_clinic: null,
+          },
+        ],
+      },
+    });
+    for (const [query] of sql.mock.calls) {
+      expect(query).toContain('"v"."deleted_at" IS NULL');
+      expect(query).not.toMatch(
+        /owner_user_id|created_by_user_id|clinic_admins/,
+      );
+    }
+  });
+});
