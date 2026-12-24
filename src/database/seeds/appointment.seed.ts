@@ -13,6 +13,14 @@ import { CLINIC_SEED_IDS } from './clinic.seed.js';
 const PET_MILO = 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf';
 const PET_LUNA = '88de8ff0-7bee-4e0c-a38d-534a163ea652';
 
+export const APPOINTMENT_SEED_IDS = {
+  PENDING: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c01',
+  CONFIRMED: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c02',
+  REJECTED: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c03',
+  CANCELLED: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c04',
+  COMPLETED: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c05',
+} as const;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Calendar day in the app timezone (TZ), not UTC: toISOString() would give
@@ -31,7 +39,7 @@ function timeOffset(days: number, minutes = 0): Date {
   return new Date(Date.now() + days * DAY_MS + minutes * 60 * 1000);
 }
 
-async function findUserId(
+export async function findUserId(
   dataSource: DataSource,
   envKey: string,
   role: RoleEnum,
@@ -46,9 +54,7 @@ async function findUserId(
     where: { email, roles: { name: role } },
   });
   if (!user) {
-    throw new Error(
-      `Run UserSeeder with a ${role} account before AppointmentSeeder`,
-    );
+    throw new Error(`Run UserSeeder with a ${role} account first`);
   }
   return user.id;
 }
@@ -89,7 +95,7 @@ export default class AppointmentSeeder implements Seeder {
 
     const appointments: Partial<AppointmentEntity>[] = [
       {
-        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c01',
+        id: APPOINTMENT_SEED_IDS.PENDING,
         pet_id: PET_MILO,
         clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
@@ -101,7 +107,7 @@ export default class AppointmentSeeder implements Seeder {
         created_at: timeOffset(-1),
       },
       {
-        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c02',
+        id: APPOINTMENT_SEED_IDS.CONFIRMED,
         pet_id: PET_LUNA,
         clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
@@ -114,7 +120,7 @@ export default class AppointmentSeeder implements Seeder {
         created_at: timeOffset(-2),
       },
       {
-        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c03',
+        id: APPOINTMENT_SEED_IDS.REJECTED,
         pet_id: PET_MILO,
         clinic_id: CLINIC_SEED_IDS.RIVERSIDE,
         requested_by: customerId,
@@ -128,7 +134,7 @@ export default class AppointmentSeeder implements Seeder {
         created_at: timeOffset(-3),
       },
       {
-        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c04',
+        id: APPOINTMENT_SEED_IDS.CANCELLED,
         pet_id: PET_LUNA,
         clinic_id: CLINIC_SEED_IDS.RIVERSIDE,
         requested_by: customerId,
@@ -139,7 +145,7 @@ export default class AppointmentSeeder implements Seeder {
         created_at: timeOffset(-4),
       },
       {
-        id: '5b0d7e1a-2c3f-4a8b-9d10-1e2f3a4b5c05',
+        id: APPOINTMENT_SEED_IDS.COMPLETED,
         pet_id: PET_MILO,
         clinic_id: CLINIC_SEED_IDS.SUNRISE,
         requested_by: customerId,
