@@ -30,9 +30,10 @@ Verified from `package.json` and the source code:
 Before starting, install:
 
 - **Git** — https://git-scm.com/downloads
-- **Node.js 22** — https://nodejs.org/
-  - The repository has no `.nvmrc`, no `engines` field, and no pinned `packageManager` field.
-  - The GitHub Actions workflow uses Node.js 22, and `typeorm-extension` requires Node.js `>=22`, so Node.js 22 LTS is the recommended version.
+- **Node.js 24.16+** — https://nodejs.org/
+  - The repository declares `engines.node >=24.16.0` and includes `.nvmrc` (`24.16.0`).
+  - The GitHub Actions workflow uses Node.js 24.
+  - On Windows, Node.js 24.15.0 and older can crash with a libuv loopback TCP stack-buffer overflow, which terminates Vitest workers during Supertest tests. Use Node.js 24.16.0 or newer.
 - **pnpm** — https://pnpm.io/installation
   - The repository contains a pnpm lockfile (`lockfileVersion: '9.0'`), so use pnpm rather than npm or yarn.
 - **Docker Desktop** (Windows/macOS) or **Docker Engine + Compose v2** (Linux) — https://www.docker.com/products/docker-desktop/
@@ -696,7 +697,7 @@ Then run `pnpm seed` in another terminal. If you changed entities while the app 
 
 ### Dependency installation problems
 
-- Use Node.js 22 and pnpm; avoid mixing npm, yarn, and pnpm lockfiles.
+- Use Node.js 24.16.0 or newer and pnpm; avoid mixing npm, yarn, and pnpm lockfiles.
 - Run `pnpm install` from the repository root.
 - If native `bcrypt` fails to build, confirm that your Node.js version is supported and that your platform has the required build tools, then reinstall dependencies.
 - Husky hooks are installed by the `prepare` script; if they are missing, run `pnpm prepare` in the Git repository.
