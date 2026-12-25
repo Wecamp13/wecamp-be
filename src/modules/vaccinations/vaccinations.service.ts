@@ -6,10 +6,20 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import type { Repository, SelectQueryBuilder } from 'typeorm';
-import type { QueryVaccinationDto } from './dto/query-vaccination.dto.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
+import { AppointmentStatusEnum } from '../appointments/enums/appointment-status.enum.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { PetEntity } from '../pets/entities/pet.entity.js';
+import type {
+  QueryPetVaccinationHistoryDto,
+  QueryVaccinationDto,
+} from './dto/query-vaccination.dto.js';
 import type { VaccinationDetailsDto } from './dto/vaccination-details.dto.js';
 import type {
   VaccinationListDto,
+  PetVaccinationHistoryDto,
+  VaccinationHistoryItemDto,
   VaccinationListItemDto,
 } from './dto/vaccination-list-item.dto.js';
 import { VaccinationRecordEntity } from './entities/vaccination-record.entity.js';
@@ -24,6 +34,8 @@ export class VaccinationsService {
   constructor(
     @InjectRepository(VaccinationRecordEntity)
     private readonly records: Repository<VaccinationRecordEntity>,
+    @InjectRepository(PetEntity)
+    private readonly pets: Repository<PetEntity>,
     private readonly i18n: I18nService,
   ) {}
 
@@ -69,6 +81,61 @@ export class VaccinationsService {
     };
   }
 
+  async findHistoryByPet(
+    viewer: VaccinationViewer,
+    petId: string,
+    query: QueryPetVaccinationHistoryDto,
+  ): Promise<PetVaccinationHistoryDto> {
+    const { qb, role } = this.scopedRecords(viewer, query.scope);
+    qb.andWhere('v.pet_id = :petId', { petId });
+
+    const pet = this.pets
+      .createQueryBuilder('p')
+      .where('p.id = :petId', { petId });
+    if (role === RoleEnum.CUSTOMER) {
+      pet.andWhere('p.owner_user_id = :userId', { userId: viewer.sub });
+    } else {
+      pet.withDeleted();
+    }
+    if (role === RoleEnum.CLINIC_ADMIN) {
+      // A booking grants access to an empty history, never to another clinic's records.
+      const booking = pet
+        .subQuery()
+        .select('1')
+        .from(AppointmentEntity, 'a')
+        .innerJoin(ClinicAdminEntity, 'ca', 'ca.clinic_id = a.clinic_id')
+        .where('ca.user_id = :userId AND a.pet_id = p.id')
+        .andWhere('a.status IN (:...statuses)')
+        .getQuery();
+      const history = qb.clone().select('1');
+      pet.andWhere(`(EXISTS ${booking} OR EXISTS (${history.getQuery()}))`, {
+        ...history.getParameters(),
+        userId: viewer.sub,
+        statuses: [
+          AppointmentStatusEnum.CONFIRMED,
+          AppointmentStatusEnum.COMPLETED,
+        ],
+      });
+    }
+    const profile = await pet
+      .select(['p.id', 'p.name', 'p.species', 'p.avatar_url'])
+      .getOne();
+    if (!profile)
+      throw new NotFoundException(this.i18n.t('errors.pets.not_found'));
+    const { rows, meta } = await this.paginate(
+      this.selectHistory(qb),
+      query.page,
+      query.limit,
+      'administered_at',
+      'DESC',
+    );
+    return {
+      pet: this.toPetSummary(profile),
+      items: rows.map((row) => this.toHistoryItem(row)),
+      meta,
+    };
+  }
+
   async findAll(
     viewer: VaccinationViewer,
     query: QueryVaccinationDto,
@@ -95,20 +162,45 @@ export class VaccinationsService {
         term: '%' + escaped + '%',
       });
     }
+    const { rows, meta } = await this.paginate(
+      this.selectSummary(qb),
+      page,
+      limit,
+      sort_by,
+      sort_order,
+    );
+    return { items: rows.map((row) => this.toSummary(row)), meta };
+  }
+
+  private async paginate(
+    qb: SelectQueryBuilder<VaccinationRecordEntity>,
+    page: number,
+    limit: number,
+    sort_by: QueryVaccinationDto['sort_by'],
+    sort_order: QueryVaccinationDto['sort_order'],
+  ) {
     const count = qb.clone();
-    this.selectSummary(qb)
-      .orderBy('v.' + sort_by, sort_order, 'NULLS LAST')
+    qb.orderBy('v.' + sort_by, sort_order, 'NULLS LAST')
       .addOrderBy('v.id', 'DESC')
       .offset((page - 1) * limit)
       .limit(limit);
     const [rows, total] = await Promise.all([qb.getMany(), count.getCount()]);
     return {
-      items: rows.map((row) => this.toSummary(row)),
+      rows,
       meta: { page, limit, total, total_pages: Math.ceil(total / limit) },
     };
   }
 
   private selectSummary(qb: SelectQueryBuilder<VaccinationRecordEntity>) {
+    return this.selectHistory(qb).addSelect([
+      'pet.id',
+      'pet.name',
+      'pet.species',
+      'pet.avatar_url',
+    ]);
+  }
+
+  private selectHistory(qb: SelectQueryBuilder<VaccinationRecordEntity>) {
     return qb
       .leftJoin('v.recorded_by_clinic', 'clinic')
       .select([
@@ -118,18 +210,24 @@ export class VaccinationsService {
         'v.next_due_at',
         'v.source',
         'v.administering_clinic_name',
-        'pet.id',
-        'pet.name',
-        'pet.species',
-        'pet.avatar_url',
         'clinic.id',
         'clinic.name',
       ]);
   }
 
-  private toSummary({
+  private toPetSummary({ id, name, species, avatar_url }: PetEntity) {
+    return { id, name, species, avatar_url };
+  }
+
+  private toSummary(row: VaccinationRecordEntity) {
+    return {
+      ...this.toHistoryItem(row),
+      pet: this.toPetSummary(row.pet),
+    } satisfies VaccinationListItemDto;
+  }
+
+  private toHistoryItem({
     id,
-    pet,
     vaccine_name,
     administered_at,
     next_due_at,
@@ -139,18 +237,12 @@ export class VaccinationsService {
   }: VaccinationRecordEntity) {
     return {
       id,
-      pet: {
-        id: pet.id,
-        name: pet.name,
-        species: pet.species,
-        avatar_url: pet.avatar_url,
-      },
       vaccine_name,
       administered_at,
       next_due_at,
       source,
       administering_clinic_name,
       recorded_by_clinic: clinic ? { id: clinic.id, name: clinic.name } : null,
-    } satisfies VaccinationListItemDto;
+    } satisfies VaccinationHistoryItemDto;
   }
 }
