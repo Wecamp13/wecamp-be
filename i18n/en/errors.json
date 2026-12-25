@@ -141,5 +141,9 @@
     "clinic_not_operating": "This clinic is inactive or has been deleted, so its appointments can only be cancelled.",
     "self_approval": "You cannot approve an appointment you booked yourself.",
     "date_passed": "This appointment's date has passed, so it can no longer be approved."
+  },
+  "notifications": {
+    "invalid_id": "Invalid notification ID.",
+    "not_found": "Notification not found."
   }
 }

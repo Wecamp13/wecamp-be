@@ -141,5 +141,9 @@
     "clinic_not_operating": "Phòng khám đã ngừng hoạt động hoặc đã bị xóa nên lịch hẹn chỉ có thể hủy.",
     "self_approval": "Bạn không thể tự duyệt lịch hẹn do chính mình đặt.",
     "date_passed": "Ngày hẹn đã qua nên không thể duyệt lịch hẹn này."
+  },
+  "notifications": {
+    "invalid_id": "ID thông báo không hợp lệ.",
+    "not_found": "Không tìm thấy thông báo."
   }
 }

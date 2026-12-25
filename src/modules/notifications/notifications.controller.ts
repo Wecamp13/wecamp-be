@@ -1,6 +1,8 @@
 import {
   Controller,
   Get,
+  Param,
+  Patch,
   Query,
   Req,
   UseFilters,
@@ -9,8 +11,10 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
   ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -21,11 +25,16 @@ import {
 } from 'nestjs-i18n';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import {
+  type MarkAllReadDto,
+  MarkAllReadResponseDto,
+  type NotificationDto,
   type NotificationListDto,
   NotificationListResponseDto,
+  NotificationResponseDto,
 } from './dto/notification-response.dto.js';
 import { QueryNotificationDto } from './dto/query-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
+import { ParseNotificationIdPipe } from './parse-notification-id.pipe.js';
 
 const listQueryPipe = new ValidationPipe({
   expectedType: QueryNotificationDto,
@@ -70,5 +79,41 @@ export class NotificationsController {
     @Query(listQueryPipe) query: Readonly<QueryNotificationDto>,
   ): Promise<NotificationListDto> {
     return this.notifications.findAll(request.user, query);
+  }
+
+  @Patch('read-all')
+  @ApiOperation({
+    summary: 'Đánh dấu đã đọc tất cả thông báo của mình',
+    description:
+      'Chỉ đổi thông báo của người đang đăng nhập, kể cả khi là ADMIN. Gọi lại khi không còn thông báo chưa đọc trả về updated_count = 0.',
+  })
+  @ApiOkResponse({ type: MarkAllReadResponseDto })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  markAllRead(@Req() request: RequestWithUser): Promise<MarkAllReadDto> {
+    return this.notifications.markAllRead(request.user.sub);
+  }
+
+  @Patch(':id/read')
+  @ApiOperation({
+    summary: 'Đánh dấu một thông báo đã đọc',
+    description:
+      'Chỉ người nhận được đánh dấu, kể cả khi người gọi là ADMIN. Gọi lại vẫn thành công và giữ read_at của lần đầu. Kết quả không có recipient.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: NotificationResponseDto })
+  @ApiBadRequestResponse({ description: 'ID thông báo không hợp lệ.' })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Thông báo không tồn tại hoặc không phải của bạn.',
+  })
+  markRead(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseNotificationIdPipe) id: string,
+  ): Promise<NotificationDto> {
+    return this.notifications.markRead(request.user.sub, id);
   }
 }
