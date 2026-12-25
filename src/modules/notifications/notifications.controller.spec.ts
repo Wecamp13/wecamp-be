@@ -1,0 +1,398 @@
+import { fileURLToPath } from 'node:url';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
+import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
+import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
+import { NotificationEntity } from './entities/notification.entity.js';
+import { NotificationTypeEnum } from './enums/notification-type.enum.js';
+import { NotificationsController } from './notifications.controller.js';
+import { NotificationsService } from './notifications.service.js';
+
+// Compile the real PostgreSQL joins and predicates without connecting to a database.
+class TestDataSource extends DataSource {
+  prepare() {
+    return this.buildMetadatas();
+  }
+}
+
+describe('GET /api/notifications', () => {
+  const secret = 'notification-test-only';
+  const jwt = new JwtService({ secret });
+  const viewer = '11111111-1111-4111-8111-111111111111';
+  const otherUser = '22222222-2222-4222-8222-222222222222';
+  const notificationId = '33333333-3333-4333-8333-333333333333';
+  const sql =
+    vi.fn<
+      (query: string, params?: unknown) => Promise<{ records: object[] }>
+    >();
+  let app: INestApplication<App>;
+
+  beforeAll(async () => {
+    vi.stubEnv('JWT_SECRET', secret);
+    const db = new TestDataSource({
+      type: 'postgres',
+      entities: getMetadataArgsStorage().tables.map((table) => table.target),
+    });
+    await db.prepare();
+    const runner = db.createQueryRunner();
+    vi.spyOn(runner, 'query').mockImplementation(sql);
+    vi.spyOn(db, 'createQueryRunner').mockReturnValue(runner);
+    const module = await Test.createTestingModule({
+      imports: [
+        PassportModule.register({ defaultStrategy: 'jwt' }),
+        I18nModule.forRoot({
+          fallbackLanguage: 'en',
+          loaderOptions: {
+            path: fileURLToPath(new URL('../../../i18n', import.meta.url)),
+          },
+          resolvers: [AcceptLanguageResolver],
+        }),
+      ],
+      controllers: [NotificationsController],
+      providers: [
+        NotificationsService,
+        JwtStrategy,
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+        {
+          provide: 'REDIS_CLIENT',
+          useValue: { get: vi.fn().mockResolvedValue(null) },
+        },
+        {
+          provide: getRepositoryToken(NotificationEntity),
+          useValue: db.getRepository(NotificationEntity),
+        },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new ValidationPipe({ transform: true, whitelist: true }),
+    );
+    app.useGlobalInterceptors(new TransformInterceptor());
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    sql.mockReset().mockResolvedValue({ records: [] });
+  });
+
+  const get = (...roles: string[]) =>
+    request(app.getHttpServer())
+      .get('/api/notifications')
+      .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' });
+
+  // Both queries must carry the same conditions, or the total and the items disagree.
+  const calls = () => {
+    expect(sql).toHaveBeenCalledTimes(2);
+    const count = sql.mock.calls.find(([query]) => query.includes('COUNT('))!;
+    const page = sql.mock.calls.find(([query]) => !query.includes('COUNT('))!;
+    return { page, both: [count, page] };
+  };
+
+  const whereOf = (query: string) =>
+    (query.split(' WHERE ')[1] ?? '').split(' ORDER BY ')[0].trim();
+
+  const itemsOf = (res: { body: unknown }) =>
+    (res.body as { data: { items: object[] } }).data.items;
+
+  const returnRow = (row: object) =>
+    sql.mockImplementation((query) =>
+      Promise.resolve({
+        records: query.includes('COUNT(') ? [{ cnt: '1' }] : [row],
+      }),
+    );
+
+  const storedRow = {
+    notification_id: notificationId,
+    notification_user_id: otherUser,
+    notification_type: 'SYSTEM_ANNOUNCEMENT',
+    notification_title: 'Maintenance',
+    notification_message: 'Tonight at 22:00.',
+    notification_data: null,
+    notification_is_read: false,
+    notification_read_at: null,
+    notification_created_at: new Date('2026-12-24T03:00:00.000Z'),
+  };
+
+  const publicItem = {
+    id: notificationId,
+    type: 'SYSTEM_ANNOUNCEMENT',
+    title: 'Maintenance',
+    message: 'Tonight at 22:00.',
+    data: null,
+    is_read: false,
+    read_at: null,
+    created_at: '2026-12-24T03:00:00.000Z',
+  };
+
+  it('requires authentication', async () => {
+    await request(app.getHttpServer()).get('/api/notifications').expect(401);
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty first page, newest first, by default', async () => {
+    const res = await get('CUSTOMER').expect(200);
+    expect(res.body).toMatchObject({
+      code: 200,
+      data: {
+        items: [],
+        meta: { total: 0, page: 1, limit: 10, total_pages: 0 },
+      },
+    });
+    expect(calls().page[0]).toContain(
+      'ORDER BY "notification"."created_at" DESC, "notification"."id" DESC LIMIT 10',
+    );
+  });
+
+  it.each([
+    ['CUSTOMER', ['CUSTOMER']],
+    ['CLINIC_ADMIN', ['CLINIC_ADMIN']],
+    ['CUSTOMER and CLINIC_ADMIN', ['CUSTOMER', 'CLINIC_ADMIN']],
+    ['an unknown role', ['OTHER']],
+  ])(
+    'limits %s to their own notifications in both the items and the total',
+    async (_case, roles) => {
+      await get(...roles).expect(200);
+      for (const [query, params] of calls().both) {
+        expect(whereOf(query)).toBe('"notification"."user_id" = $1');
+        expect(query).not.toContain('"users"');
+        expect(params).toEqual([viewer]);
+      }
+    },
+  );
+
+  it.each(['CUSTOMER', 'CLINIC_ADMIN'])(
+    'keeps the own-notifications condition when a %s sends another user_id',
+    async (role) => {
+      await get(role).query({ user_id: otherUser }).expect(200);
+      for (const [query, params] of calls().both) {
+        expect(whereOf(query)).toBe(
+          '"notification"."user_id" = $1 AND "notification"."user_id" = $2',
+        );
+        expect(params).toEqual([viewer, otherUser]);
+      }
+    },
+  );
+
+  it('never shows the recipient to a non-admin', async () => {
+    returnRow({ ...storedRow, notification_user_id: viewer });
+    const res = await get('CUSTOMER').expect(200);
+    expect(res.body).toMatchObject({ data: { meta: { total: 1 } } });
+    expect(itemsOf(res)).toEqual([publicItem]);
+  });
+
+  it.each([
+    ['an ADMIN', ['ADMIN']],
+    ['an ADMIN who is also a CUSTOMER', ['CUSTOMER', 'ADMIN']],
+  ])('shows %s every notification with its recipient', async (_case, roles) => {
+    returnRow({
+      ...storedRow,
+      recipient_id: otherUser,
+      recipient_full_name: 'Linh Tran',
+      recipient_email: 'linh@example.com',
+    });
+    const res = await get(...roles).expect(200);
+    expect(itemsOf(res)).toEqual([
+      {
+        ...publicItem,
+        recipient: {
+          id: otherUser,
+          full_name: 'Linh Tran',
+          email: 'linh@example.com',
+        },
+      },
+    ]);
+    const { page, both } = calls();
+    for (const [query] of both) expect(whereOf(query)).toBe('');
+    // A soft-deleted recipient must not drop the row, or items and total disagree.
+    expect(page[0]).not.toContain('deleted_at');
+    expect(page[0]).not.toContain('phone');
+  });
+
+  it('limits a token without a roles claim to its own notifications', async () => {
+    await request(app.getHttpServer())
+      .get('/api/notifications')
+      .auth(jwt.sign({ sub: viewer, jti: 'test' }), { type: 'bearer' })
+      .expect(200);
+    for (const [query, params] of calls().both) {
+      expect(whereOf(query)).toBe('"notification"."user_id" = $1');
+      expect(params).toEqual([viewer]);
+    }
+  });
+
+  it('narrows an ADMIN list by recipient', async () => {
+    await get('ADMIN').query({ user_id: otherUser }).expect(200);
+    for (const [query, params] of calls().both) {
+      expect(whereOf(query)).toBe('"notification"."user_id" = $1');
+      expect(params).toEqual([otherUser]);
+    }
+  });
+
+  it.each(['true', 'false'])('filters by is_read=%s', async (value) => {
+    await get('CUSTOMER').query({ is_read: value }).expect(200);
+    for (const [query] of calls().both) {
+      expect(whereOf(query)).toBe(
+        `"notification"."user_id" = $1 AND "notification"."is_read" = ${value}`,
+      );
+    }
+  });
+
+  it('combines the type filter, ordering and paging', async () => {
+    sql.mockImplementation((query) =>
+      Promise.resolve({
+        records: query.includes('COUNT(') ? [{ cnt: '11' }] : [],
+      }),
+    );
+    const res = await get('CUSTOMER')
+      .query({
+        type: 'APPOINTMENT_CONFIRMED',
+        sort_by: 'created_at',
+        sort_order: 'ASC',
+        page: 3,
+        limit: 5,
+      })
+      .expect(200);
+    expect(res.body).toMatchObject({
+      data: { meta: { total: 11, page: 3, limit: 5, total_pages: 3 } },
+    });
+    const { page, both } = calls();
+    for (const [query, params] of both) {
+      expect(whereOf(query)).toBe(
+        '"notification"."user_id" = $1 AND "notification"."type" = $2',
+      );
+      expect(params).toEqual([viewer, 'APPOINTMENT_CONFIRMED']);
+    }
+    expect(page[0]).toContain(
+      'ORDER BY "notification"."created_at" ASC, "notification"."id" DESC LIMIT 5 OFFSET 10',
+    );
+  });
+
+  it('accepts the largest page size', async () => {
+    await get('CUSTOMER').query({ limit: 100 }).expect(200);
+    expect(calls().page[0]).toContain('LIMIT 100');
+  });
+
+  it.each([
+    'page=0',
+    'page=abc',
+    // An integer to IsInt, but an OFFSET that PostgreSQL would refuse.
+    'page=1e300',
+    'limit=0',
+    'limit=-1',
+    'limit=101',
+    'sort_by=title',
+    'sort_order=down',
+    'is_read=yes',
+    'is_read=',
+    'is_read=true&is_read=false',
+    'type=APPOINTMENT_APPROVED',
+    'user_id=me',
+    'user_id=',
+    'unread=true',
+  ])('rejects %s without querying', async (query) => {
+    await get('ADMIN').query(query).expect(400);
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  const types = Object.values(NotificationTypeEnum).join(', ');
+
+  it.each([
+    [
+      'page=abc',
+      'Page must be a whole number of 1 or more.',
+      'Số trang phải là số nguyên từ 1 trở lên.',
+    ],
+    [
+      'page=1.5',
+      'Page must be a whole number of 1 or more.',
+      'Số trang phải là số nguyên từ 1 trở lên.',
+    ],
+    [
+      'page=0',
+      'Page must be a whole number of 1 or more.',
+      'Số trang phải là số nguyên từ 1 trở lên.',
+    ],
+    [
+      'page=1e300',
+      'Page must be a whole number of 1 or more.',
+      'Số trang phải là số nguyên từ 1 trở lên.',
+    ],
+    [
+      'limit=1.5',
+      'Limit must be a whole number from 1 to 100.',
+      'Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.',
+    ],
+    [
+      'limit=0',
+      'Limit must be a whole number from 1 to 100.',
+      'Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.',
+    ],
+    [
+      'limit=101',
+      'Limit must be a whole number from 1 to 100.',
+      'Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.',
+    ],
+    [
+      'sort_by=title',
+      'Sort by must be one of created_at.',
+      'Chỉ được sắp xếp theo một trong các giá trị created_at.',
+    ],
+    [
+      'sort_order=down',
+      'Sort order must be one of ASC, DESC.',
+      'Thứ tự sắp xếp phải là một trong các giá trị ASC, DESC.',
+    ],
+    [
+      'is_read=yes',
+      'Read status must be true or false.',
+      'Trạng thái đã đọc phải là true hoặc false.',
+    ],
+    [
+      'type=x',
+      `Type must be one of ${types}.`,
+      `Loại thông báo phải là một trong các giá trị ${types}.`,
+    ],
+    [
+      'user_id=me',
+      'Select a valid recipient.',
+      'Vui lòng chọn người nhận hợp lệ.',
+    ],
+    [
+      'unread=true',
+      'Query parameter unread is not allowed.',
+      'Không được dùng tham số truy vấn unread.',
+    ],
+  ])(
+    'explains %s with one message in en and vi',
+    async (query, english, vietnamese) => {
+      for (const [language, message] of [
+        ['en', english],
+        ['vi', vietnamese],
+      ]) {
+        const res = await get('CUSTOMER')
+          .set('Accept-Language', language)
+          .query(query)
+          .expect(400);
+        // The exact array: a second message would mean one mistake reported twice.
+        expect((res.body as { message: string[] }).message).toEqual([message]);
+      }
+    },
+  );
+});
