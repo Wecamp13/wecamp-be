@@ -25,7 +25,7 @@ class TestDataSource extends DataSource {
   }
 }
 
-describe('GET /api/notifications', () => {
+describe('/api/notifications', () => {
   const secret = 'notification-test-only';
   const jwt = new JwtService({ secret });
   const viewer = '11111111-1111-4111-8111-111111111111';
@@ -33,7 +33,10 @@ describe('GET /api/notifications', () => {
   const notificationId = '33333333-3333-4333-8333-333333333333';
   const sql =
     vi.fn<
-      (query: string, params?: unknown) => Promise<{ records: object[] }>
+      (
+        query: string,
+        params?: unknown,
+      ) => Promise<{ records: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
 
@@ -395,4 +398,136 @@ describe('GET /api/notifications', () => {
       }
     },
   );
+
+  const patch = (path: string, ...roles: string[]) =>
+    request(app.getHttpServer())
+      .patch(`/api/notifications/${path}`)
+      .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' });
+
+  const firstReadAt = '2026-12-24T05:00:00.000Z';
+
+  describe('PATCH /:id/read', () => {
+    // What the SELECT after the UPDATE finds; the UPDATE itself is asserted by its SQL.
+    const stored = (row?: object) =>
+      sql.mockImplementation((query) =>
+        Promise.resolve(
+          query.startsWith('UPDATE')
+            ? { records: [], affected: 0 }
+            : { records: row ? [row] : [] },
+        ),
+      );
+
+    const readRow = {
+      ...storedRow,
+      notification_user_id: viewer,
+      notification_is_read: true,
+      notification_read_at: new Date(firstReadAt),
+    };
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN', 'ADMIN'])(
+      'lets a %s mark only their own notification, without a recipient',
+      async (role) => {
+        stored(readRow);
+        const res = await patch(`${notificationId}/read`, role).expect(200);
+        expect((res.body as { data: object }).data).toEqual({
+          ...publicItem,
+          is_read: true,
+          read_at: firstReadAt,
+        });
+        expect(sql).toHaveBeenCalledTimes(2);
+        const [[update, updateParams], [select, selectParams]] = sql.mock.calls;
+        // is_read = false keeps the first read_at when the request is repeated.
+        expect(update).toBe(
+          'UPDATE "notifications" SET "is_read" = $1, "read_at" = now() WHERE "user_id" = $2 AND "is_read" = false AND "id" = $3',
+        );
+        expect(updateParams).toEqual([true, viewer, notificationId]);
+        expect(whereOf(select)).toBe(
+          '"notification"."id" = $1 AND "notification"."user_id" = $2',
+        );
+        expect(selectParams).toEqual([notificationId, viewer]);
+      },
+    );
+
+    it.each([
+      ['en', 'Notification not found.'],
+      ['vi', 'Không tìm thấy thông báo.'],
+    ])(
+      'answers 404 in %s for a missing notification or one of another user, even to an ADMIN',
+      async (language, message) => {
+        stored();
+        const res = await patch(`${notificationId}/read`, 'ADMIN')
+          .set('Accept-Language', language)
+          .expect(404);
+        expect(res.body).toMatchObject({ message });
+      },
+    );
+
+    it('keeps the owner condition for a token without a subject', async () => {
+      stored();
+      await request(app.getHttpServer())
+        .patch(`/api/notifications/${notificationId}/read`)
+        .auth(jwt.sign({ roles: ['CUSTOMER'], jti: 'test' }), {
+          type: 'bearer',
+        })
+        .expect(404);
+      for (const [query] of sql.mock.calls) {
+        expect(query).toContain('"user_id" = $2');
+      }
+    });
+
+    it.each([
+      ['en', 'Invalid notification ID.'],
+      ['vi', 'ID thông báo không hợp lệ.'],
+    ])(
+      'rejects an invalid id in %s without querying',
+      async (lang, message) => {
+        const res = await patch('not-a-uuid/read', 'CUSTOMER')
+          .set('Accept-Language', lang)
+          .expect(400);
+        expect(res.body).toMatchObject({ message });
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/notifications/${notificationId}/read`)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PATCH /read-all', () => {
+    it.each([
+      ['CUSTOMER', 3],
+      ['CLINIC_ADMIN', 3],
+      ['ADMIN', 3],
+      // A repeated request finds nothing unread and still succeeds.
+      ['CUSTOMER', 0],
+    ])(
+      "marks only a %s's own unread notifications and returns %i",
+      async (role, affected) => {
+        sql.mockResolvedValue({ records: [], affected });
+        const res = await patch('read-all', role).expect(200);
+        expect((res.body as { data: object }).data).toEqual({
+          updated_count: affected,
+        });
+        expect(
+          sql.mock.calls.map(([query, params]) => [query, params]),
+        ).toEqual([
+          [
+            'UPDATE "notifications" SET "is_read" = $1, "read_at" = now() WHERE "user_id" = $2 AND "is_read" = false',
+            [true, viewer],
+          ],
+        ]);
+      },
+    );
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/notifications/read-all')
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
 });

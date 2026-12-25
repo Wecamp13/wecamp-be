@@ -155,6 +155,10 @@
     "self_approval": "Bạn không thể tự duyệt lịch hẹn do chính mình đặt.",
     "date_passed": "Ngày hẹn đã qua nên không thể duyệt lịch hẹn này."
   },
+  "notifications": {
+    "invalid_id": "ID thông báo không hợp lệ.",
+    "not_found": "Không tìm thấy thông báo."
+  },
   "prescriptions": {
     "invalid_id": "ID đơn thuốc không hợp lệ.",
     "invalid_item_id": "ID thuốc trong đơn không hợp lệ.",

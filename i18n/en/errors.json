@@ -155,6 +155,10 @@
     "self_approval": "You cannot approve an appointment you booked yourself.",
     "date_passed": "This appointment's date has passed, so it can no longer be approved."
   },
+  "notifications": {
+    "invalid_id": "Invalid notification ID.",
+    "not_found": "Notification not found."
+  },
   "prescriptions": {
     "invalid_id": "The prescription ID is invalid.",
     "invalid_item_id": "The prescription item ID is invalid.",

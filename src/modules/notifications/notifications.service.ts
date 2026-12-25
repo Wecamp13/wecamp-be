@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { I18nService } from 'nestjs-i18n';
 import type { Repository } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import type {
+  MarkAllReadDto,
   NotificationDto,
   NotificationListDto,
 } from './dto/notification-response.dto.js';
@@ -17,6 +19,7 @@ export class NotificationsService {
   constructor(
     @InjectRepository(NotificationEntity)
     private readonly notifications: Repository<NotificationEntity>,
+    private readonly i18n: I18nService,
   ) {}
 
   /**
@@ -69,6 +72,42 @@ export class NotificationsService {
       items: rows.map((row) => this.toDto(row, isAdmin)),
       meta: { total, page, limit, total_pages: Math.ceil(total / limit) },
     };
+  }
+
+  /**
+   * Only the recipient may mark a notification as read. ADMIN gets no exception,
+   * unlike in findAll, so an admin never clears another user's unread badge.
+   */
+  async markRead(userId: string, id: string): Promise<NotificationDto> {
+    await this.markUnreadAsRead(userId, id);
+    const row = await this.notifications
+      .createQueryBuilder('notification')
+      .where('notification.id = :id', { id })
+      .andWhere('notification.user_id = :userId', { userId })
+      .getOne();
+    if (!row) {
+      throw new NotFoundException(
+        this.i18n.t('errors.notifications.not_found'),
+      );
+    }
+    return this.toDto(row, false);
+  }
+
+  async markAllRead(userId: string): Promise<MarkAllReadDto> {
+    return { updated_count: await this.markUnreadAsRead(userId) };
+  }
+
+  // Skipping rows that are already read keeps their first read_at.
+  private async markUnreadAsRead(userId: string, id?: string): Promise<number> {
+    const update = this.notifications
+      .createQueryBuilder()
+      .update()
+      .set({ is_read: true, read_at: () => 'now()' })
+      .where('user_id = :userId', { userId })
+      .andWhere('is_read = false');
+    if (id) update.andWhere('id = :id', { id });
+    const { affected } = await update.execute();
+    return affected ?? 0;
   }
 
   private toDto(row: NotificationEntity, isAdmin: boolean): NotificationDto {

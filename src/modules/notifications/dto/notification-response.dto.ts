@@ -48,7 +48,8 @@ export class NotificationDto {
 
   @ApiPropertyOptional({
     type: NotificationRecipientDto,
-    description: 'Người nhận, chỉ có khi người xem là ADMIN.',
+    description:
+      'Người nhận, chỉ có khi ADMIN xem thông báo. Kết quả đánh dấu đã đọc không có trường này.',
   })
   recipient?: NotificationRecipientDto;
 }
@@ -80,4 +81,25 @@ export class NotificationListResponseDto extends OmitType(ApiResponseDto, [
 ]) {
   @ApiProperty({ type: NotificationListDto })
   data!: NotificationListDto;
+}
+
+export class NotificationResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: NotificationDto })
+  data!: NotificationDto;
+}
+
+export class MarkAllReadDto {
+  @ApiProperty({
+    type: 'integer',
+    example: 3,
+    description: 'Số thông báo vừa chuyển từ chưa đọc sang đã đọc.',
+  })
+  updated_count!: number;
+}
+
+export class MarkAllReadResponseDto extends OmitType(ApiResponseDto, ['data']) {
+  @ApiProperty({ type: MarkAllReadDto })
+  data!: MarkAllReadDto;
 }
