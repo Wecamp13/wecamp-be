@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../../common/types/request-with-user.typ
 import { todayInAppTimezone } from '../../common/utils/date.util.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
+import { AppointmentNotificationsService } from './appointment-notifications.service.js';
 import { allowedRolesFor } from './appointment-transitions.js';
 import { AppointmentEntity } from './entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from './entities/appointment-status-history.entity.js';
@@ -43,6 +44,7 @@ export class AppointmentTransitionService {
   constructor(
     @InjectRepository(AppointmentEntity)
     private readonly appointments: Repository<AppointmentEntity>,
+    private readonly appointmentNotifications: AppointmentNotificationsService,
     private readonly i18n: I18nService,
   ) {}
 
@@ -151,12 +153,11 @@ export class AppointmentTransitionService {
   }
 
   // Notification hook, called only after the status change has committed.
-  // A no-op for now; automated appointment notifications will hook in here.
-  afterCommit(event: AppointmentTransitionEvent): Promise<void> {
+  async afterCommit(event: AppointmentTransitionEvent): Promise<void> {
     this.logger.debug(
       `Appointment ${event.appointmentId}: ${event.fromStatus ?? 'null'} -> ${event.toStatus}`,
     );
-    return Promise.resolve();
+    await this.appointmentNotifications.notify(event);
   }
 
   async runAfterCommit(event: AppointmentTransitionEvent): Promise<void> {

@@ -11,8 +11,14 @@ import type {
 } from './dto/notification-response.dto.js';
 import type { QueryNotificationDto } from './dto/query-notification.dto.js';
 import { NotificationEntity } from './entities/notification.entity.js';
+import type { NotificationTypeEnum } from './enums/notification-type.enum.js';
 
 export type NotificationViewer = Pick<AuthenticatedUser, 'sub' | 'roles'>;
+
+export type NotificationContent = Pick<
+  NotificationEntity,
+  'type' | 'title' | 'message' | 'data'
+>;
 
 @Injectable()
 export class NotificationsService {
@@ -95,6 +101,52 @@ export class NotificationsService {
 
   async markAllRead(userId: string): Promise<MarkAllReadDto> {
     return { updated_count: await this.markUnreadAsRead(userId) };
+  }
+
+  /**
+   * Creates one unread notification per recipient and returns how many were
+   * created. Other modules call this after their own transaction has committed.
+   * When data has an appointment_id, a recipient who already has a notification
+   * of the same type for that appointment is skipped, so a repeated event does
+   * not notify anyone twice.
+   */
+  async createForRecipients(
+    recipientIds: string[],
+    content: NotificationContent,
+  ): Promise<number> {
+    let userIds = [...new Set(recipientIds)];
+    const appointmentId = content.data?.appointment_id;
+    if (userIds.length > 0 && appointmentId) {
+      const notified = await this.findNotifiedUserIds(
+        userIds,
+        content.type,
+        appointmentId,
+      );
+      userIds = userIds.filter((id) => !notified.has(id));
+    }
+    if (userIds.length === 0) return 0;
+
+    await this.notifications.insert(
+      userIds.map((user_id) => ({ ...content, user_id })),
+    );
+    return userIds.length;
+  }
+
+  private async findNotifiedUserIds(
+    userIds: string[],
+    type: NotificationTypeEnum,
+    appointmentId: string,
+  ): Promise<Set<string>> {
+    const rows = await this.notifications
+      .createQueryBuilder('notification')
+      .select(['notification.id', 'notification.user_id'])
+      .where('notification.user_id IN (:...userIds)', { userIds })
+      .andWhere('notification.type = :type', { type })
+      .andWhere("notification.data ->> 'appointment_id' = :appointmentId", {
+        appointmentId,
+      })
+      .getMany();
+    return new Set(rows.map((row) => row.user_id));
   }
 
   // Skipping rows that are already read keeps their first read_at.

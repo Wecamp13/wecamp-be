@@ -22,6 +22,7 @@ import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { PetEntity } from '../pets/entities/pet.entity.js';
 import { applyAppointmentScope } from './appointment-scope.js';
+import { AppointmentNotificationsService } from './appointment-notifications.service.js';
 import { AppointmentTransitionService } from './appointment-transition.service.js';
 import { AppointmentsController } from './appointments.controller.js';
 import { AppointmentsService } from './appointments.service.js';
@@ -564,6 +565,10 @@ describe('Appointments API', () => {
       providers: [
         AppointmentsService,
         AppointmentTransitionService,
+        {
+          provide: AppointmentNotificationsService,
+          useValue: { notify: vi.fn() },
+        },
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
