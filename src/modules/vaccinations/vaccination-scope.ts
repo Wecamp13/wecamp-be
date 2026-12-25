@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '../../common/types/request-with-user.typ
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import type { QueryVaccinationDto } from './dto/query-vaccination.dto.js';
 import type { VaccinationRecordEntity } from './entities/vaccination-record.entity.js';
+import { VaccinationSource } from './enums/vaccination-source.enum.js';
 
 export type VaccinationViewer = Pick<AuthenticatedUser, 'sub' | 'roles'>;
 const requiredRole = {
@@ -19,7 +20,7 @@ export function applyVaccinationScope(
   viewer: VaccinationViewer,
   scope: QueryVaccinationDto['scope'],
   i18n: I18nService,
-) {
+): RoleEnum {
   const roles = new Set(viewer.roles);
   if (!viewer.sub || !roles.size || (scope && !roles.has(requiredRole[scope])))
     throw new ForbiddenException(i18n.t('errors.auth.forbidden'));
@@ -32,12 +33,12 @@ export function applyVaccinationScope(
   qb.andWhere('v.deleted_at IS NULL');
   switch (role) {
     case RoleEnum.ADMIN:
-      return;
+      return RoleEnum.ADMIN;
     case RoleEnum.CUSTOMER:
       qb.andWhere('pet.owner_user_id = :viewerId AND pet.deleted_at IS NULL', {
         viewerId: viewer.sub,
       });
-      return;
+      return RoleEnum.CUSTOMER;
     case RoleEnum.CLINIC_ADMIN: {
       const clinics = qb
         .subQuery()
@@ -48,9 +49,25 @@ export function applyVaccinationScope(
       qb.andWhere('v.recorded_by_clinic_id IN ' + clinics, {
         viewerId: viewer.sub,
       });
-      return;
+      return RoleEnum.CLINIC_ADMIN;
     }
     default:
       throw new ForbiddenException(i18n.t('errors.auth.forbidden'));
   }
+}
+
+// The record must already be scoped to the owner or assigned clinics.
+export function vaccinationPermissions(
+  role: RoleEnum,
+  userId: string,
+  record: Pick<VaccinationRecordEntity, 'source' | 'created_by_user_id'>,
+) {
+  const allowed =
+    role === RoleEnum.ADMIN ||
+    (role === RoleEnum.CLINIC_ADMIN &&
+      record.source === VaccinationSource.CLINIC_RECORDED) ||
+    (role === RoleEnum.CUSTOMER &&
+      record.source === VaccinationSource.SELF_REPORTED &&
+      record.created_by_user_id === userId);
+  return { can_edit: allowed, can_delete: allowed };
 }

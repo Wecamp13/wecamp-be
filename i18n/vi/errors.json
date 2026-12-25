@@ -1,4 +1,8 @@
 {
+  "vaccinations": {
+    "invalid_id": "Mã bản ghi tiêm chủng không hợp lệ.",
+    "not_found": "Không tìm thấy bản ghi tiêm chủng."
+  },
   "media": {
     "invalid_reference": "Ảnh không tồn tại hoặc không đúng mục đích sử dụng.",
     "lookup_failed": "Không thể kiểm tra ảnh. Vui lòng thử lại sau.",
