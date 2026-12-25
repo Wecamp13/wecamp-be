@@ -117,6 +117,19 @@
     "user_roles_not_configured": "Vai trò của người dùng chưa được cấu hình",
     "refresh_token_expiration_missing": "Refresh token không có thông tin thời gian hết hạn"
   },
+  "medical_records": {
+    "invalid_sort_field": "Trường sắp xếp không hợp lệ",
+    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ",
+    "not_found": "Không tìm thấy hồ sơ bệnh án.",
+    "appointment_not_found": "Không tìm thấy lịch hẹn.",
+    "appointment_not_completed": "Lịch hẹn phải ở trạng thái hoàn thành trước khi tạo hồ sơ bệnh án.",
+    "already_exists": "Lịch hẹn này đã có hồ sơ bệnh án.",
+    "no_editable_fields": "Vui lòng cung cấp ít nhất một trường cần cập nhật."
+  },
+  "diagnoses": {
+    "not_found": "Không tìm thấy chẩn đoán.",
+    "no_editable_fields": "Vui lòng cung cấp ít nhất một trường cần cập nhật."
+  },
   "appointments": {
     "not_found": "Không tìm thấy lịch hẹn.",
     "invalid_transition": "Không thể chuyển lịch hẹn sang trạng thái này với trạng thái hiện tại hoặc vai trò của bạn.",
