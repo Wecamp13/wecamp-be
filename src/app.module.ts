@@ -26,6 +26,7 @@ import { MedicalRecordsModule } from './modules/medical-records/medical-records.
 import { VaccinationsModule } from './modules/vaccinations/vaccinations.module.js';
 import { ClinicServicesModule } from './modules/clinic-services/clinic-services.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { PrescriptionsModule } from './modules/prescriptions/prescriptions.module.js';
 import { DiagnosesModule } from './modules/diagnoses/diagnoses.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -88,6 +89,7 @@ const __dirname = dirname(__filename);
     MedicalRecordsModule,
     ClinicServicesModule,
     NotificationsModule,
+    PrescriptionsModule,
     DiagnosesModule,
   ],
   controllers: [AppController],
