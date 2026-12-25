@@ -13,6 +13,7 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { todayInAppTimezone } from '../../common/utils/date.util.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
+import { AppointmentNotificationsService } from './appointment-notifications.service.js';
 import {
   APPOINTMENT_DATE_PASSED,
   APPOINTMENT_INVALID_TRANSITION,
@@ -122,6 +123,7 @@ describe('AppointmentTransitionService', () => {
     },
   };
   const i18n = { t: vi.fn((key: string) => key) };
+  const notify = vi.fn();
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -153,6 +155,10 @@ describe('AppointmentTransitionService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         AppointmentTransitionService,
+        {
+          provide: AppointmentNotificationsService,
+          useValue: { notify },
+        },
         {
           provide: getRepositoryToken(AppointmentEntity),
           useValue: repository,
@@ -657,6 +663,60 @@ describe('AppointmentTransitionService', () => {
         reason: null,
       });
       expect(committedWhenCalled).toBe(true);
+    });
+
+    it('creates the notifications of the change', async () => {
+      stored = appointment(S.PENDING);
+      const admin = actorFor(RoleEnum.ADMIN);
+
+      await service.transition(APPOINTMENT_ID, S.REJECTED, admin, 'Full');
+
+      expect(notify).toHaveBeenCalledExactlyOnceWith({
+        appointmentId: APPOINTMENT_ID,
+        fromStatus: S.PENDING,
+        toStatus: S.REJECTED,
+        changedBy: admin.sub,
+        reason: 'Full',
+      });
+    });
+
+    it('logs a failed notification and keeps the committed change', async () => {
+      stored = appointment(S.PENDING);
+      // Rejects later, like a real query, so a hook that is not awaited is caught.
+      notify.mockImplementationOnce(async () => {
+        await Promise.resolve();
+        throw new Error('notification down');
+      });
+      const logError = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(
+        service.transition(
+          APPOINTMENT_ID,
+          S.CONFIRMED,
+          actorFor(RoleEnum.ADMIN),
+        ),
+      ).resolves.toMatchObject({ status: S.CONFIRMED });
+      expect(logError).toHaveBeenCalledTimes(1);
+    });
+
+    it('creates no notification when the transaction rolls back', async () => {
+      stored = appointment(S.PENDING);
+      // The work itself succeeds and the commit fails.
+      repository.manager.transaction.mockImplementationOnce(async (work) => {
+        await work(manager);
+        throw new Error('commit failed');
+      });
+
+      await expect(
+        service.transition(
+          APPOINTMENT_ID,
+          S.CONFIRMED,
+          actorFor(RoleEnum.ADMIN),
+        ),
+      ).rejects.toThrow('commit failed');
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it('does not run when the change is refused', async () => {
