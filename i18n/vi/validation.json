@@ -86,5 +86,15 @@
     "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
     "sort_by": "Chỉ được sắp xếp theo một trong các giá trị {values}.",
     "sort_order": "Thứ tự sắp xếp phải là một trong các giá trị {values}."
+  },
+  "notifications": {
+    "unexpected_query": "Không được dùng tham số truy vấn {property}.",
+    "page": "Số trang phải là số nguyên từ 1 trở lên.",
+    "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
+    "sort_by": "Chỉ được sắp xếp theo một trong các giá trị {values}.",
+    "sort_order": "Thứ tự sắp xếp phải là một trong các giá trị {values}.",
+    "is_read": "Trạng thái đã đọc phải là true hoặc false.",
+    "type": "Loại thông báo phải là một trong các giá trị {values}.",
+    "user_id": "Vui lòng chọn người nhận hợp lệ."
   }
 }
