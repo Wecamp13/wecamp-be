@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Param,
   Query,
   Req,
   UseFilters,
@@ -10,6 +11,8 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiParam,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
@@ -29,22 +32,30 @@ import {
   type VaccinationListDto,
 } from './dto/vaccination-list-item.dto.js';
 import { VaccinationsService } from './vaccinations.service.js';
+import {
+  QueryVaccinationDetailsDto,
+  VaccinationDetailsResponseDto,
+  type VaccinationDetailsDto,
+} from './dto/vaccination-details.dto.js';
+import { ParseVaccinationIdPipe } from './parse-vaccination-id.pipe.js';
 
-const listQueryPipe = new ValidationPipe({
-  expectedType: QueryVaccinationDto,
-  transform: true,
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  stopAtFirstError: true,
-  exceptionFactory(errors) {
-    for (const error of errors) {
-      if (error.constraints?.whitelistValidation)
-        error.constraints.whitelistValidation =
-          'validation.vaccinations.unexpected_query';
-    }
-    return i18nValidationErrorFactory(errors);
-  },
-});
+function queryPipe(expectedType: new () => object) {
+  return new ValidationPipe({
+    expectedType,
+    transform: true,
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    stopAtFirstError: true,
+    exceptionFactory(errors) {
+      for (const error of errors) {
+        if (error.constraints?.whitelistValidation)
+          error.constraints.whitelistValidation =
+            'validation.vaccinations.unexpected_query';
+      }
+      return i18nValidationErrorFactory(errors);
+    },
+  });
+}
 
 @ApiTags('Vaccinations')
 @ApiBearerAuth()
@@ -70,8 +81,39 @@ export class VaccinationsController {
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   findAll(
     @Req() request: RequestWithUser,
-    @Query(listQueryPipe) query: Readonly<QueryVaccinationDto>,
+    @Query(queryPipe(QueryVaccinationDto)) query: Readonly<QueryVaccinationDto>,
   ): Promise<VaccinationListDto> {
     return this.vaccinations.findAll(request.user, query);
+  }
+
+  @Get(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary: 'Xem chi tiết bản ghi tiêm chủng',
+    description:
+      'Tài khoản nhiều vai trò phải chọn scope. Quyền sửa và xóa được tính theo phạm vi đang xem.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ type: QueryVaccinationDetailsDto })
+  @ApiOkResponse({ type: VaccinationDetailsResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'Mã hoặc tham số không hợp lệ, hoặc thiếu scope khi có nhiều vai trò.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({ description: 'Không có quyền xem phạm vi đã chọn.' })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy bản ghi tiêm chủng trong phạm vi được phép.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  findOne(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseVaccinationIdPipe) id: string,
+    @Query(queryPipe(QueryVaccinationDetailsDto))
+    query: Readonly<QueryVaccinationDetailsDto>,
+  ): Promise<VaccinationDetailsDto> {
+    return this.vaccinations.findOne(request.user, id, query.scope);
   }
 }

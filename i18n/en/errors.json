@@ -1,4 +1,8 @@
 {
+  "vaccinations": {
+    "invalid_id": "Invalid vaccination record ID.",
+    "not_found": "Vaccination record not found."
+  },
   "media": {
     "invalid_reference": "The image does not exist or is invalid for this purpose.",
     "lookup_failed": "Unable to verify the image. Please try again later.",

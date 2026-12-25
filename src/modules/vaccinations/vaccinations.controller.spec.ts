@@ -24,7 +24,7 @@ class TestDataSource extends DataSource {
   }
 }
 
-describe('GET /api/vaccinations', () => {
+describe('Vaccination reads', () => {
   const secret = 'vaccination-test-only';
   const jwt = new JwtService({ secret });
   const viewer = '11111111-1111-4111-8111-111111111111';
@@ -194,6 +194,7 @@ describe('GET /api/vaccinations', () => {
           ],
     }));
     const res = await get('ADMIN').expect(200);
+    expect(res.text).not.toMatch(/can_edit|can_delete|created_by_user_id/);
     expect(res.body).toMatchObject({
       data: {
         meta: { total: 1, total_pages: 1 },
@@ -213,5 +214,142 @@ describe('GET /api/vaccinations', () => {
         /owner_user_id|created_by_user_id|clinic_admins/,
       );
     }
+  });
+
+  describe('GET /api/vaccinations/:id', () => {
+    const details = (roles: string[], recordId = id) =>
+      request(app.getHttpServer())
+        .get('/api/vaccinations/' + recordId)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+    const record = {
+      v_id: id,
+      v_vaccine_name: 'Rabies',
+      v_administered_at: '2026-03-01',
+      v_next_due_at: null,
+      v_administering_clinic_name: null,
+      v_medical_record_id: null,
+      v_batch_number: 'B01',
+      v_notes: null,
+      v_created_at: new Date('2026-03-01T01:00:00Z'),
+      v_updated_at: new Date('2026-03-02T01:00:00Z'),
+      pet_id: viewer,
+      pet_name: 'Milo',
+      pet_species: 'Dog',
+      pet_avatar_url: null,
+      clinic_id: null,
+      clinic_name: null,
+    };
+    it('rejects unauthenticated requests, invalid IDs and unsupported queries before reading records', async () => {
+      await request(app.getHttpServer())
+        .get('/api/vaccinations/' + id)
+        .expect(401);
+      await details(['ADMIN'], 'bad')
+        .set('Accept-Language', 'vi')
+        .expect(400)
+        .expect(/Mã bản ghi tiêm chủng không hợp lệ/);
+      await details(['CUSTOMER']).query({ page: 1 }).expect(400);
+      await details(['CUSTOMER']).query({ scope: 'bad' }).expect(400);
+      await details(['ADMIN', 'CUSTOMER']).expect(400);
+      await details(['CUSTOMER']).query({ scope: 'all' }).expect(403);
+      await details(['OTHER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN', 'ADMIN'])(
+      'returns the same 404 for a missing or excluded record as %s',
+      async (role) => {
+        await details([role])
+          .set('Accept-Language', 'en')
+          .expect(404)
+          .expect(/Vaccination record not found/);
+        expect(sql).toHaveBeenCalledTimes(1);
+        const [query, params] = sql.mock.calls[0];
+        expect(query).toContain('"v"."deleted_at" IS NULL');
+        expect(query).toContain('"v"."id" =');
+        expect(params).toContain(id);
+        if (role === 'CUSTOMER') {
+          expect(query).toContain('"pet"."owner_user_id" =');
+          expect(query).toContain('"pet"."deleted_at" IS NULL');
+        }
+        if (role === 'CLINIC_ADMIN')
+          expect(query).toContain('"v"."recorded_by_clinic_id" IN (SELECT');
+      },
+    );
+
+    it.each([
+      { source: 'SELF_REPORTED', creator: viewer, allowed: true },
+      { source: 'SELF_REPORTED', creator: id, allowed: false },
+      { source: 'CLINIC_RECORDED', creator: viewer, allowed: false },
+      { source: 'ADMIN_RECORDED', creator: viewer, allowed: false },
+    ])(
+      'uses only mine permissions for $source recorded by $creator',
+      async ({ source, creator, allowed }) => {
+        sql.mockResolvedValue({
+          records: [
+            { ...record, v_source: source, v_created_by_user_id: creator },
+          ],
+        });
+        const res = await details(['ADMIN', 'CUSTOMER'])
+          .query({ scope: 'mine' })
+          .expect(200);
+        expect(res.body).toMatchObject({
+          code: 200,
+          data: {
+            id,
+            source,
+            pet: { name: 'Milo' },
+            recorded_by_clinic: null,
+            medical_record_id: null,
+            batch_number: 'B01',
+            notes: null,
+            created_at: record.v_created_at.toISOString(),
+            updated_at: record.v_updated_at.toISOString(),
+            can_edit: allowed,
+            can_delete: allowed,
+          },
+        });
+        expect(res.text).not.toMatch(
+          /created_by_user_id|deleted_at|owner_user_id/,
+        );
+        expect(sql.mock.calls[0][0]).toContain('"pet"."owner_user_id" =');
+      },
+    );
+    it('allows clinic staff to manage a record created by another member of the same clinic', async () => {
+      sql.mockResolvedValue({
+        records: [
+          {
+            ...record,
+            v_source: 'CLINIC_RECORDED',
+            v_created_by_user_id: id,
+            clinic_id: id,
+            clinic_name: 'Sunrise',
+          },
+        ],
+      });
+      const res = await details(['CUSTOMER', 'CLINIC_ADMIN'])
+        .query({ scope: 'clinic' })
+        .expect(200);
+      expect(res.body).toMatchObject({
+        data: {
+          recorded_by_clinic: { id, name: 'Sunrise' },
+          can_edit: true,
+          can_delete: true,
+        },
+      });
+      expect(sql.mock.calls[0][0]).toContain('clinic_admins');
+    });
+    it('infers all for an admin with a single role', async () => {
+      sql.mockResolvedValue({
+        records: [
+          { ...record, v_source: 'SELF_REPORTED', v_created_by_user_id: id },
+        ],
+      });
+      const res = await details(['ADMIN']).expect(200);
+      expect(res.body).toMatchObject({
+        data: { can_edit: true, can_delete: true },
+      });
+    });
   });
 });
