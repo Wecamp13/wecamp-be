@@ -22,10 +22,12 @@ import { ProfileModule } from './modules/profile/profile.module.js';
 import { PetsModule } from './modules/pets/pets.module.js';
 import { ClinicsModule } from './modules/clinics/clinics.module.js';
 import { AppointmentsModule } from './modules/appointments/appointments.module.js';
+import { MedicalRecordsModule } from './modules/medical-records/medical-records.module.js';
 import { VaccinationsModule } from './modules/vaccinations/vaccinations.module.js';
 import { ClinicServicesModule } from './modules/clinic-services/clinic-services.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { PrescriptionsModule } from './modules/prescriptions/prescriptions.module.js';
+import { DiagnosesModule } from './modules/diagnoses/diagnoses.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -84,9 +86,11 @@ const __dirname = dirname(__filename);
     ClinicsModule,
     AppointmentsModule,
     VaccinationsModule,
+    MedicalRecordsModule,
     ClinicServicesModule,
     NotificationsModule,
     PrescriptionsModule,
+    DiagnosesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

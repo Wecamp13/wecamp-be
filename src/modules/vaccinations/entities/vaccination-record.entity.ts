@@ -10,6 +10,7 @@ import {
   UpdateDateColumn,
   type Relation,
 } from 'typeorm';
+import { MedicalRecordEntity } from '../../medical-records/entities/medical-record.entity.js';
 import { PetEntity } from '../../pets/entities/pet.entity.js';
 import { ClinicEntity } from '../../clinics/entities/clinic.entity.js';
 import { UserEntity } from '../../users/entities/user.entity.js';
@@ -44,7 +45,9 @@ export class VaccinationRecordEntity {
   })
   source!: VaccinationSource;
 
-  // Medical records will add the foreign key once the referenced table exists.
+  @ManyToOne(() => MedicalRecordEntity, { nullable: true })
+  @JoinColumn({ name: 'medical_record_id', foreignKeyConstraintName: 'fk_vaccination_medical_record' })
+  medical_record!: Relation<MedicalRecordEntity> | null;
   @Column({ type: 'uuid', nullable: true }) medical_record_id!: string | null;
   @Column({ type: 'varchar', nullable: true }) administering_clinic_name!:
     string | null;
