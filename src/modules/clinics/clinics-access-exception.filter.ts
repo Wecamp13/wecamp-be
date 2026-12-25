@@ -79,6 +79,7 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
   // PATCH /:id/status names the status action so a 403 does not reuse either.
   // DELETE names the delete action so a 403 does not reuse the create message.
   // GET /:clinicId/admins names the list action so a 403 does not reuse create.
+  // GET /assigned names the assigned list so a 403 does not reuse the admin list.
   // POST /:clinicId/admins names the assign action so a 403 does not reuse create.
   // DELETE /:clinicId/admins/:userId names the remove action so a 403 does not
   // reuse the clinic delete message.
@@ -93,7 +94,9 @@ export class ClinicsAccessExceptionFilter implements ExceptionFilter {
     }
 
     if (request.method === 'GET') {
-      return 'errors.clinics.forbidden_admins';
+      return path.endsWith('/assigned')
+        ? 'errors.clinics.forbidden_assigned'
+        : 'errors.clinics.forbidden_admins';
     }
 
     if (request.method === 'POST' && path.endsWith('/admins')) {

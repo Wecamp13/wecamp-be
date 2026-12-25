@@ -1013,6 +1013,17 @@ describe('Clinics API', () => {
         );
       } else if (where.sql === 'clinic.deleted_at IS NULL') {
         items = items.filter((item) => item.deleted_at == null);
+      } else if (
+        where.sql ===
+        'EXISTS (SELECT 1 FROM clinic_admins ca WHERE ca.clinic_id = clinic.id AND ca.user_id = :userId)'
+      ) {
+        items = items.filter((item) =>
+          adminRows.some(
+            (row) =>
+              row.clinic_id === item.id &&
+              row.user_id === where.params?.userId,
+          ),
+        );
       } else if (where.sql === 'clinic.id = :id') {
         items = items.filter((item) => item.id === where.params?.id);
       } else if (where.sql === 'clinic.name ILIKE :name') {
@@ -2585,6 +2596,130 @@ describe('Clinics API', () => {
           '404': { description: 'Không tìm thấy phòng khám.' },
         },
       });
+    });
+  });
+
+  describe('GET /api/clinics/assigned', () => {
+    const path = '/api/clinics/assigned?page=1&limit=10';
+
+    it('returns only the assigned clinics, including an inactive one', async () => {
+      adminRows.push(
+        clinicAdmin({
+          user_id: sunriseAdmin.user_id,
+          clinic_id: closed.id,
+          joined_at: '2024-03-03T00:00:00.000Z',
+          email: sunriseAdmin.user.email,
+          full_name: sunriseAdmin.user.full_name,
+          phone: null,
+          avatar_url: null,
+        }),
+      );
+
+      await request(app.getHttpServer())
+        .get(path)
+        .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200, {
+          code: 200,
+          message: 'Success',
+          data: {
+            items: [listed(sunrise), listed(closed)],
+            meta: { total: 2, page: 1, limit: 10, total_pages: 1 },
+          },
+        });
+    });
+
+    it('does not return a soft-deleted assigned clinic', async () => {
+      sunrise.deleted_at = new Date();
+
+      const response = await request(app.getHttpServer())
+        .get(path)
+        .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+
+      expect(response.body.data.items).toEqual([]);
+    });
+
+    it('returns an empty page when the caller has no assignment', async () => {
+      const response = await request(app.getHttpServer())
+        .get(path)
+        .auth(tokenFor('unassigned', RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+
+      expect(response.body.data).toEqual({
+        items: [],
+        meta: { total: 0, page: 1, limit: 10, total_pages: 0 },
+      });
+    });
+
+    it('ignores a user_id sent in the query', async () => {
+      const response = await request(app.getHttpServer())
+        .get(`${path}&user_id=${closedAdmin.user_id}`)
+        .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+          type: 'bearer',
+        })
+        .expect(200);
+
+      expect(response.body.data.items).toEqual([listed(sunrise)]);
+    });
+
+    it.each(['page=0&limit=10', 'page=1&limit=10&sort_by=phone'])(
+      'rejects an invalid query: %s',
+      async (query) => {
+        await request(app.getHttpServer())
+          .get(`/api/clinics/assigned?${query}`)
+          .auth(tokenFor(sunriseAdmin.user_id, RoleEnum.CLINIC_ADMIN), {
+            type: 'bearer',
+          })
+          .expect(400);
+        expect(createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects a missing token', async () => {
+      await request(app.getHttpServer()).get(path).expect(401);
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        RoleEnum.ADMIN,
+        'en',
+        'Only accounts with the CLINIC_ADMIN role can list their assigned clinics.',
+      ],
+      [
+        RoleEnum.CUSTOMER,
+        'vi',
+        'Chỉ tài khoản có vai trò CLINIC_ADMIN được xem danh sách phòng khám được phân công.',
+      ],
+    ])('rejects %s in %s', async (role, language, message) => {
+      await request(app.getHttpServer())
+        .get(path)
+        .set('Accept-Language', language)
+        .auth(tokenFor('staff', role), { type: 'bearer' })
+        .expect(403, { statusCode: 403, message, error: 'Forbidden' });
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('documents the CLINIC_ADMIN list with 200, 400, 401, and 403', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().addBearerAuth().build(),
+      );
+      const operation = document.paths['/api/clinics/assigned']?.get;
+
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(Object.keys(operation?.responses ?? {})).toEqual([
+        '200',
+        '400',
+        '401',
+        '403',
+      ]);
     });
   });
 

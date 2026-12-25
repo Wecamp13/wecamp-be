@@ -8,7 +8,12 @@ import {
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
 import { In, QueryFailedError } from 'typeorm';
-import type { DataSource, EntityManager, Repository } from 'typeorm';
+import type {
+  DataSource,
+  EntityManager,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import type { PaginationResult } from '../../common/base/interface/pagination-result.interface.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
@@ -45,6 +50,34 @@ export class ClinicsService {
     query: ClinicListQueryDto,
     user?: AuthenticatedUser,
   ): Promise<PaginationResult<ClinicListItemDto>> {
+    const includeInactive = user?.roles?.includes(RoleEnum.ADMIN) === true;
+
+    return this.findClinicPage(query, (qb) => {
+      // Anonymous, CUSTOMER, and CLINIC_ADMIN callers only see active clinics.
+      if (!includeInactive) {
+        qb.andWhere('clinic.is_active = :isActive', { isActive: true });
+      }
+    });
+  }
+
+  // Inactive clinics are included so the administrator can see why a clinic is
+  // no longer public. The user id always comes from the access token.
+  async findAssigned(
+    query: ClinicListQueryDto,
+    userId: string,
+  ): Promise<PaginationResult<ClinicListItemDto>> {
+    return this.findClinicPage(query, (qb) => {
+      qb.andWhere(
+        'EXISTS (SELECT 1 FROM clinic_admins ca WHERE ca.clinic_id = clinic.id AND ca.user_id = :userId)',
+        { userId },
+      );
+    });
+  }
+
+  private async findClinicPage(
+    query: ClinicListQueryDto,
+    applyScope: (qb: SelectQueryBuilder<ClinicEntity>) => void,
+  ): Promise<PaginationResult<ClinicListItemDto>> {
     const page = Number(query.page);
     const limit = Number(query.limit);
     const sortBy = query.sort_by || 'created_at';
@@ -63,12 +96,8 @@ export class ClinicsService {
     }
 
     const qb = this.clinics.createQueryBuilder('clinic');
-    const includeInactive = user?.roles?.includes(RoleEnum.ADMIN) === true;
 
-    // Anonymous, CUSTOMER, and CLINIC_ADMIN callers only see active clinics.
-    if (!includeInactive) {
-      qb.andWhere('clinic.is_active = :isActive', { isActive: true });
-    }
+    applyScope(qb);
 
     // Soft-deleted rows stay hidden for every role, including ADMIN.
     qb.andWhere('clinic.deleted_at IS NULL');
