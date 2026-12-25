@@ -117,6 +117,19 @@
     "user_roles_not_configured": "User roles are not configured",
     "refresh_token_expiration_missing": "The refresh token is missing its expiration time"
   },
+  "medical_records": {
+    "invalid_sort_field": "Invalid sort field",
+    "invalid_sort_order": "Invalid sort order",
+    "not_found": "Medical record not found.",
+    "appointment_not_found": "Appointment not found.",
+    "appointment_not_completed": "Appointment must be completed before creating a medical record.",
+    "already_exists": "A medical record already exists for this appointment.",
+    "no_editable_fields": "Provide at least one field to update."
+  },
+  "diagnoses": {
+    "not_found": "Diagnosis not found.",
+    "no_editable_fields": "Provide at least one field to update."
+  },
   "appointments": {
     "not_found": "Appointment not found.",
     "invalid_transition": "This status change is not allowed for the appointment's current status or your role.",
@@ -145,5 +158,14 @@
   "notifications": {
     "invalid_id": "Invalid notification ID.",
     "not_found": "Notification not found."
+  },
+  "prescriptions": {
+    "invalid_id": "The prescription ID is invalid.",
+    "invalid_item_id": "The prescription item ID is invalid.",
+    "invalid_medical_record_id": "The medical record ID is invalid.",
+    "patch_body_invalid": "Provide at least one of instructions or issued_at.",
+    "patch_item_body_invalid": "Provide at least one medication field to update.",
+    "empty_update": "Provide at least one field to update.",
+    "not_implemented": "This prescriptions endpoint is not implemented yet."
   }
 }

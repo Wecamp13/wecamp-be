@@ -1,5 +1,9 @@
 import { fileURLToPath } from 'node:url';
-import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import {
+  Logger,
+  ValidationPipe,
+  type INestApplication,
+} from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -437,7 +441,7 @@ describe('Clinics API', () => {
     clinicAdminDelete.mockClear();
     clinicAdminSoftDelete.mockClear();
     adminCreate.mockClear();
-    adminSave.mockClear();
+    adminSave.mockReset();
     adminFind.mockReset();
     adminFindOne.mockClear();
     userFind.mockReset();
@@ -3047,16 +3051,32 @@ describe('Clinics API', () => {
     it('does not leave a partial assignment when the clinic_admins write fails', async () => {
       userFindOne.mockResolvedValue({ ...newAdmin });
       adminSave.mockRejectedValueOnce(new Error('clinic_admins write failed'));
+      const errorLog = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
 
-      await request(app.getHttpServer())
-        .post(`/api/clinics/${riverside.id}/admins`)
-        .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
-        .send({ user_id: newAdminId })
-        .expect(500);
+      try {
+        await request(app.getHttpServer())
+          .post(`/api/clinics/${riverside.id}/admins`)
+          .auth(tokenFor('admin', RoleEnum.ADMIN), { type: 'bearer' })
+          .send({ user_id: newAdminId })
+          .expect(500, {
+            statusCode: 500,
+            message: 'Internal server error',
+          });
 
-      expect(dataSource.transaction).toHaveBeenCalledOnce();
-      expect(userSave).toHaveBeenCalledOnce();
-      expect(adminSave).toHaveBeenCalledOnce();
+        expect(errorLog).toHaveBeenCalledOnce();
+        const loggedError = errorLog.mock.calls[0]?.[0];
+        expect(loggedError).toBeInstanceOf(Error);
+        expect((loggedError as Error).message).toBe(
+          'clinic_admins write failed',
+        );
+        expect(dataSource.transaction).toHaveBeenCalledOnce();
+        expect(userSave).toHaveBeenCalledOnce();
+        expect(adminSave).toHaveBeenCalledOnce();
+      } finally {
+        errorLog.mockRestore();
+      }
     });
 
     it.each([
