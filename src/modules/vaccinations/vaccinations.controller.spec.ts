@@ -24,14 +24,17 @@ class TestDataSource extends DataSource {
   }
 }
 
-describe('Vaccination reads', () => {
+describe('Vaccinations API', () => {
   const secret = 'vaccination-test-only';
   const jwt = new JwtService({ secret });
   const viewer = '11111111-1111-4111-8111-111111111111';
   const id = '22222222-2222-4222-8222-222222222222';
   const sql =
     vi.fn<
-      (query: string, params?: unknown) => Promise<{ records: object[] }>
+      (
+        query: string,
+        params?: unknown,
+      ) => Promise<{ records: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
   beforeAll(async () => {
@@ -214,6 +217,98 @@ describe('Vaccination reads', () => {
         /owner_user_id|created_by_user_id|clinic_admins/,
       );
     }
+  });
+
+  describe('DELETE /api/vaccinations/:id', () => {
+    const remove = (roles: string[], recordId = id) =>
+      request(app.getHttpServer())
+        .delete('/api/vaccinations/' + recordId)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    it('rejects invalid requests before accessing any records', async () => {
+      await request(app.getHttpServer())
+        .delete('/api/vaccinations/' + id)
+        .expect(401);
+      await remove(['OTHER']).expect(403);
+      await remove(['ADMIN'], 'invalid').expect(400);
+      await remove(['ADMIN']).query({ scope: 'bad' }).expect(400);
+      await remove(['ADMIN']).query({ pet_id: id }).expect(400);
+      await remove(['CUSTOMER', 'ADMIN']).expect(400);
+      await remove(['CUSTOMER']).query({ scope: 'all' }).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { roles: ['ADMIN'], scope: 'all' },
+      { roles: ['CLINIC_ADMIN'], scope: 'clinic' },
+      { roles: ['CUSTOMER', 'ADMIN'], scope: 'mine' },
+    ])(
+      'enforces $scope in one soft delete and returns an empty 204',
+      async ({ roles, scope }) => {
+        sql.mockResolvedValueOnce({ records: [], affected: 1 });
+        await remove(roles)
+          .query(roles.length > 1 ? { scope } : {})
+          .expect(204, '');
+        expect(sql).toHaveBeenCalledTimes(1);
+        const [query, params] = sql.mock.calls[0];
+        expect(query).toContain(
+          'UPDATE "vaccination_records" SET "deleted_at" = CURRENT_TIMESTAMP',
+        );
+        expect(query).toContain('"v"."id" =');
+        expect(query).toContain('"deleted_at" IS NULL');
+        expect(params).toContain(id);
+        if (scope === 'mine') {
+          expect(query).toContain('"pet"."owner_user_id" =');
+          expect(query).toContain('"pet"."deleted_at" IS NULL');
+          expect(query).toContain('"created_by_user_id" =');
+          expect(params).toEqual(
+            expect.arrayContaining([viewer, 'SELF_REPORTED']),
+          );
+        } else if (scope === 'clinic') {
+          expect(query).toContain('"v"."recorded_by_clinic_id" IN (SELECT');
+          expect(query).toContain('clinic_admins');
+          expect(params).toEqual(
+            expect.arrayContaining([viewer, 'CLINIC_RECORDED']),
+          );
+        } else {
+          expect(query).not.toMatch(/owner_user_id|clinic_admins|"source" =/);
+        }
+      },
+    );
+
+    it.each([
+      ['vi', /Bạn không có quyền xóa bản ghi tiêm chủng này/],
+      ['en', /You do not have permission to delete this vaccination record/],
+    ] as const)(
+      'returns a localized 403 for a visible read-only record (%s)',
+      async (lang, message) => {
+        sql
+          .mockResolvedValueOnce({ records: [], affected: 0 })
+          .mockResolvedValueOnce({ records: [{ v_id: id }] });
+        await remove(['CUSTOMER'])
+          .set('Accept-Language', lang)
+          .expect(403)
+          .expect(message);
+        expect(sql.mock.calls[1][0]).toContain('"pet"."owner_user_id" =');
+      },
+    );
+
+    it.each(['ADMIN', 'CUSTOMER', 'CLINIC_ADMIN'])(
+      'hides missing, deleted or out-of-scope records from %s',
+      async (role) => {
+        sql.mockResolvedValueOnce({ records: [], affected: 0 });
+        await remove([role]).expect(404);
+        expect(sql).toHaveBeenCalledTimes(2);
+        const [query, params] = sql.mock.calls[1];
+        expect(query).toContain('"v"."deleted_at" IS NULL');
+        expect(params).toContain(id);
+        if (role === 'CLINIC_ADMIN') expect(query).toContain('clinic_admins');
+        if (role === 'CUSTOMER')
+          expect(query).toContain('"pet"."owner_user_id" =');
+      },
+    );
   });
 
   describe('GET /api/vaccinations/:id', () => {

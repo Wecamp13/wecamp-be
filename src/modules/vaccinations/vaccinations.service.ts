@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { VaccinationRecordEntity } from './entities/vaccination-record.entity.js
 import {
   applyVaccinationScope,
   vaccinationPermissions,
+  vaccinationWriteCriteria,
   type VaccinationViewer,
 } from './vaccination-scope.js';
 
@@ -67,6 +69,29 @@ export class VaccinationsService {
       updated_at: record.updated_at,
       ...vaccinationPermissions(role, viewer.sub, record),
     };
+  }
+
+  async remove(
+    viewer: VaccinationViewer,
+    id: string,
+    scope: QueryVaccinationDto['scope'],
+  ): Promise<void> {
+    const { qb, role } = this.scopedRecords(viewer, scope);
+    const visible = qb.select('v.id').andWhere('v.id = :id', { id });
+    const result = await this.records
+      .createQueryBuilder()
+      .softDelete()
+      .where(`id IN (${visible.getQuery()})`, visible.getParameters())
+      .andWhere(vaccinationWriteCriteria(role, viewer.sub))
+      .execute();
+    if (result.affected) return;
+
+    // Only distinguish read-only records from missing ones within the same scope.
+    if (await visible.getRawOne())
+      throw new ForbiddenException(
+        this.i18n.t('errors.vaccinations.delete_forbidden'),
+      );
+    throw new NotFoundException(this.i18n.t('errors.vaccinations.not_found'));
   }
 
   async findAll(
