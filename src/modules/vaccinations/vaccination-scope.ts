@@ -56,18 +56,30 @@ export function applyVaccinationScope(
   }
 }
 
-// The record must already be scoped to the owner or assigned clinics.
+// Apply these conditions only after restricting records to the viewer's scope.
+export function vaccinationWriteCriteria(role: RoleEnum, userId: string) {
+  switch (role) {
+    case RoleEnum.ADMIN:
+      return {};
+    case RoleEnum.CLINIC_ADMIN:
+      return { source: VaccinationSource.CLINIC_RECORDED };
+    case RoleEnum.CUSTOMER:
+      return {
+        source: VaccinationSource.SELF_REPORTED,
+        created_by_user_id: userId,
+      };
+  }
+}
+
 export function vaccinationPermissions(
   role: RoleEnum,
   userId: string,
   record: Pick<VaccinationRecordEntity, 'source' | 'created_by_user_id'>,
 ) {
+  const criteria = vaccinationWriteCriteria(role, userId);
   const allowed =
-    role === RoleEnum.ADMIN ||
-    (role === RoleEnum.CLINIC_ADMIN &&
-      record.source === VaccinationSource.CLINIC_RECORDED) ||
-    (role === RoleEnum.CUSTOMER &&
-      record.source === VaccinationSource.SELF_REPORTED &&
-      record.created_by_user_id === userId);
+    (!criteria.source || record.source === criteria.source) &&
+    (!criteria.created_by_user_id ||
+      record.created_by_user_id === criteria.created_by_user_id);
   return { can_edit: allowed, can_delete: allowed };
 }

@@ -1,5 +1,6 @@
 {
   "vaccinations": {
+    "delete_forbidden": "You do not have permission to delete this vaccination record.",
     "invalid_id": "Invalid vaccination record ID.",
     "not_found": "Vaccination record not found."
   },

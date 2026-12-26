@@ -1,5 +1,6 @@
 {
   "vaccinations": {
+    "delete_forbidden": "Bạn không có quyền xóa bản ghi tiêm chủng này.",
     "invalid_id": "Mã bản ghi tiêm chủng không hợp lệ.",
     "not_found": "Không tìm thấy bản ghi tiêm chủng."
   },
