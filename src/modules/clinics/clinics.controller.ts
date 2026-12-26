@@ -87,6 +87,40 @@ export class ClinicsController {
     return this.clinicsService.findAll(query, request.user);
   }
 
+  // Declared before GET :id so "assigned" is not read as a clinic id.
+  @Get('assigned')
+  @Roles(RoleEnum.CLINIC_ADMIN)
+  @UseFilters(ClinicsAccessExceptionFilter, ClinicsQueryExceptionFilter)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lấy danh sách phòng khám được phân công',
+    description:
+      'Chỉ tài khoản CLINIC_ADMIN. Trả về các phòng khám mà người gọi được phân công trong clinic_admins, ' +
+      'kể cả phòng khám ngừng hoạt động. Không trả phòng khám đã xóa. ' +
+      'Sắp xếp theo name, city hoặc created_at. Danh sách có thể rỗng.',
+  })
+  @ApiOkResponse({
+    description:
+      'Danh sách phòng khám được phân công có phân trang. Danh sách có thể rỗng.',
+    type: ClinicListResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Tham số phân trang hoặc sắp xếp không hợp lệ.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Bạn chưa đăng nhập hoặc phiên đăng nhập không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Chỉ tài khoản có vai trò CLINIC_ADMIN được xem danh sách phòng khám được phân công.',
+  })
+  findAssigned(
+    @Query() query: ClinicListQueryDto,
+    @Req() request: RequestWithUser,
+  ): Promise<PaginationResult<ClinicListItemDto>> {
+    return this.clinicsService.findAssigned(query, request.user.sub);
+  }
+
   @Get(':clinicId/admins')
   @Roles(RoleEnum.ADMIN)
   @UseFilters(ClinicsAccessExceptionFilter, ClinicsQueryExceptionFilter)

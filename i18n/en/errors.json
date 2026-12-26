@@ -51,6 +51,7 @@
     "forbidden_status": "Only accounts with the ADMIN role can change a clinic's status.",
     "forbidden_delete": "Only accounts with the ADMIN role can delete a clinic.",
     "forbidden_admins": "Only accounts with the ADMIN role can list clinic administrators.",
+    "forbidden_assigned": "Only accounts with the CLINIC_ADMIN role can list their assigned clinics.",
     "forbidden_assign_admin": "Only accounts with the ADMIN role can assign a clinic administrator.",
     "forbidden_remove_admin": "Only accounts with the ADMIN role can remove a clinic administrator.",
     "invalid_user_id": "The user ID is invalid.",
