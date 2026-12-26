@@ -88,7 +88,7 @@ export class PrescriptionsController {
   @ApiOperation({
     summary: 'Get the prescription of a medical record',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. medical_record_id comes from the path.',
+      'Returns the prescription without its items. data is null when the medical record has no prescription yet. CLINIC_ADMIN can view assigned clinics. CUSTOMER can view visits they requested for their own pets.',
   })
   @ApiParam({
     name: 'medicalRecordId',
@@ -103,17 +103,13 @@ export class PrescriptionsController {
     description: 'Your account cannot view this prescription.',
   })
   @ApiNotFoundResponse({
-    description: 'The medical record or its prescription was not found.',
-  })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+    description: 'The medical record was not found or you cannot access it.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   findByMedicalRecordId(
     @Param('medicalRecordId', ParseMedicalRecordIdPipe) medicalRecordId: string,
     @Req() request: RequestWithUser,
-  ): Promise<PrescriptionDto> {
+  ): Promise<PrescriptionDto | null> {
     return this.prescriptions.findByMedicalRecordId(
       medicalRecordId,
       request.user,
