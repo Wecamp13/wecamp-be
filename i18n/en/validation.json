@@ -75,6 +75,7 @@
     "unexpected_query": "Query parameter {property} is not allowed.",
     "instructions": "Instructions must be text.",
     "issued_at": "Enter a valid issue date in YYYY-MM-DD format.",
+    "items": "Add at least one medication to the prescription.",
     "medication_name": "Enter a medication name.",
     "dosage": "Enter a dosage.",
     "frequency": "Enter a frequency.",

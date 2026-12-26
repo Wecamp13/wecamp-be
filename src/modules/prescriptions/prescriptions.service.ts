@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -6,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
+import { QueryFailedError } from 'typeorm';
 import type { DataSource, EntityManager, SelectQueryBuilder } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
@@ -20,6 +22,7 @@ import type {
 } from './dto/prescription-response.dto.js';
 import type { UpdatePrescriptionDto } from './dto/update-prescription.dto.js';
 import type { UpdatePrescriptionItemDto } from './dto/update-prescription-item.dto.js';
+import { PrescriptionItemEntity } from './entities/prescription-item.entity.js';
 import { PrescriptionEntity } from './entities/prescription.entity.js';
 
 type PrescriptionViewer = Pick<RequestWithUser['user'], 'sub' | 'roles'>;
@@ -42,7 +45,7 @@ function prescriptionView({
   };
 }
 
-// The remaining endpoints belong to SCRUM-279 through SCRUM-285.
+// The remaining endpoints belong to SCRUM-280 through SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -99,6 +102,15 @@ export class PrescriptionsService {
     return write ? query.setLock('pessimistic_write', undefined, ['a']) : query;
   }
 
+  private isUniqueViolation(error: unknown): boolean {
+    if (!(error instanceof QueryFailedError)) {
+      return false;
+    }
+
+    const driverError = error.driverError as { code?: string } | undefined;
+    return driverError?.code === '23505';
+  }
+
   private notImplemented(): never {
     throw new NotImplementedException(
       this.i18n.t('errors.prescriptions.not_implemented'),
@@ -122,12 +134,54 @@ export class PrescriptionsService {
     return record.prescription ? prescriptionView(record.prescription) : null;
   }
 
-  create(
-    _medicalRecordId: string,
-    _dto: CreatePrescriptionDto,
-    _user: RequestWithUser['user'],
+  async create(
+    medicalRecordId: string,
+    dto: CreatePrescriptionDto,
+    user: PrescriptionViewer,
   ): Promise<PrescriptionDto> {
-    this.notImplemented();
+    try {
+      return await this.db.transaction(async (manager) => {
+        const record = await this.records(manager, user, true)
+          .andWhere('r.id = :id', { id: medicalRecordId })
+          .getOne();
+
+        if (!record) {
+          throw new NotFoundException(
+            this.i18n.t('errors.medical_records.not_found'),
+          );
+        }
+
+        const prescription = await manager.save(
+          manager.create(PrescriptionEntity, {
+            medical_record_id: medicalRecordId,
+            instructions: dto.instructions ?? null,
+            issued_at: dto.issued_at,
+          }),
+        );
+        await manager.save(
+          dto.items.map((item) =>
+            manager.create(PrescriptionItemEntity, {
+              prescription_id: prescription.id,
+              medication_name: item.medication_name,
+              dosage: item.dosage,
+              frequency: item.frequency,
+              duration_days: item.duration_days,
+              instructions: item.instructions ?? null,
+            }),
+          ),
+        );
+
+        return prescriptionView(prescription);
+      });
+    } catch (error) {
+      // The unique index also stops two requests that arrive at the same time.
+      if (this.isUniqueViolation(error)) {
+        throw new ConflictException(
+          this.i18n.t('errors.prescriptions.already_exists'),
+        );
+      }
+      throw error;
+    }
   }
 
   update(

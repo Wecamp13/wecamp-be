@@ -161,6 +161,7 @@
     "not_found": "Notification not found."
   },
   "prescriptions": {
+    "already_exists": "This medical record already has a prescription.",
     "invalid_id": "The prescription ID is invalid.",
     "invalid_item_id": "The prescription item ID is invalid.",
     "invalid_medical_record_id": "The medical record ID is invalid.",

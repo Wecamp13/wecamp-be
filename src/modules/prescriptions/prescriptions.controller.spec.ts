@@ -13,7 +13,7 @@ import { getDataSourceToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { DataSource, getMetadataArgsStorage, QueryFailedError } from 'typeorm';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
@@ -33,7 +33,7 @@ const CLINIC_SCOPE =
 const CUSTOMER_SCOPE =
   /"pet"\."owner_user_id" = \$1 AND "a"\."requested_by" = \$1/;
 
-describe('GET medical-records/:medicalRecordId/prescription', () => {
+describe('medical-records/:medicalRecordId/prescription', () => {
   const secret = 'prescription-test-only';
   const jwt = new JwtService({ secret });
   const viewer = '11111111-1111-4111-8111-111111111111';
@@ -233,5 +233,214 @@ describe('GET medical-records/:medicalRecordId/prescription', () => {
     expect(components?.schemas?.PrescriptionDto).not.toHaveProperty(
       'properties.items',
     );
+  });
+
+  describe('POST', () => {
+    const item = {
+      medication_name: 'Amoxicillin',
+      dosage: '250mg',
+      frequency: 'twice daily',
+      duration_days: 7,
+      instructions: 'Give after meals.',
+    };
+    const body = {
+      instructions: 'Give with food after meals.',
+      issued_at: '2026-12-20',
+      items: [item],
+    };
+
+    const post = (roles: string[], payload: object = body) =>
+      request(app.getHttpServer())
+        .post(`/api/medical-records/${recordId}/prescription`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    // Answers each statement of the create transaction.
+    const mockDatabase = (failure?: { table: string; error: Error }) =>
+      sql.mockImplementation(async (query, params) => {
+        if (failure && query.startsWith(`INSERT INTO "${failure.table}"`)) {
+          throw failure.error;
+        }
+        if (query.startsWith('SELECT')) return { records: [recordRow] };
+        if (query.startsWith('INSERT INTO "prescriptions"')) {
+          return { records: [], raw: [{ id: prescriptionId }] };
+        }
+        if (query.startsWith('INSERT INTO "prescription_items"')) {
+          const rows = (params as unknown[]).length / 6;
+          return {
+            records: [],
+            raw: Array.from({ length: rows }, (_, i) => ({ id: `item-${i}` })),
+          };
+        }
+        return { records: [] };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s create a prescription with one item',
+      async (role) => {
+        mockDatabase();
+        const res = await post([role]).expect(201);
+        expect(res.body).toEqual({
+          code: 201,
+          message: 'Success',
+          data: {
+            id: prescriptionId,
+            medical_record_id: recordId,
+            instructions: 'Give with food after meals.',
+            issued_at: '2026-12-20',
+          },
+        });
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it('saves every item under the new prescription', async () => {
+      mockDatabase();
+      await post(['ADMIN'], {
+        issued_at: '2026-12-20',
+        items: [
+          item,
+          { ...item, medication_name: '  Meloxicam ', instructions: ' ' },
+        ],
+      }).expect(201);
+      expect(calls('INSERT INTO "prescriptions"')[0][1]).toEqual([
+        recordId,
+        null,
+        '2026-12-20',
+      ]);
+      const params = calls('INSERT INTO "prescription_items"').flatMap(
+        ([, values]) => values as unknown[],
+      );
+      expect(params).toEqual([
+        prescriptionId,
+        'Amoxicillin',
+        '250mg',
+        'twice daily',
+        7,
+        'Give after meals.',
+        prescriptionId,
+        'Meloxicam',
+        '250mg',
+        'twice daily',
+        7,
+        null,
+      ]);
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .post(`/api/medical-records/${recordId}/prescription`)
+        .send(body)
+        .expect(401);
+      await post(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for a missing record or another clinic and saves nothing', async () => {
+      const res = await post(['CLINIC_ADMIN']).expect(404);
+      expect(res.body.message).toBe('Medical record not found.');
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(params).toEqual([viewer, recordId]);
+      expect(calls('INSERT')).toHaveLength(0);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+    });
+
+    it.each([
+      ['en', 'This medical record already has a prescription.'],
+      ['vi', 'Hồ sơ bệnh án này đã có đơn thuốc.'],
+    ])('returns a localized 409 for a duplicate (%s)', async (lang, text) => {
+      mockDatabase({
+        table: 'prescriptions',
+        error: new QueryFailedError(
+          'INSERT',
+          [],
+          Object.assign(new Error('duplicate key'), {
+            code: '23505',
+          }),
+        ),
+      });
+      const res = await post(['ADMIN'])
+        .set('Accept-Language', lang)
+        .expect(409);
+      expect(res.body.message).toBe(text);
+      expect(calls('INSERT INTO "prescription_items"')).toHaveLength(0);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+    });
+
+    it('rolls the prescription back when an item cannot be saved', async () => {
+      mockDatabase({
+        table: 'prescription_items',
+        error: new QueryFailedError('INSERT', [], new Error('item failed')),
+      });
+      await post(['ADMIN']).expect(500);
+      expect(calls('INSERT INTO "prescriptions"')).toHaveLength(1);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+      expect(calls('COMMIT')).toHaveLength(0);
+    });
+
+    it.each([
+      [
+        'missing items',
+        { issued_at: '2026-12-20' },
+        'Add at least one medication to the prescription.',
+      ],
+      [
+        'empty items',
+        { ...body, items: [] },
+        'Add at least one medication to the prescription.',
+      ],
+      [
+        'an invalid item',
+        { ...body, items: [item, { ...item, duration_days: 0 }] },
+        'items.1.Duration must be a whole number of days greater than 0.',
+      ],
+      [
+        'an invalid date',
+        { ...body, issued_at: '2026-02-30' },
+        'Enter a valid issue date in YYYY-MM-DD format.',
+      ],
+      [
+        'an extra field',
+        { ...body, medical_record_id: recordId },
+        'Field medical_record_id is not allowed.',
+      ],
+      [
+        'an extra field in an item',
+        { ...body, items: [{ ...item, prescription_id: prescriptionId }] },
+        'items.0.Field prescription_id is not allowed.',
+      ],
+    ])('rejects %s', async (_case, payload, text) => {
+      const res = await post(['ADMIN'], payload).expect(400);
+      expect(res.body.message).toContain(text);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('translates item errors to Vietnamese', async () => {
+      const res = await post(['ADMIN'], { ...body, items: [] })
+        .set('Accept-Language', 'vi')
+        .expect(400);
+      expect(res.body.message).toEqual([
+        'Vui lòng thêm ít nhất một loại thuốc vào đơn.',
+      ]);
+    });
+
+    it('documents items as required and no longer documents 501', () => {
+      const { paths, components } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } =
+        paths['/api/medical-records/{medicalRecordId}/prescription'].post!;
+      expect(responses).not.toHaveProperty('501');
+      expect(components?.schemas?.CreatePrescriptionDto).toMatchObject({
+        required: ['issued_at', 'items'],
+        properties: { items: { type: 'array', minItems: 1 } },
+      });
+    });
   });
 });

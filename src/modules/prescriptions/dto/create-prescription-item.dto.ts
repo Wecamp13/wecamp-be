@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
-import { optionalText } from './create-prescription.dto.js';
+import { optionalText } from './optional-text.js';
 
 function trimText({ value }: { value: unknown }) {
   return typeof value === 'string' ? value.trim() : value;

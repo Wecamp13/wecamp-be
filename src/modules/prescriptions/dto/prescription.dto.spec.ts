@@ -36,6 +36,11 @@ const createItemPayload = {
   duration_days: 7,
 };
 
+const createPayload = {
+  issued_at: '2026-12-24',
+  items: [createItemPayload],
+};
+
 const bodyPipe = new ValidationPipe({
   transform: true,
   whitelist: true,
@@ -44,38 +49,66 @@ const bodyPipe = new ValidationPipe({
 
 describe('Prescription DTOs', () => {
   describe('CreatePrescriptionDto', () => {
-    it('accepts a valid create body', async () => {
+    it.each([1, 3])('accepts a body with %s item(s)', async (count) => {
       const errors = await validateCreate({
-        issued_at: '2026-12-24',
+        ...createPayload,
         instructions: 'Give with food.',
+        items: Array.from({ length: count }, () => createItemPayload),
       });
       expect(errors).toHaveLength(0);
     });
 
     it('accepts omitted or null instructions', async () => {
-      expect(await validateCreate({ issued_at: '2026-12-24' })).toHaveLength(0);
+      expect(await validateCreate(createPayload)).toHaveLength(0);
       expect(
-        await validateCreate({ issued_at: '2026-12-24', instructions: null }),
+        await validateCreate({ ...createPayload, instructions: null }),
       ).toHaveLength(0);
     });
 
     it.each(['24-12-2026', '2026-13-01', '2026-02-30', ''])(
       'rejects issued_at %s',
       async (issued_at) => {
-        const errors = await validateCreate({ issued_at });
-        expect(invalidProperties(errors)).toContain('issued_at');
+        const errors = await validateCreate({ ...createPayload, issued_at });
+        expect(invalidProperties(errors)).toEqual(['issued_at']);
       },
     );
 
-    it('requires issued_at', async () => {
+    it('requires issued_at and items', async () => {
       const errors = await validateCreate({});
-      expect(invalidProperties(errors)).toContain('issued_at');
+      expect(invalidProperties(errors)).toEqual(['issued_at', 'items']);
+    });
+
+    it.each([
+      [[]],
+      [null],
+      ['Amoxicillin'],
+      [createItemPayload],
+      [[null]],
+      [[[]]],
+      [['Amoxicillin']],
+      [[createItemPayload, null]],
+    ])('rejects items %j', async (items) => {
+      const errors = await validateCreate({
+        ...createPayload,
+        items,
+      });
+      expect(invalidProperties(errors)).toEqual(['items']);
+    });
+
+    it('validates every item', async () => {
+      const errors = await validateCreate({
+        ...createPayload,
+        items: [createItemPayload, { ...createItemPayload, duration_days: 0 }],
+      });
+      expect(errors[0].children).toMatchObject([
+        { property: '1', children: [{ property: 'duration_days' }] },
+      ]);
     });
 
     it('rejects medical_record_id in the body', async () => {
       await expect(
         bodyPipe.transform(
-          { issued_at: '2026-12-24', medical_record_id: medicalRecordId },
+          { ...createPayload, medical_record_id: medicalRecordId },
           { type: 'body', metatype: CreatePrescriptionDto },
         ),
       ).rejects.toBeTruthy();
