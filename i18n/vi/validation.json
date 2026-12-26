@@ -107,5 +107,10 @@
     "is_read": "Trạng thái đã đọc phải là true hoặc false.",
     "type": "Loại thông báo phải là một trong các giá trị {values}.",
     "user_id": "Vui lòng chọn người nhận hợp lệ."
+  },
+  "dashboard": {
+    "unexpected_query": "Không được dùng tham số truy vấn {property}.",
+    "period": "Khoảng thời gian phải là 7d, 30d hoặc 90d.",
+    "group_by": "Cách nhóm dữ liệu phải là day hoặc week."
   }
 }
