@@ -26,9 +26,15 @@ import {
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
-import { QueryVaccinationDto } from './dto/query-vaccination.dto.js';
+import { ParsePetIdPipe } from '../pets/parse-pet-id.pipe.js';
+import {
+  QueryPetVaccinationHistoryDto,
+  QueryVaccinationDto,
+} from './dto/query-vaccination.dto.js';
 import {
   VaccinationListResponseDto,
+  PetVaccinationHistoryResponseDto,
+  type PetVaccinationHistoryDto,
   type VaccinationListDto,
 } from './dto/vaccination-list-item.dto.js';
 import { VaccinationsService } from './vaccinations.service.js';
@@ -115,5 +121,43 @@ export class VaccinationsController {
     query: Readonly<QueryVaccinationDetailsDto>,
   ): Promise<VaccinationDetailsDto> {
     return this.vaccinations.findOne(request.user, id, query.scope);
+  }
+}
+
+@ApiTags('Vaccinations')
+@ApiBearerAuth()
+@Controller('pets')
+export class PetVaccinationsController {
+  constructor(private readonly vaccinations: VaccinationsService) {}
+
+  @Get(':petId/vaccinations')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary: 'Xem lịch sử tiêm chủng của một thú cưng',
+    description:
+      'Mũi tiêm mới nhất hiển thị trước. Tài khoản nhiều vai trò phải chọn scope. Phòng khám chỉ xem các mũi do phòng khám mình quản lý ghi nhận. Nếu pet có lịch đã xác nhận hoặc hoàn thành nhưng chưa tiêm tại đó, danh sách sẽ rỗng.',
+  })
+  @ApiParam({ name: 'petId', type: String, format: 'uuid' })
+  @ApiQuery({ type: QueryPetVaccinationHistoryDto })
+  @ApiOkResponse({ type: PetVaccinationHistoryResponseDto })
+  @ApiBadRequestResponse({
+    description:
+      'Mã thú cưng hoặc tham số không hợp lệ, hoặc thiếu scope khi có nhiều vai trò.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({ description: 'Không có quyền xem phạm vi đã chọn.' })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy thú cưng trong phạm vi được phép.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  findHistoryByPet(
+    @Req() request: RequestWithUser,
+    @Param('petId', ParsePetIdPipe) petId: string,
+    @Query(queryPipe(QueryPetVaccinationHistoryDto))
+    query: Readonly<QueryPetVaccinationHistoryDto>,
+  ): Promise<PetVaccinationHistoryDto> {
+    return this.vaccinations.findHistoryByPet(request.user, petId, query);
   }
 }

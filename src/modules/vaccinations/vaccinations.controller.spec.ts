@@ -14,7 +14,11 @@ import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { JwtStrategy } from '../auth/strategies/auth.strategy.js';
 import { VaccinationsService } from './vaccinations.service.js';
-import { VaccinationsController } from './vaccinations.controller.js';
+import {
+  PetVaccinationsController,
+  VaccinationsController,
+} from './vaccinations.controller.js';
+import { PetEntity } from '../pets/entities/pet.entity.js';
 import { VaccinationRecordEntity } from './entities/vaccination-record.entity.js';
 
 // Compile the real PostgreSQL joins and predicates without connecting to a database.
@@ -55,9 +59,13 @@ describe('Vaccination reads', () => {
           resolvers: [AcceptLanguageResolver],
         }),
       ],
-      controllers: [VaccinationsController],
+      controllers: [VaccinationsController, PetVaccinationsController],
       providers: [
         VaccinationsService,
+        {
+          provide: getRepositoryToken(PetEntity),
+          useValue: db.getRepository(PetEntity),
+        },
         JwtStrategy,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
@@ -214,6 +222,140 @@ describe('Vaccination reads', () => {
         /owner_user_id|created_by_user_id|clinic_admins/,
       );
     }
+  });
+
+  describe('GET /api/pets/:petId/vaccinations', () => {
+    const path = '/api/pets/' + id + '/vaccinations';
+    const history = (roles: string[], url = path) =>
+      request(app.getHttpServer())
+        .get(url)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    it('validates authentication, pet ID, scope and query before lookup', async () => {
+      await request(app.getHttpServer()).get(path).expect(401);
+      await history(['CUSTOMER'], '/api/pets/bad/vaccinations')
+        .expect(400)
+        .expect(/pet ID is invalid/);
+      await history(['CUSTOMER', 'ADMIN']).expect(400);
+      await history(['CUSTOMER']).query({ scope: 'all' }).expect(403);
+      for (const query of [
+        { pet_id: viewer },
+        { page: 0 },
+        { limit: 101 },
+        { sort_by: 'created_at' },
+        { scope: 'bad' },
+      ]) {
+        await history(['ADMIN']).query(query).expect(400);
+      }
+      expect(sql).not.toHaveBeenCalled();
+    });
+    it.each(['ADMIN', 'CUSTOMER', 'CLINIC_ADMIN'])(
+      'returns 404 for a missing or inaccessible pet as %s',
+      async (role) => {
+        await history([role])
+          .expect(404)
+          .expect(/Pet not found/);
+        expect(sql).toHaveBeenCalledTimes(1);
+      },
+    );
+    const petRow = {
+      p_id: id,
+      p_name: 'Milo',
+      p_species: 'Dog',
+      p_avatar_url: null,
+    };
+    const profile = { id, name: 'Milo', species: 'Dog', avatar_url: null };
+    it('returns the pet once and omits it from every vaccination', async () => {
+      sql
+        .mockResolvedValueOnce({ records: [petRow] })
+        .mockImplementation(async (q) => ({
+          records: q.includes('COUNT(')
+            ? [{ cnt: '2' }]
+            : [id, viewer].map((key) => ({
+                v_id: key,
+                v_vaccine_name: 'Rabies',
+                v_source: 'SELF_REPORTED',
+                v_administered_at: '2026-01-01',
+                v_next_due_at: null,
+                v_administering_clinic_name: null,
+                clinic_id: null,
+                clinic_name: null,
+              })),
+        }));
+      const result = await history(['ADMIN']).expect(200);
+      expect(result.body).toEqual({
+        code: 200,
+        message: 'Success',
+        data: {
+          pet: profile,
+          items: [id, viewer].map((key) => ({
+            id: key,
+            vaccine_name: 'Rabies',
+            source: 'SELF_REPORTED',
+            administered_at: '2026-01-01',
+            next_due_at: null,
+            administering_clinic_name: null,
+            recorded_by_clinic: null,
+          })),
+          meta: { page: 1, limit: 10, total: 2, total_pages: 1 },
+        },
+      });
+      expect(sql).toHaveBeenCalledTimes(3);
+      for (const [q] of sql.mock.calls.slice(1)) {
+        expect(q.split(' FROM ')[0]).not.toContain('"pet".');
+      }
+    });
+    it('limits both the count and records to the requested owned pet', async () => {
+      sql.mockResolvedValueOnce({ records: [petRow] });
+      const result = await history(['ADMIN', 'CUSTOMER'])
+        .query({ scope: 'mine', page: 2, limit: 5 })
+        .expect(200);
+      expect(result.body).toMatchObject({
+        data: {
+          pet: profile,
+          items: [],
+          meta: { page: 2, limit: 5, total: 0, total_pages: 0 },
+        },
+      });
+      expect(sql).toHaveBeenCalledTimes(3);
+      expect(sql.mock.calls[0][0]).toContain('"p"."owner_user_id"');
+      expect(sql.mock.calls[0][0]).toContain('"p"."deleted_at" IS NULL');
+      for (const [q, args] of sql.mock.calls.slice(1)) {
+        expect(q).toContain('"v"."pet_id" =');
+        expect(q).toContain('"v"."deleted_at" IS NULL');
+        expect(args).toEqual(expect.arrayContaining([viewer, id]));
+      }
+      expect(
+        sql.mock.calls.some(
+          ([q]) =>
+            q.includes('ORDER BY "v_administered_at" DESC') &&
+            q.includes('LIMIT 5 OFFSET 5'),
+        ),
+      ).toBe(true);
+    });
+    it('allows empty clinic history without widening record visibility', async () => {
+      sql.mockResolvedValueOnce({ records: [petRow] });
+      const result = await history(['CLINIC_ADMIN']).expect(200);
+      expect(result.body).toMatchObject({
+        data: {
+          pet: profile,
+          items: [],
+          meta: { total: 0, page: 1, limit: 10 },
+        },
+      });
+      const [lookup, args] = sql.mock.calls[0];
+      expect(lookup).toContain('appointments');
+      expect(lookup).toContain('vaccination_records');
+      expect(args).toEqual(
+        expect.arrayContaining([viewer, id, 'CONFIRMED', 'COMPLETED']),
+      );
+      for (const [q] of sql.mock.calls.slice(1)) {
+        expect(q).toContain('clinic_admins');
+        expect(q).not.toContain('appointments');
+      }
+    });
   });
 
   describe('GET /api/vaccinations/:id', () => {
