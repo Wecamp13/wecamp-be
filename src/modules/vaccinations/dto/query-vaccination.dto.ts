@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsIn,
@@ -112,3 +112,8 @@ export class QueryVaccinationDto extends BaseListDto {
   @IsDateString({ strict: true }, msg('date'))
   to_date?: string;
 }
+
+export class QueryPetVaccinationHistoryDto extends PickType(
+  QueryVaccinationDto,
+  ['scope', 'page', 'limit'],
+) {}

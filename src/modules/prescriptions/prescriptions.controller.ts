@@ -10,6 +10,7 @@ import {
   UseFilters,
   UseGuards,
   ValidationPipe,
+  type ValidationError,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -47,6 +48,16 @@ import { ParseMedicalRecordIdPipe } from './parse-medical-record-id.pipe.js';
 import { ParsePrescriptionIdPipe } from './parse-prescription-id.pipe.js';
 import { PrescriptionsService } from './prescriptions.service.js';
 
+// Errors of nested objects, such as items, are in children.
+function localizeUnexpectedFields(errors: ValidationError[], key: string) {
+  for (const error of errors) {
+    if (error.constraints?.whitelistValidation) {
+      error.constraints.whitelistValidation = key;
+    }
+    localizeUnexpectedFields(error.children ?? [], key);
+  }
+}
+
 function localizedPipe(expectedType: new () => object, unexpectedKey: string) {
   return new ValidationPipe({
     expectedType,
@@ -54,11 +65,7 @@ function localizedPipe(expectedType: new () => object, unexpectedKey: string) {
     whitelist: true,
     forbidNonWhitelisted: true,
     exceptionFactory: (errors) => {
-      for (const error of errors) {
-        if (error.constraints?.whitelistValidation) {
-          error.constraints.whitelistValidation = unexpectedKey;
-        }
-      }
+      localizeUnexpectedFields(errors, unexpectedKey);
       return i18nValidationErrorFactory(errors);
     },
   });
@@ -88,7 +95,7 @@ export class PrescriptionsController {
   @ApiOperation({
     summary: 'Get the prescription of a medical record',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. medical_record_id comes from the path.',
+      'Returns the prescription without its items. data is null when the medical record has no prescription yet. CLINIC_ADMIN can view assigned clinics. CUSTOMER can view visits they requested for their own pets.',
   })
   @ApiParam({
     name: 'medicalRecordId',
@@ -103,17 +110,13 @@ export class PrescriptionsController {
     description: 'Your account cannot view this prescription.',
   })
   @ApiNotFoundResponse({
-    description: 'The medical record or its prescription was not found.',
-  })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+    description: 'The medical record was not found or you cannot access it.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   findByMedicalRecordId(
     @Param('medicalRecordId', ParseMedicalRecordIdPipe) medicalRecordId: string,
     @Req() request: RequestWithUser,
-  ): Promise<PrescriptionDto> {
+  ): Promise<PrescriptionDto | null> {
     return this.prescriptions.findByMedicalRecordId(
       medicalRecordId,
       request.user,
@@ -125,7 +128,7 @@ export class PrescriptionsController {
   @ApiOperation({
     summary: 'Create a prescription for a medical record',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. Each medical record can have at most one prescription. medical_record_id comes from the path.',
+      'Creates the prescription together with its first items. At least one item is required, and nothing is saved if an item fails. Each medical record can have at most one prescription. CLINIC_ADMIN can only create for assigned clinics. medical_record_id comes from the path.',
   })
   @ApiParam({
     name: 'medicalRecordId',
@@ -142,13 +145,11 @@ export class PrescriptionsController {
   @ApiForbiddenResponse({
     description: 'Only ADMIN or CLINIC_ADMIN can create a prescription.',
   })
-  @ApiNotFoundResponse({ description: 'The medical record was not found.' })
+  @ApiNotFoundResponse({
+    description: 'The medical record was not found or you cannot access it.',
+  })
   @ApiConflictResponse({
     description: 'This medical record already has a prescription.',
-  })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   create(

@@ -13,9 +13,8 @@ class PetSummaryDto {
   @ApiProperty() species!: string;
   @ApiProperty({ type: String, nullable: true }) avatar_url!: string | null;
 }
-export class VaccinationListItemDto {
+export class VaccinationHistoryItemDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
-  @ApiProperty() pet!: PetSummaryDto;
   @ApiProperty() vaccine_name!: string;
   @ApiProperty({ format: 'date' }) administered_at!: string;
   @ApiProperty({ type: String, format: 'date', nullable: true }) next_due_at!:
@@ -25,6 +24,9 @@ export class VaccinationListItemDto {
     string | null;
   @ApiProperty({ type: ClinicSummaryDto, nullable: true })
   recorded_by_clinic!: ClinicSummaryDto | null;
+}
+export class VaccinationListItemDto extends VaccinationHistoryItemDto {
+  @ApiProperty() pet!: PetSummaryDto;
 }
 class ListMetaDto {
   @ApiProperty() page!: number;
@@ -41,4 +43,17 @@ export class VaccinationListResponseDto extends OmitType(ApiResponseDto, [
   'data',
 ]) {
   @ApiProperty() data!: VaccinationListDto;
+}
+
+export class PetVaccinationHistoryDto implements PaginationResult<VaccinationHistoryItemDto> {
+  @ApiProperty() pet!: PetSummaryDto;
+  @ApiProperty({ type: [VaccinationHistoryItemDto] })
+  items!: VaccinationHistoryItemDto[];
+  @ApiProperty() meta!: ListMetaDto;
+}
+
+export class PetVaccinationHistoryResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty() data!: PetVaccinationHistoryDto;
 }
