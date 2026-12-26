@@ -169,6 +169,7 @@
     "patch_body_invalid": "Provide at least one of instructions or issued_at.",
     "patch_item_body_invalid": "Provide at least one medication field to update.",
     "empty_update": "Provide at least one field to update.",
+    "not_found": "Prescription not found.",
     "not_implemented": "This prescriptions endpoint is not implemented yet."
   }
 }
