@@ -1,6 +1,15 @@
-import { Injectable, NotImplementedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  NotImplementedException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
+import type { DataSource, EntityManager, SelectQueryBuilder } from 'typeorm';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
+import { MedicalRecordEntity } from '../medical-records/entities/medical-record.entity.js';
 import type { CreatePrescriptionDto } from './dto/create-prescription.dto.js';
 import type { CreatePrescriptionItemDto } from './dto/create-prescription-item.dto.js';
 import type { QueryPrescriptionItemDto } from './dto/query-prescription-item.dto.js';
@@ -11,12 +20,84 @@ import type {
 } from './dto/prescription-response.dto.js';
 import type { UpdatePrescriptionDto } from './dto/update-prescription.dto.js';
 import type { UpdatePrescriptionItemDto } from './dto/update-prescription-item.dto.js';
+import { PrescriptionEntity } from './entities/prescription.entity.js';
 
-// Business logic, auth-scope joins and medical-record lookup belong to
-// SCRUM-278 through SCRUM-285.
+type PrescriptionViewer = Pick<RequestWithUser['user'], 'sub' | 'roles'>;
+
+type RecordPrescriptionRow = MedicalRecordEntity & {
+  prescription: PrescriptionEntity | null;
+};
+
+function prescriptionView({
+  id,
+  medical_record_id,
+  instructions,
+  issued_at,
+}: PrescriptionEntity): PrescriptionDto {
+  return {
+    id,
+    medical_record_id,
+    instructions: instructions ?? null,
+    issued_at,
+  };
+}
+
+// The remaining endpoints belong to SCRUM-279 through SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
-  constructor(private readonly i18n: I18nService) {}
+  constructor(
+    @InjectDataSource()
+    private readonly db: DataSource,
+    private readonly i18n: I18nService,
+  ) {}
+
+  // Shared access check: every endpoint reaches a prescription through its
+  // medical record, with the same scope as MedicalRecordsService. Filter by
+  // r.id or p.id. Write mode must run inside a transaction.
+  private records(
+    manager: EntityManager,
+    user: PrescriptionViewer,
+    write = false,
+  ): SelectQueryBuilder<MedicalRecordEntity> {
+    const roles = user.roles ?? [];
+    const isAdmin = roles.includes(RoleEnum.ADMIN);
+    const scopes: string[] = [];
+
+    if (roles.includes(RoleEnum.CLINIC_ADMIN)) {
+      scopes.push(
+        'EXISTS (SELECT 1 FROM clinic_admins ca WHERE ca.clinic_id = a.clinic_id AND ca.user_id = :actor)',
+      );
+    }
+    // Ownership only grants read access, even when a customer also manages a clinic.
+    if (!write && roles.includes(RoleEnum.CUSTOMER)) {
+      scopes.push('(pet.owner_user_id = :actor AND a.requested_by = :actor)');
+    }
+
+    if (!user.sub || (!isAdmin && !scopes.length)) {
+      throw new ForbiddenException(this.i18n.t('errors.auth.forbidden'));
+    }
+
+    const query = manager
+      .createQueryBuilder(MedicalRecordEntity, 'r')
+      .select('r.id')
+      .innerJoin('r.appointment', 'a')
+      .innerJoin('a.pet', 'pet')
+      .innerJoin('a.clinic', 'clinic')
+      .leftJoinAndMapOne(
+        'r.prescription',
+        PrescriptionEntity,
+        'p',
+        'p.medical_record_id = r.id',
+      );
+
+    if (isAdmin) {
+      query.where('1 = 1');
+    } else {
+      query.where('(' + scopes.join(' OR ') + ')', { actor: user.sub });
+    }
+
+    return write ? query.setLock('pessimistic_write', undefined, ['a']) : query;
+  }
 
   private notImplemented(): never {
     throw new NotImplementedException(
@@ -24,11 +105,21 @@ export class PrescriptionsService {
     );
   }
 
-  findByMedicalRecordId(
-    _medicalRecordId: string,
-    _user: RequestWithUser['user'],
-  ): Promise<PrescriptionDto> {
-    this.notImplemented();
+  async findByMedicalRecordId(
+    medicalRecordId: string,
+    user: PrescriptionViewer,
+  ): Promise<PrescriptionDto | null> {
+    const record = (await this.records(this.db.manager, user)
+      .andWhere('r.id = :id', { id: medicalRecordId })
+      .getOne()) as RecordPrescriptionRow | null;
+
+    if (!record) {
+      throw new NotFoundException(
+        this.i18n.t('errors.medical_records.not_found'),
+      );
+    }
+
+    return record.prescription ? prescriptionView(record.prescription) : null;
   }
 
   create(
