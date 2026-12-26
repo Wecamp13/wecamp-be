@@ -102,7 +102,7 @@ export class PrescriptionItemsController {
   @ApiOperation({
     summary: 'List items of a prescription',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. Supports page, limit, sort_by and sort_order.',
+      'Returns one page of items, sorted by the requested field and then by id. A prescription without items, or a page past the end, returns an empty list. CLINIC_ADMIN can view assigned clinics. CUSTOMER can view visits they requested for their own pets.',
   })
   @ApiParam({
     name: 'prescriptionId',
@@ -119,10 +119,8 @@ export class PrescriptionItemsController {
   @ApiForbiddenResponse({
     description: 'Your account cannot view these prescription items.',
   })
-  @ApiNotFoundResponse({ description: 'The prescription was not found.' })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+  @ApiNotFoundResponse({
+    description: 'The prescription was not found or you cannot access it.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   listItems(
