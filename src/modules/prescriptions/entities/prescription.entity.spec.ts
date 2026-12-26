@@ -1,5 +1,6 @@
 import { getMetadataArgsStorage } from 'typeorm';
 import { describe, expect, it } from 'vitest';
+import { MedicalRecordEntity } from '../../medical-records/entities/medical-record.entity.js';
 import { PrescriptionItemEntity } from './prescription-item.entity.js';
 import { PrescriptionEntity } from './prescription.entity.js';
 
@@ -84,20 +85,33 @@ describe('Prescription schema', () => {
     });
   });
 
-  it('enforces one prescription per medical record without a medical_records FK', () => {
+  it('enforces one prescription per medical record with a restricted FK', () => {
     const unique = indexesOf(PrescriptionEntity).find(
       (index) => index.name === 'UQ_prescriptions_medical_record_id',
     );
     expect(unique?.unique).toBe(true);
     expect(unique?.columns).toEqual(['medical_record_id']);
-    expect(
-      storage.relations.filter(
-        (relation) => relation.target === PrescriptionEntity,
-      ),
-    ).toHaveLength(1);
-    expect(
-      storage.joinColumns.find((join) => join.target === PrescriptionEntity),
-    ).toBeUndefined();
+
+    const relation = storage.relations.find(
+      (item) =>
+        item.target === PrescriptionEntity &&
+        item.propertyName === 'medical_record',
+    );
+    expect(relation).toBeDefined();
+    expect(relation!.relationType).toBe('one-to-one');
+    expect((relation!.type as () => unknown)()).toBe(MedicalRecordEntity);
+    expect(relation!.options.nullable).toBe(false);
+    expect(relation!.options.onDelete).toBe('RESTRICT');
+
+    const joinColumn = storage.joinColumns.find(
+      (join) =>
+        join.target === PrescriptionEntity &&
+        join.propertyName === 'medical_record',
+    );
+    expect(joinColumn?.name).toBe('medical_record_id');
+    expect(joinColumn?.foreignKeyConstraintName).toBe(
+      'FK_prescriptions_medical_record_id',
+    );
   });
 
   it('links items to prescriptions with an index, FK cascade and duration check', () => {
