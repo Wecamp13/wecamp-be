@@ -161,6 +161,7 @@
     "not_found": "Không tìm thấy thông báo."
   },
   "prescriptions": {
+    "already_exists": "Hồ sơ bệnh án này đã có đơn thuốc.",
     "invalid_id": "ID đơn thuốc không hợp lệ.",
     "invalid_item_id": "ID thuốc trong đơn không hợp lệ.",
     "invalid_medical_record_id": "ID bệnh án không hợp lệ.",

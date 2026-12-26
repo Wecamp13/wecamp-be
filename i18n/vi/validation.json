@@ -75,6 +75,7 @@
     "unexpected_query": "Không được dùng tham số truy vấn {property}.",
     "instructions": "Hướng dẫn phải là văn bản.",
     "issued_at": "Vui lòng nhập ngày kê đơn hợp lệ theo định dạng YYYY-MM-DD.",
+    "items": "Vui lòng thêm ít nhất một loại thuốc vào đơn.",
     "medication_name": "Vui lòng nhập tên thuốc.",
     "dosage": "Vui lòng nhập liều dùng.",
     "frequency": "Vui lòng nhập tần suất dùng thuốc.",

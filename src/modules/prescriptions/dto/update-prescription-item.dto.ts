@@ -9,7 +9,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
-import { optionalText } from './create-prescription.dto.js';
+import { optionalText } from './optional-text.js';
 
 const whenSent = ValidateIf((_object, value) => value !== undefined);
 
