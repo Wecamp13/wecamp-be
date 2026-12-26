@@ -45,7 +45,27 @@ function prescriptionView({
   };
 }
 
-// The remaining endpoints belong to SCRUM-280 through SCRUM-285.
+function prescriptionItemView({
+  id,
+  prescription_id,
+  medication_name,
+  dosage,
+  frequency,
+  duration_days,
+  instructions,
+}: PrescriptionItemEntity): PrescriptionItemDto {
+  return {
+    id,
+    prescription_id,
+    medication_name,
+    dosage,
+    frequency,
+    duration_days,
+    instructions: instructions ?? null,
+  };
+}
+
+// The remaining endpoints belong to SCRUM-281 through SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -196,12 +216,36 @@ export class PrescriptionsService {
     this.notImplemented();
   }
 
-  listItems(
-    _prescriptionId: string,
-    _query: QueryPrescriptionItemDto,
-    _user: RequestWithUser['user'],
+  async listItems(
+    prescriptionId: string,
+    { page, limit, sort_by, sort_order }: QueryPrescriptionItemDto,
+    user: PrescriptionViewer,
   ): Promise<PrescriptionItemListDto> {
-    this.notImplemented();
+    // Check access first, so an empty list never stands for a hidden prescription.
+    const record = await this.records(this.db.manager, user)
+      .andWhere('p.id = :id', { id: prescriptionId })
+      .getOne();
+
+    if (!record) {
+      throw new NotFoundException(
+        this.i18n.t('errors.prescriptions.not_found'),
+      );
+    }
+
+    // The id keeps items with equal sort values in the same order on every page.
+    const [items, total] = await this.db.manager
+      .createQueryBuilder(PrescriptionItemEntity, 'item')
+      .where('item.prescription_id = :prescriptionId', { prescriptionId })
+      .orderBy(`item.${sort_by}`, sort_order)
+      .addOrderBy('item.id', 'ASC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      items: items.map(prescriptionItemView),
+      meta: { page, limit, total, total_pages: Math.ceil(total / limit) },
+    };
   }
 
   addItem(

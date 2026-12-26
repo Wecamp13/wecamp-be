@@ -169,6 +169,7 @@
     "patch_body_invalid": "Vui lòng gửi ít nhất một trong các trường instructions hoặc issued_at.",
     "patch_item_body_invalid": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",
     "empty_update": "Vui lòng gửi ít nhất một trường cần cập nhật.",
+    "not_found": "Không tìm thấy đơn thuốc.",
     "not_implemented": "API đơn thuốc này chưa được triển khai."
   }
 }
