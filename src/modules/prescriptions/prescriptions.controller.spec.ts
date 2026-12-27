@@ -55,7 +55,10 @@ describe('medical-records/:medicalRecordId/prescription', () => {
   };
   const sql =
     vi.fn<
-      (query: string, params?: unknown) => Promise<{ records: object[] }>
+      (
+        query: string,
+        params?: unknown,
+      ) => Promise<{ records: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
   let db: TestDataSource;
@@ -618,6 +621,172 @@ describe('medical-records/:medicalRecordId/prescription', () => {
         new DocumentBuilder().build(),
       );
       const { responses } = paths['/api/prescriptions/{id}'].patch!;
+      expect(responses).not.toHaveProperty('501');
+    });
+  });
+
+  describe('DELETE prescriptions/:id', () => {
+    const send = (method: 'delete' | 'get' | 'post', path: string) =>
+      request(app.getHttpServer())
+        [method](`/api/${path}`)
+        .auth(jwt.sign({ sub: viewer, roles: ['ADMIN'], jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    const remove = (roles: string[], id = prescriptionId) =>
+      request(app.getHttpServer())
+        .delete(`/api/prescriptions/${id}`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    // Keeps one medical record in memory, with its prescription and item count.
+    const mockDatabase = (stored: { prescription: boolean; items: number }) =>
+      sql.mockImplementation(async (query) => {
+        if (query.startsWith('DELETE FROM "prescriptions"')) {
+          const affected = stored.prescription ? 1 : 0;
+          stored.prescription = false;
+          return { records: [], affected };
+        }
+        if (query.startsWith('INSERT INTO "prescriptions"')) {
+          stored.prescription = true;
+          return { records: [], raw: [{ id: prescriptionId }] };
+        }
+        if (query.startsWith('INSERT INTO "prescription_items"')) {
+          stored.items += 1;
+          return { records: [], raw: [{ id: 'item-0' }] };
+        }
+        if (!query.startsWith('SELECT')) return { records: [] };
+        if (query.includes('"prescription_items"')) {
+          return { records: stored.items ? [{ row_exists: 1 }] : [] };
+        }
+        if (stored.prescription) return { records: [prescriptionRow] };
+        return { records: query.includes('"p"."id" = $') ? [] : [recordRow] };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s delete a prescription with no items',
+      async (role) => {
+        const stored = { prescription: true, items: 0 };
+        mockDatabase(stored);
+        const res = await remove([role]).expect(200);
+        expect(res.body).toEqual({ code: 200, message: 'Success', data: null });
+        expect(stored.prescription).toBe(false);
+        expect(calls('DELETE')).toHaveLength(1);
+        expect(calls('DELETE')[0][1]).toEqual([prescriptionId]);
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      [
+        'en',
+        'Remove all medications from this prescription before deleting it.',
+      ],
+      ['vi', 'Vui lòng xóa hết thuốc trong đơn trước khi xóa đơn thuốc.'],
+    ])(
+      'returns a localized 409 and deletes nothing while one item is left (%s)',
+      async (lang, text) => {
+        const stored = { prescription: true, items: 1 };
+        mockDatabase(stored);
+        const res = await remove(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(409);
+        expect(res.body.message).toBe(text);
+        expect(stored).toEqual({ prescription: true, items: 1 });
+        expect(calls('DELETE')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('checks for items only after taking the lock', async () => {
+      mockDatabase({ prescription: true, items: 0 });
+      await remove(['ADMIN']).expect(200);
+      const [access, items] = calls('SELECT');
+      expect(access[0]).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(items[0]).toContain('"prescription_items"');
+      expect(items[1]).toEqual([prescriptionId]);
+    });
+
+    it('keeps the medical record, which can get a new prescription', async () => {
+      mockDatabase({ prescription: true, items: 0 });
+      const path = `medical-records/${recordId}/prescription`;
+      await remove(['ADMIN']).expect(200);
+      expect((await send('get', path).expect(200)).body.data).toBeNull();
+      await send('post', path)
+        .send({
+          issued_at: '2026-12-20',
+          items: [
+            {
+              medication_name: 'Amoxicillin',
+              dosage: '250mg',
+              frequency: 'twice daily',
+              duration_days: 7,
+            },
+          ],
+        })
+        .expect(201);
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/prescriptions/${prescriptionId}`)
+        .expect(401);
+      await remove(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'Prescription not found.'],
+      ['vi', 'Không tìm thấy đơn thuốc.'],
+    ])(
+      'returns a localized 404 for a missing prescription (%s)',
+      async (lang, text) => {
+        const res = await remove(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(404);
+        expect(res.body.message).toBe(text);
+        expect(calls('DELETE')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('returns 404 for another clinic and deletes nothing', async () => {
+      await remove(['CLINIC_ADMIN', 'CUSTOMER']).expect(404);
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).not.toMatch(CUSTOMER_SCOPE);
+      expect(params).toEqual([viewer, prescriptionId]);
+      expect(calls('DELETE')).toHaveLength(0);
+    });
+
+    it('returns 404 when the prescription is deleted while waiting for the lock', async () => {
+      sql.mockImplementation(async (query) => ({
+        records: query.includes('FOR UPDATE') ? [prescriptionRow] : [],
+        affected: 0,
+      }));
+      await remove(['ADMIN']).expect(404);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+      expect(calls('COMMIT')).toHaveLength(0);
+    });
+
+    it('rejects an invalid prescription ID', async () => {
+      await remove(['ADMIN'], 'invalid')
+        .expect(400)
+        .expect(/The prescription ID is invalid\./);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('documents 409 and no longer documents 501', () => {
+      const { paths } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } = paths['/api/prescriptions/{id}'].delete!;
+      expect(responses).toHaveProperty('409');
       expect(responses).not.toHaveProperty('501');
     });
   });
