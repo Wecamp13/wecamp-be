@@ -160,6 +160,8 @@
   "notifications": {
     "invalid_id": "Invalid notification ID.",
     "invalid_recipient": "One or more recipients do not exist or are inactive. No notification was sent.",
+    "clinic_inactive": "This clinic is inactive, so it cannot send notifications.",
+    "recipient_not_customer": "One or more recipients are not active customers of this clinic. No notification was sent.",
     "not_found": "Notification not found."
   },
   "prescriptions": {

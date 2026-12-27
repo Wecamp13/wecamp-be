@@ -9,7 +9,6 @@ import {
   Query,
   Req,
   UseFilters,
-  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -26,10 +25,7 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import {
-  I18nValidationExceptionFilter,
-  i18nValidationErrorFactory,
-} from 'nestjs-i18n';
+import { I18nValidationExceptionFilter } from 'nestjs-i18n';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
@@ -47,36 +43,16 @@ import {
   type SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import {
-  DeleteAllNotificationsQueryDto,
+  NoQueryDto,
   QueryNotificationDto,
 } from './dto/query-notification.dto.js';
 import {
   BroadcastNotificationDto,
   SendNotificationDto,
 } from './dto/send-notification.dto.js';
+import { localizedPipe } from './localized-validation.pipe.js';
 import { NotificationsService } from './notifications.service.js';
 import { ParseNotificationIdPipe } from './parse-notification-id.pipe.js';
-
-// Validates one DTO with localized messages; a field or query parameter the
-// DTO does not declare is refused with the given message key.
-function localizedPipe(expectedType: new () => object, unexpectedKey: string) {
-  return new ValidationPipe({
-    expectedType,
-    transform: true,
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    // One message per field: page=abc would otherwise fail IsInt, Min and Max at once.
-    stopAtFirstError: true,
-    exceptionFactory: (errors) => {
-      for (const error of errors) {
-        if (error.constraints?.whitelistValidation) {
-          error.constraints.whitelistValidation = unexpectedKey;
-        }
-      }
-      return i18nValidationErrorFactory(errors);
-    },
-  });
-}
 
 const listQueryPipe = localizedPipe(
   QueryNotificationDto,
@@ -86,7 +62,7 @@ const listQueryPipe = localizedPipe(
 // A filter such as user_id must be refused: ignoring it would delete the
 // notifications of every user.
 const deleteAllQueryPipe = localizedPipe(
-  DeleteAllNotificationsQueryDto,
+  NoQueryDto,
   'validation.notifications.unexpected_query',
 );
 
@@ -261,7 +237,7 @@ export class NotificationsController {
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   removeAll(
     // Never read; it is declared so that the pipe refuses every query parameter.
-    @Query(deleteAllQueryPipe) _query: Readonly<DeleteAllNotificationsQueryDto>,
+    @Query(deleteAllQueryPipe) _query: Readonly<NoQueryDto>,
   ): Promise<DeleteAllNotificationsDto> {
     return this.notifications.removeAll();
   }

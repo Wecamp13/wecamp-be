@@ -160,6 +160,8 @@
   "notifications": {
     "invalid_id": "ID thông báo không hợp lệ.",
     "invalid_recipient": "Có người nhận không tồn tại hoặc đã ngừng hoạt động. Chưa gửi thông báo nào.",
+    "clinic_inactive": "Phòng khám đã ngừng hoạt động nên không thể gửi thông báo.",
+    "recipient_not_customer": "Có người nhận không phải là khách hàng đang hoạt động của phòng khám. Chưa gửi thông báo nào.",
     "not_found": "Không tìm thấy thông báo."
   },
   "prescriptions": {
