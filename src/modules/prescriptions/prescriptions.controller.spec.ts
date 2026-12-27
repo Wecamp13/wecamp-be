@@ -443,4 +443,182 @@ describe('medical-records/:medicalRecordId/prescription', () => {
       });
     });
   });
+
+  describe('PATCH prescriptions/:id', () => {
+    const patch = (
+      roles: string[],
+      payload: object = { instructions: 'Updated note' },
+      id = prescriptionId,
+    ) =>
+      request(app.getHttpServer())
+        .patch(`/api/prescriptions/${id}`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    // Answers the access check, then the read after the update.
+    const mockDatabase = (saved: object | null = {}) =>
+      sql.mockImplementation(async (query) => {
+        if (!query.startsWith('SELECT')) return { records: [] };
+        if (query.includes('FOR UPDATE')) return { records: [prescriptionRow] };
+        if (!saved) return { records: [] };
+        const row = {
+          id: prescriptionId,
+          medical_record_id: recordId,
+          instructions: 'Give with food.',
+          issued_at: '2026-12-24',
+          ...saved,
+        };
+        return {
+          records: [
+            Object.fromEntries(
+              Object.entries(row).map(([key, value]) => [
+                `PrescriptionEntity_${key}`,
+                value,
+              ]),
+            ),
+          ],
+        };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s update both fields',
+      async (role) => {
+        const payload = {
+          instructions: 'Updated note',
+          issued_at: '2026-12-21',
+        };
+        mockDatabase(payload);
+        const res = await patch([role], payload).expect(200);
+        expect(res.body).toEqual({
+          code: 200,
+          message: 'Success',
+          data: {
+            id: prescriptionId,
+            medical_record_id: recordId,
+            ...payload,
+          },
+        });
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['instructions', { instructions: '  Updated note ' }, 'Updated note'],
+      ['issued_at', { issued_at: '2026-12-21' }, '2026-12-21'],
+      ['instructions with null', { instructions: null }, null],
+      ['instructions with blank text', { instructions: '  ' }, null],
+    ])('updates only %s', async (_case, payload, value) => {
+      const [field] = Object.keys(payload);
+      mockDatabase({ [field]: value });
+      const res = await patch(['ADMIN'], payload).expect(200);
+      expect(res.body.data).toEqual({
+        id: prescriptionId,
+        medical_record_id: recordId,
+        instructions: 'Give with food.',
+        issued_at: '2026-12-24',
+        [field]: value,
+      });
+      const [query, params] = calls('UPDATE')[0];
+      expect(query).toContain(
+        `UPDATE "prescriptions" SET "${field}" = $1 WHERE`,
+      );
+      expect(params).toEqual([value, prescriptionId]);
+    });
+
+    it('does not read or change items, so an empty prescription can be updated', async () => {
+      mockDatabase();
+      await patch(['ADMIN']).expect(200);
+      expect(calls('UPDATE')).toHaveLength(1);
+      for (const [query] of sql.mock.calls) {
+        expect(query).not.toContain('prescription_items');
+      }
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/prescriptions/${prescriptionId}`)
+        .send({ instructions: 'Updated note' })
+        .expect(401);
+      await patch(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'Prescription not found.'],
+      ['vi', 'Không tìm thấy đơn thuốc.'],
+    ])(
+      'returns a localized 404 for a missing prescription (%s)',
+      async (lang, text) => {
+        const res = await patch(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(404);
+        expect(res.body.message).toBe(text);
+        expect(calls('UPDATE')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('returns 404 for another clinic and changes nothing', async () => {
+      await patch(['CLINIC_ADMIN', 'CUSTOMER']).expect(404);
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).not.toMatch(CUSTOMER_SCOPE);
+      expect(query).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(params).toEqual([viewer, prescriptionId]);
+      expect(calls('UPDATE')).toHaveLength(0);
+    });
+
+    it('returns 404 when the prescription is deleted while waiting for the lock', async () => {
+      mockDatabase(null);
+      await patch(['ADMIN']).expect(404);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+      expect(calls('COMMIT')).toHaveLength(0);
+    });
+
+    it.each([
+      [
+        'an empty body',
+        {},
+        'Provide at least one of instructions or issued_at.',
+      ],
+      [
+        'medical_record_id',
+        { instructions: 'Updated note', medical_record_id: recordId },
+        'Provide at least one of instructions or issued_at.',
+      ],
+      [
+        'an invalid date',
+        { issued_at: '2026-02-30' },
+        'Enter a valid issue date in YYYY-MM-DD format.',
+      ],
+      [
+        'a null date',
+        { issued_at: null },
+        'Enter a valid issue date in YYYY-MM-DD format.',
+      ],
+    ])('rejects %s', async (_case, payload, text) => {
+      const res = await patch(['ADMIN'], payload).expect(400);
+      expect(res.body.message).toContain(text);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid prescription ID', async () => {
+      await patch(['ADMIN'], undefined, 'invalid')
+        .expect(400)
+        .expect(/The prescription ID is invalid\./);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('no longer documents 501', () => {
+      const { paths } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } = paths['/api/prescriptions/{id}'].patch!;
+      expect(responses).not.toHaveProperty('501');
+    });
+  });
 });
