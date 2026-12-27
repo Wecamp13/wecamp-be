@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, OmitType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMinSize, IsNotEmpty, IsString, IsUUID } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
@@ -47,3 +47,8 @@ export class SendNotificationDto {
   @IsUUID('all', { ...msg('recipient_ids'), each: true })
   recipient_ids!: string[];
 }
+
+// Broadcast: the same title and message rules; the server picks the recipients.
+export class BroadcastNotificationDto extends OmitType(SendNotificationDto, [
+  'recipient_ids',
+]) {}

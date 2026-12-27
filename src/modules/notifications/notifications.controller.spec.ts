@@ -36,7 +36,7 @@ describe('/api/notifications', () => {
       (
         query: string,
         params?: unknown,
-      ) => Promise<{ records: object[]; affected?: number }>
+      ) => Promise<{ records: object[]; raw?: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
 
@@ -669,6 +669,134 @@ describe('/api/notifications', () => {
     it('requires authentication', async () => {
       await request(app.getHttpServer())
         .post('/api/notifications')
+        .send(body)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /broadcast', () => {
+    const body = { title: 'Maintenance', message: 'Tonight at 22:00.' };
+
+    const broadcast = (payload: object, ...roles: string[]) =>
+      request(app.getHttpServer())
+        .post('/api/notifications/broadcast')
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    it.each([2, 0])(
+      'creates one SYSTEM_ANNOUNCEMENT per active user in a single statement and returns %i',
+      async (created) => {
+        sql.mockResolvedValue({
+          records: [],
+          raw: Array.from({ length: created }, () => ({ id: notificationId })),
+        });
+        const res = await broadcast(body, 'ADMIN').expect(201);
+        expect((res.body as { data: object }).data).toEqual({
+          created_count: created,
+        });
+
+        expect(sql).toHaveBeenCalledOnce();
+        const [query, params] = sql.mock.calls[0];
+        // Only active, non-deleted users, and no join on roles, which would give
+        // a user with several roles several records.
+        expect(query).toBe(
+          'INSERT INTO "notifications"("user_id", "type", "title", "message") ' +
+            'SELECT "recipient"."id" AS "recipient_id", $1, $2, $3 FROM "users" "recipient" ' +
+            'WHERE ( "recipient"."is_active" = true ) AND ( "recipient"."deleted_at" IS NULL ) ' +
+            'RETURNING id',
+        );
+        expect(params).toEqual([
+          'SYSTEM_ANNOUNCEMENT',
+          body.title,
+          body.message,
+        ]);
+      },
+    );
+
+    it('trims the title and the message', async () => {
+      sql.mockResolvedValue({ records: [], raw: [] });
+      await broadcast(
+        { title: '  Maintenance ', message: '\n Tonight. ' },
+        'ADMIN',
+      ).expect(201);
+      expect(sql.mock.calls[0][1]).toEqual([
+        'SYSTEM_ANNOUNCEMENT',
+        'Maintenance',
+        'Tonight.',
+      ]);
+    });
+
+    it.each<[string, object, string, string]>([
+      [
+        'a missing title',
+        { title: undefined },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a blank title',
+        { title: '   ' },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a title that is not text',
+        { title: 5 },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a missing message',
+        { message: undefined },
+        'Enter a message.',
+        'Vui lòng nhập nội dung.',
+      ],
+      [
+        'a blank message',
+        { message: ' \n ' },
+        'Enter a message.',
+        'Vui lòng nhập nội dung.',
+      ],
+      [
+        // Refused rather than ignored: the caller meant to reach only some users.
+        'a list of recipients',
+        { recipient_ids: [otherUser] },
+        'Field recipient_ids is not allowed.',
+        'Trường recipient_ids không được phép gửi.',
+      ],
+      [
+        'an unknown field',
+        { type: 'X' },
+        'Field type is not allowed.',
+        'Trường type không được phép gửi.',
+      ],
+    ])(
+      'rejects %s in en and vi without querying',
+      async (_case, change, english, vietnamese) => {
+        for (const [language, message] of [
+          ['en', english],
+          ['vi', vietnamese],
+        ]) {
+          const res = await broadcast({ ...body, ...change }, 'ADMIN')
+            .set('Accept-Language', language)
+            .expect(400);
+          expect((res.body as { message: string[] }).message).toEqual([
+            message,
+          ]);
+        }
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN'])('refuses a %s', async (role) => {
+      await broadcast(body, role).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .post('/api/notifications/broadcast')
         .send(body)
         .expect(401);
       expect(sql).not.toHaveBeenCalled();
