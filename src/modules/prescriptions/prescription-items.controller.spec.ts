@@ -410,4 +410,187 @@ describe('prescriptions/:prescriptionId/items', () => {
       expect(responses).not.toHaveProperty('501');
     });
   });
+
+  describe('PATCH prescription-items/:id', () => {
+    const patch = (
+      roles: string[],
+      payload: object = { dosage: '500mg' },
+      id = itemId,
+    ) =>
+      request(app.getHttpServer())
+        .patch(`/api/prescription-items/${id}`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    const item = {
+      id: itemId,
+      prescription_id: prescriptionId,
+      medication_name: 'Amoxicillin',
+      dosage: '250mg',
+      frequency: 'twice daily',
+      duration_days: 7,
+      instructions: 'Give after meals.',
+    };
+
+    // Answers the access check, then the read after the update.
+    const mockDatabase = (saved: object | null = {}) =>
+      sql.mockImplementation(async (query) => {
+        if (!query.startsWith('SELECT')) return { records: [] };
+        if (query.includes('FOR UPDATE')) {
+          return { records: [{ r_id: recordId, p_id: prescriptionId }] };
+        }
+        if (!saved) return { records: [] };
+        return {
+          records: [
+            Object.fromEntries(
+              Object.entries({ ...item, ...saved }).map(([key, value]) => [
+                `PrescriptionItemEntity_${key}`,
+                value,
+              ]),
+            ),
+          ],
+        };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s update every field',
+      async (role) => {
+        const payload = {
+          medication_name: 'Meloxicam',
+          dosage: '500mg',
+          frequency: 'once daily',
+          duration_days: 400,
+          instructions: 'Give with food.',
+        };
+        mockDatabase(payload);
+        const res = await patch([role], payload).expect(200);
+        expect(res.body).toEqual({
+          code: 200,
+          message: 'Success',
+          data: { id: itemId, prescription_id: prescriptionId, ...payload },
+        });
+        expect(calls('UPDATE')[0][1]).toEqual([
+          ...Object.values(payload),
+          itemId,
+        ]);
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['medication_name', { medication_name: ' Meloxicam ' }, 'Meloxicam'],
+      ['dosage', { dosage: '500mg' }, '500mg'],
+      ['frequency', { frequency: 'once daily' }, 'once daily'],
+      ['duration_days', { duration_days: 14 }, 14],
+      ['instructions', { instructions: 'Give with food.' }, 'Give with food.'],
+      ['instructions with null', { instructions: null }, null],
+      ['instructions with blank text', { instructions: '  ' }, null],
+    ])('updates only %s', async (_case, payload, value) => {
+      const [field] = Object.keys(payload);
+      mockDatabase({ [field]: value });
+      const res = await patch(['ADMIN'], payload).expect(200);
+      expect(res.body.data).toEqual({ ...item, [field]: value });
+      const [query, params] = calls('UPDATE')[0];
+      expect(query).toContain(
+        `UPDATE "prescription_items" SET "${field}" = $1 WHERE`,
+      );
+      expect(params).toEqual([value, itemId]);
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .patch(`/api/prescription-items/${itemId}`)
+        .send({ dosage: '500mg' })
+        .expect(401);
+      await patch(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'Prescription item not found.'],
+      ['vi', 'Không tìm thấy thuốc trong đơn.'],
+    ])(
+      'returns a localized 404 for an unknown item (%s)',
+      async (lang, text) => {
+        const res = await patch(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(404);
+        expect(res.body.message).toBe(text);
+        expect(calls('SELECT')[0][1]).toEqual([itemId]);
+        expect(calls('UPDATE')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('returns the same 404 for another clinic and changes nothing', async () => {
+      const res = await patch(['CLINIC_ADMIN', 'CUSTOMER']).expect(404);
+      expect(res.body.message).toBe('Prescription item not found.');
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).not.toMatch(CUSTOMER_SCOPE);
+      expect(query).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(params).toEqual([viewer, itemId]);
+      expect(calls('UPDATE')).toHaveLength(0);
+    });
+
+    it('returns 404 when the item is removed while waiting for the lock', async () => {
+      mockDatabase(null);
+      await patch(['ADMIN']).expect(404);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+      expect(calls('COMMIT')).toHaveLength(0);
+    });
+
+    it.each([
+      ['an empty body', {}, 'Provide at least one medication field to update.'],
+      [
+        'prescription_id',
+        { dosage: '500mg', prescription_id: recordId },
+        'Provide at least one medication field to update.',
+      ],
+      [
+        'duration_days 0',
+        { duration_days: 0 },
+        'Duration must be a whole number of days from 1 to 2147483647.',
+      ],
+      [
+        'duration_days 1.5',
+        { duration_days: 1.5 },
+        'Duration must be a whole number of days from 1 to 2147483647.',
+      ],
+      [
+        'duration_days 2147483648',
+        { duration_days: 2147483648 },
+        'Duration must be a whole number of days from 1 to 2147483647.',
+      ],
+      ['a null dosage', { dosage: null }, 'Enter a dosage.'],
+      [
+        'a blank medication name',
+        { medication_name: ' ' },
+        'Enter a medication name.',
+      ],
+    ])('rejects %s', async (_case, payload, text) => {
+      const res = await patch(['ADMIN'], payload).expect(400);
+      expect(res.body.message).toContain(text);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid item ID', async () => {
+      await patch(['ADMIN'], undefined, 'invalid')
+        .expect(400)
+        .expect(/The prescription item ID is invalid\./);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('no longer documents 501', () => {
+      const { paths } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } = paths['/api/prescription-items/{id}'].patch!;
+      expect(responses).not.toHaveProperty('501');
+    });
+  });
 });
