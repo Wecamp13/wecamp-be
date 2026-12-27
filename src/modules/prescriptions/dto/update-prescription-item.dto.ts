@@ -5,10 +5,12 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   Min,
   ValidateIf,
 } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
+import { MAX_DURATION_DAYS } from './create-prescription-item.dto.js';
 import { optionalText } from './optional-text.js';
 
 const whenSent = ValidateIf((_object, value) => value !== undefined);
@@ -51,12 +53,20 @@ export class UpdatePrescriptionItemDto {
   })
   frequency?: string;
 
-  @ApiPropertyOptional({ type: 'integer', minimum: 1, example: 7 })
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_DURATION_DAYS,
+    example: 7,
+  })
   @whenSent
   @IsInt({
     message: i18nValidationMessage('validation.prescriptions.duration_days'),
   })
   @Min(1, {
+    message: i18nValidationMessage('validation.prescriptions.duration_days'),
+  })
+  @Max(MAX_DURATION_DAYS, {
     message: i18nValidationMessage('validation.prescriptions.duration_days'),
   })
   duration_days?: number;

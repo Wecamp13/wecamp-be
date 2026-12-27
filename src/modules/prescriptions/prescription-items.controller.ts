@@ -136,7 +136,7 @@ export class PrescriptionItemsController {
   @ApiOperation({
     summary: 'Add a medication to a prescription',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. prescription_id comes from the path and is not accepted in the body.',
+      'Adds one item to an existing prescription, including one that has no items left. CLINIC_ADMIN can only add to assigned clinics. prescription_id comes from the path and is not accepted in the body.',
   })
   @ApiParam({
     name: 'prescriptionId',
@@ -153,10 +153,8 @@ export class PrescriptionItemsController {
   @ApiForbiddenResponse({
     description: 'Only ADMIN or CLINIC_ADMIN can add a prescription item.',
   })
-  @ApiNotFoundResponse({ description: 'The prescription was not found.' })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+  @ApiNotFoundResponse({
+    description: 'The prescription was not found or you cannot access it.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   addItem(

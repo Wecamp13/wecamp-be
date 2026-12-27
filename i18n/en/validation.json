@@ -79,7 +79,7 @@
     "medication_name": "Enter a medication name.",
     "dosage": "Enter a dosage.",
     "frequency": "Enter a frequency.",
-    "duration_days": "Duration must be a whole number of days greater than 0.",
+    "duration_days": "Duration must be a whole number of days from 1 to 2147483647.",
     "item_instructions": "Item instructions must be text.",
     "empty_update": "Provide at least one of instructions or issued_at.",
     "empty_item_update": "Provide at least one medication field to update.",
