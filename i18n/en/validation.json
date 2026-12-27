@@ -89,6 +89,10 @@
     "sort_order": "Sort order must be one of {values}."
   },
   "notifications": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "title": "Enter a title.",
+    "message": "Enter a message.",
+    "recipient_ids": "Select at least one valid recipient.",
     "unexpected_query": "Query parameter {property} is not allowed.",
     "page": "Page must be a whole number of 1 or more.",
     "limit": "Limit must be a whole number from 1 to 100.",
