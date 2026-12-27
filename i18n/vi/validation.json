@@ -79,7 +79,7 @@
     "medication_name": "Vui lòng nhập tên thuốc.",
     "dosage": "Vui lòng nhập liều dùng.",
     "frequency": "Vui lòng nhập tần suất dùng thuốc.",
-    "duration_days": "Số ngày dùng thuốc phải là số nguyên lớn hơn 0.",
+    "duration_days": "Số ngày dùng thuốc phải là số nguyên từ 1 đến 2147483647.",
     "item_instructions": "Hướng dẫn dùng thuốc phải là văn bản.",
     "empty_update": "Vui lòng gửi ít nhất một trong các trường instructions hoặc issued_at.",
     "empty_item_update": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",

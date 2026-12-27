@@ -143,7 +143,16 @@ describe('Prescription DTOs', () => {
       },
     );
 
-    it.each([0, -1, 1.5, '7'])(
+    it.each([1, 400, 2147483647])(
+      'accepts duration_days %s',
+      async (duration_days) => {
+        expect(
+          await validateCreateItem({ ...createItemPayload, duration_days }),
+        ).toHaveLength(0);
+      },
+    );
+
+    it.each([0, -1, 1.5, '7', 2147483648])(
       'rejects duration_days %s',
       async (duration_days) => {
         const errors = await validateCreateItem({
@@ -171,10 +180,20 @@ describe('Prescription DTOs', () => {
       ).toHaveLength(0);
     });
 
-    it('rejects duration_days that is not greater than 0', async () => {
-      const errors = await validateUpdateItem({ duration_days: 0 });
-      expect(invalidProperties(errors)).toContain('duration_days');
-    });
+    it.each([400, 2147483647])(
+      'accepts duration_days %s',
+      async (duration_days) => {
+        expect(await validateUpdateItem({ duration_days })).toHaveLength(0);
+      },
+    );
+
+    it.each([0, 2147483648])(
+      'rejects duration_days %s',
+      async (duration_days) => {
+        const errors = await validateUpdateItem({ duration_days });
+        expect(invalidProperties(errors)).toContain('duration_days');
+      },
+    );
   });
 
   describe('QueryPrescriptionItemDto', () => {

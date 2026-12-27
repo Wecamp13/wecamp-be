@@ -65,7 +65,7 @@ function prescriptionItemView({
   };
 }
 
-// The remaining endpoints belong to SCRUM-281 through SCRUM-285.
+// The remaining endpoints belong to SCRUM-282 through SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -248,12 +248,35 @@ export class PrescriptionsService {
     };
   }
 
-  addItem(
-    _prescriptionId: string,
-    _dto: CreatePrescriptionItemDto,
-    _user: RequestWithUser['user'],
+  async addItem(
+    prescriptionId: string,
+    dto: CreatePrescriptionItemDto,
+    user: PrescriptionViewer,
   ): Promise<PrescriptionItemDto> {
-    this.notImplemented();
+    return this.db.transaction(async (manager) => {
+      const record = await this.records(manager, user, true)
+        .andWhere('p.id = :id', { id: prescriptionId })
+        .getOne();
+
+      if (!record) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.not_found'),
+        );
+      }
+
+      const item = await manager.save(
+        manager.create(PrescriptionItemEntity, {
+          prescription_id: prescriptionId,
+          medication_name: dto.medication_name,
+          dosage: dto.dosage,
+          frequency: dto.frequency,
+          duration_days: dto.duration_days,
+          instructions: dto.instructions ?? null,
+        }),
+      );
+
+      return prescriptionItemView(item);
+    });
   }
 
   updateItem(

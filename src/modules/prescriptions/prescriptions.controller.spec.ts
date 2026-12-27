@@ -397,7 +397,7 @@ describe('medical-records/:medicalRecordId/prescription', () => {
       [
         'an invalid item',
         { ...body, items: [item, { ...item, duration_days: 0 }] },
-        'items.1.Duration must be a whole number of days greater than 0.',
+        'items.1.Duration must be a whole number of days from 1 to 2147483647.',
       ],
       [
         'an invalid date',

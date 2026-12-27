@@ -248,4 +248,166 @@ describe('prescriptions/:prescriptionId/items', () => {
       paths['/api/prescriptions/{prescriptionId}/items'].get!;
     expect(responses).not.toHaveProperty('501');
   });
+
+  describe('POST', () => {
+    const body = {
+      medication_name: 'Amoxicillin',
+      dosage: '250mg',
+      frequency: 'twice daily',
+      duration_days: 7,
+      instructions: 'Give after meals.',
+    };
+
+    const post = (
+      roles: string[],
+      payload: object = body,
+      id = prescriptionId,
+    ) =>
+      request(app.getHttpServer())
+        .post(`/api/prescriptions/${id}/items`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    // Answers each statement of the add transaction.
+    const mockDatabase = () =>
+      sql.mockImplementation(async (query) => {
+        if (query.startsWith('SELECT')) {
+          return { records: [{ r_id: recordId, p_id: prescriptionId }] };
+        }
+        if (query.startsWith('INSERT')) {
+          return { records: [], raw: [{ id: itemId }] };
+        }
+        return { records: [] };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s add an item to the prescription in the path',
+      async (role) => {
+        mockDatabase();
+        const res = await post([role]).expect(201);
+        expect(res.body).toEqual({
+          code: 201,
+          message: 'Success',
+          data: { id: itemId, prescription_id: prescriptionId, ...body },
+        });
+        expect(calls('INSERT INTO "prescription_items"')[0][1]).toEqual([
+          prescriptionId,
+          'Amoxicillin',
+          '250mg',
+          'twice daily',
+          7,
+          'Give after meals.',
+        ]);
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it('does not depend on existing items, so an empty prescription accepts one', async () => {
+      mockDatabase();
+      await post(['ADMIN']).expect(201);
+      expect(calls('SELECT')).toHaveLength(1);
+      expect(calls('SELECT')[0][0]).not.toContain('prescription_items');
+    });
+
+    it('trims text and saves omitted instructions as null', async () => {
+      mockDatabase();
+      const { instructions: _instructions, ...required } = body;
+      const res = await post(['ADMIN'], {
+        ...required,
+        medication_name: '  Meloxicam ',
+      }).expect(201);
+      expect(res.body.data).toMatchObject({
+        medication_name: 'Meloxicam',
+        instructions: null,
+      });
+    });
+
+    it('accepts a duration of 400 days', async () => {
+      mockDatabase();
+      const res = await post(['ADMIN'], { ...body, duration_days: 400 });
+      expect(res.status).toBe(201);
+      expect(res.body.data.duration_days).toBe(400);
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .post(`/api/prescriptions/${prescriptionId}/items`)
+        .send(body)
+        .expect(401);
+      await post(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'Prescription not found.'],
+      ['vi', 'Không tìm thấy đơn thuốc.'],
+    ])(
+      'returns a localized 404 for a missing prescription and saves nothing (%s)',
+      async (lang, text) => {
+        const res = await post(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(404);
+        expect(res.body.message).toBe(text);
+        expect(calls('SELECT')[0][1]).toEqual([prescriptionId]);
+        expect(calls('INSERT')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('returns 404 for a clinic the CLINIC_ADMIN is not assigned to', async () => {
+      await post(['CLINIC_ADMIN']).expect(404);
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(params).toEqual([viewer, prescriptionId]);
+      expect(calls('INSERT')).toHaveLength(0);
+    });
+
+    it.each([
+      [
+        'duration_days 0',
+        { ...body, duration_days: 0 },
+        'Duration must be a whole number of days from 1 to 2147483647.',
+      ],
+      [
+        'duration_days 2147483648',
+        { ...body, duration_days: 2147483648 },
+        'Duration must be a whole number of days from 1 to 2147483647.',
+      ],
+      [
+        'a blank medication name',
+        { ...body, medication_name: ' ' },
+        'Enter a medication name.',
+      ],
+      [
+        'an extra field',
+        { ...body, prescription_id: prescriptionId },
+        'Field prescription_id is not allowed.',
+      ],
+    ])('rejects %s', async (_case, payload, text) => {
+      const res = await post(['ADMIN'], payload).expect(400);
+      expect(res.body.message).toContain(text);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid prescription ID', async () => {
+      await post(['ADMIN'], body, 'invalid')
+        .expect(400)
+        .expect(/The prescription ID is invalid\./);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('no longer documents 501', () => {
+      const { paths } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } =
+        paths['/api/prescriptions/{prescriptionId}/items'].post!;
+      expect(responses).not.toHaveProperty('501');
+    });
+  });
 });
