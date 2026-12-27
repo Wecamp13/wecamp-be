@@ -23,7 +23,6 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
-  ApiResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -203,7 +202,7 @@ export class PrescriptionItemsController {
   @ApiOperation({
     summary: 'Remove a medication from a prescription',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501.',
+      'Permanently removes one item. The prescription and its other items stay, even when this was the last item. CLINIC_ADMIN can only remove from assigned clinics.',
   })
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiOkResponse({ type: DeletedPrescriptionResponseDto })
@@ -216,10 +215,8 @@ export class PrescriptionItemsController {
   @ApiForbiddenResponse({
     description: 'Only ADMIN or CLINIC_ADMIN can remove a prescription item.',
   })
-  @ApiNotFoundResponse({ description: 'The prescription item was not found.' })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+  @ApiNotFoundResponse({
+    description: 'The prescription item was not found or you cannot access it.',
   })
   removeItem(
     @Param('id', ParsePrescriptionItemIdPipe) id: string,

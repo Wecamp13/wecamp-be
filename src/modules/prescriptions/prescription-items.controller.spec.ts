@@ -47,7 +47,10 @@ describe('prescriptions/:prescriptionId/items', () => {
   };
   const sql =
     vi.fn<
-      (query: string, params?: unknown) => Promise<{ records: object[] }>
+      (
+        query: string,
+        params?: unknown,
+      ) => Promise<{ records: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
 
@@ -590,6 +593,132 @@ describe('prescriptions/:prescriptionId/items', () => {
         new DocumentBuilder().build(),
       );
       const { responses } = paths['/api/prescription-items/{id}'].patch!;
+      expect(responses).not.toHaveProperty('501');
+    });
+  });
+
+  describe('DELETE prescription-items/:id', () => {
+    const remove = (roles: string[], id = itemId) =>
+      request(app.getHttpServer())
+        .delete(`/api/prescription-items/${id}`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    const calls = (text: string) =>
+      sql.mock.calls.filter(([query]) => query.startsWith(text));
+
+    // Keeps the items in memory: finds one by id, then deletes it.
+    const mockDatabase = (stored: string[]) =>
+      sql.mockImplementation(async (query, params) => {
+        const id = (params as string[] | undefined)?.at(-1) ?? '';
+        const index = stored.indexOf(id);
+        if (query.startsWith('SELECT')) {
+          return {
+            records:
+              index < 0 ? [] : [{ r_id: recordId, p_id: prescriptionId }],
+          };
+        }
+        if (query.startsWith('DELETE')) {
+          const removed = index < 0 ? [] : stored.splice(index, 1);
+          return { records: [], affected: removed.length };
+        }
+        return { records: [] };
+      });
+
+    it.each(['ADMIN', 'CLINIC_ADMIN'])(
+      'lets %s remove one item and keeps the others',
+      async (role) => {
+        const stored = [itemId, recordId];
+        mockDatabase(stored);
+        const res = await remove([role]).expect(200);
+        expect(res.body).toEqual({ code: 200, message: 'Success', data: null });
+        expect(stored).toEqual([recordId]);
+        expect(calls('DELETE')).toHaveLength(1);
+        const [query, params] = calls('DELETE')[0];
+        expect(query).toMatch(
+          /^DELETE FROM "prescription_items" WHERE "id" (= \$1|IN \(\$1\))$/,
+        );
+        expect(params).toEqual([itemId]);
+        expect(calls('COMMIT')).toHaveLength(1);
+      },
+    );
+
+    it('keeps the prescription after its last item is removed', async () => {
+      const stored = [itemId];
+      mockDatabase(stored);
+      await remove(['ADMIN']).expect(200);
+      expect(stored).toEqual([]);
+      expect(calls('DELETE FROM "prescriptions"')).toHaveLength(0);
+      expect(calls('UPDATE')).toHaveLength(0);
+    });
+
+    it('returns 404 when the same item is deleted again', async () => {
+      mockDatabase([itemId]);
+      await remove(['ADMIN']).expect(200);
+      await remove(['ADMIN']).expect(404);
+      expect(calls('DELETE')).toHaveLength(1);
+    });
+
+    it('returns 404 when the item is removed while waiting for the lock', async () => {
+      sql.mockImplementation(async (query) =>
+        query.startsWith('SELECT')
+          ? { records: [{ r_id: recordId, p_id: prescriptionId }] }
+          : { records: [], affected: 0 },
+      );
+      await remove(['ADMIN']).expect(404);
+      expect(calls('DELETE')).toHaveLength(1);
+      expect(calls('ROLLBACK')).toHaveLength(1);
+      expect(calls('COMMIT')).toHaveLength(0);
+    });
+
+    it('requires authentication and rejects CUSTOMER', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/prescription-items/${itemId}`)
+        .expect(401);
+      await remove(['CUSTOMER']).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['en', 'Prescription item not found.'],
+      ['vi', 'Không tìm thấy thuốc trong đơn.'],
+    ])(
+      'returns a localized 404 for an unknown item (%s)',
+      async (lang, text) => {
+        const res = await remove(['ADMIN'])
+          .set('Accept-Language', lang)
+          .expect(404);
+        expect(res.body.message).toBe(text);
+        expect(calls('DELETE')).toHaveLength(0);
+        expect(calls('ROLLBACK')).toHaveLength(1);
+      },
+    );
+
+    it('returns the same 404 for another clinic and removes nothing', async () => {
+      const res = await remove(['CLINIC_ADMIN', 'CUSTOMER']).expect(404);
+      expect(res.body.message).toBe('Prescription item not found.');
+      const [query, params] = calls('SELECT')[0];
+      expect(query).toMatch(CLINIC_SCOPE);
+      expect(query).not.toMatch(CUSTOMER_SCOPE);
+      expect(query).toMatch(/FOR UPDATE OF "?a"?$/);
+      expect(params).toEqual([viewer, itemId]);
+      expect(calls('DELETE')).toHaveLength(0);
+    });
+
+    it('rejects an invalid item ID', async () => {
+      await remove(['ADMIN'], 'invalid')
+        .expect(400)
+        .expect(/The prescription item ID is invalid\./);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('no longer documents 501', () => {
+      const { paths } = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().build(),
+      );
+      const { responses } = paths['/api/prescription-items/{id}'].delete!;
       expect(responses).not.toHaveProperty('501');
     });
   });

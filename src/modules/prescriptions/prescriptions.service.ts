@@ -65,7 +65,7 @@ function prescriptionItemView({
   };
 }
 
-// The remaining endpoints belong to SCRUM-284 and SCRUM-285.
+// The remaining endpoint belongs to SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -349,7 +349,34 @@ export class PrescriptionsService {
     });
   }
 
-  removeItem(_id: string, _user: RequestWithUser['user']): Promise<null> {
-    this.notImplemented();
+  // The prescription stays, even when its last item is removed.
+  async removeItem(id: string, user: PrescriptionViewer): Promise<null> {
+    return this.db.transaction(async (manager) => {
+      const record = await this.records(manager, user, true)
+        .innerJoin(
+          PrescriptionItemEntity,
+          'item',
+          'item.prescription_id = p.id',
+        )
+        .andWhere('item.id = :id', { id })
+        .getOne();
+
+      if (!record) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.item_not_found'),
+        );
+      }
+
+      const { affected } = await manager.delete(PrescriptionItemEntity, id);
+
+      // Another request may have removed the item while this one waited.
+      if (!affected) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.item_not_found'),
+        );
+      }
+
+      return null;
+    });
   }
 }
