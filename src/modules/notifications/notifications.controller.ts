@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -33,6 +34,9 @@ import { Roles } from '../../common/decorators/role.decorator.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import {
+  type DeleteAllNotificationsDto,
+  DeleteAllNotificationsResponseDto,
+  DeleteNotificationResponseDto,
   type MarkAllReadDto,
   MarkAllReadResponseDto,
   type NotificationDto,
@@ -227,5 +231,46 @@ export class NotificationsController {
     @Param('id', ParseNotificationIdPipe) id: string,
   ): Promise<NotificationDto> {
     return this.notifications.markRead(request.user.sub, id);
+  }
+
+  @Delete()
+  @Roles(RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'ADMIN xóa tất cả thông báo trong hệ thống',
+    description:
+      'Xóa vĩnh viễn thông báo của mọi người dùng, không chỉ của người gọi, và không khôi phục được. Gọi lại khi không còn thông báo nào trả về deleted_count = 0.',
+  })
+  @ApiOkResponse({ type: DeleteAllNotificationsResponseDto })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được xóa thông báo.',
+  })
+  removeAll(): Promise<DeleteAllNotificationsDto> {
+    return this.notifications.removeAll();
+  }
+
+  @Delete(':id')
+  @Roles(RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'ADMIN xóa một thông báo',
+    description:
+      'Xóa vĩnh viễn đúng một thông báo, kể cả khi người nhận là người khác, và không khôi phục được. ADMIN lấy id từ GET /notifications.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: DeleteNotificationResponseDto })
+  @ApiBadRequestResponse({ description: 'ID thông báo không hợp lệ.' })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được xóa thông báo.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Thông báo không tồn tại hoặc đã bị xóa.',
+  })
+  remove(@Param('id', ParseNotificationIdPipe) id: string): Promise<null> {
+    return this.notifications.remove(id);
   }
 }
