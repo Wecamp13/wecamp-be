@@ -399,6 +399,120 @@ describe('/api/notifications', () => {
     },
   );
 
+  describe('GET /:id', () => {
+    const getOne = (id: string, ...roles: string[]) =>
+      request(app.getHttpServer())
+        .get(`/api/notifications/${id}`)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN'])(
+      'shows a %s their own notification without a recipient',
+      async (role) => {
+        sql.mockResolvedValue({
+          records: [{ ...storedRow, notification_user_id: viewer }],
+        });
+        const res = await getOne(notificationId, role).expect(200);
+        // Still unread: opening the details does not mark it as read.
+        expect((res.body as { data: object }).data).toEqual(publicItem);
+        expect(sql).toHaveBeenCalledOnce();
+        const [query, params] = sql.mock.calls[0];
+        expect(query).toMatch(/^SELECT /);
+        expect(whereOf(query)).toBe(
+          '"notification"."id" = $1 AND "notification"."user_id" = $2',
+        );
+        expect(params).toEqual([notificationId, viewer]);
+      },
+    );
+
+    it.each([
+      ['an ADMIN', ['ADMIN']],
+      ['an ADMIN who is also a CUSTOMER', ['CUSTOMER', 'ADMIN']],
+    ])(
+      "shows %s another user's notification with its recipient",
+      async (_case, roles) => {
+        sql.mockResolvedValue({
+          records: [
+            {
+              ...storedRow,
+              recipient_id: otherUser,
+              recipient_full_name: 'Linh Tran',
+              recipient_email: 'linh@example.com',
+            },
+          ],
+        });
+        const res = await getOne(notificationId, ...roles).expect(200);
+        expect((res.body as { data: object }).data).toEqual({
+          ...publicItem,
+          recipient: {
+            id: otherUser,
+            full_name: 'Linh Tran',
+            email: 'linh@example.com',
+          },
+        });
+        expect(sql).toHaveBeenCalledOnce();
+        const [query, params] = sql.mock.calls[0];
+        expect(whereOf(query)).toBe('"notification"."id" = $1');
+        expect(params).toEqual([notificationId]);
+        // A soft-deleted recipient must not hide the notification.
+        expect(query).not.toContain('deleted_at');
+        expect(query).not.toContain('phone');
+      },
+    );
+
+    it.each([
+      ['CUSTOMER', 'en', 'Notification not found.'],
+      ['CUSTOMER', 'vi', 'Không tìm thấy thông báo.'],
+      ['ADMIN', 'en', 'Notification not found.'],
+    ])(
+      'answers 404 to a %s in %s when nothing in their scope matches',
+      async (role, language, message) => {
+        const res = await getOne(notificationId, role)
+          .set('Accept-Language', language)
+          .expect(404);
+        expect(res.body).toMatchObject({ message });
+      },
+    );
+
+    it.each([
+      ['no roles claim', { sub: viewer }],
+      ['no subject', { roles: ['CUSTOMER'] }],
+    ])(
+      'keeps the owner condition for a token with %s',
+      async (_case, claims) => {
+        await request(app.getHttpServer())
+          .get(`/api/notifications/${notificationId}`)
+          .auth(jwt.sign({ ...claims, jti: 'test' }), { type: 'bearer' })
+          .expect(404);
+        expect(whereOf(sql.mock.calls[0][0])).toBe(
+          '"notification"."id" = $1 AND "notification"."user_id" = $2',
+        );
+      },
+    );
+
+    it.each([
+      ['en', 'Invalid notification ID.'],
+      ['vi', 'ID thông báo không hợp lệ.'],
+    ])(
+      'rejects an invalid id in %s without querying',
+      async (language, message) => {
+        const res = await getOne('not-a-uuid', 'CUSTOMER')
+          .set('Accept-Language', language)
+          .expect(400);
+        expect(res.body).toMatchObject({ message });
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .get(`/api/notifications/${notificationId}`)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
   const patch = (path: string, ...roles: string[]) =>
     request(app.getHttpServer())
       .patch(`/api/notifications/${path}`)

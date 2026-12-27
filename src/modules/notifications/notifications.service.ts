@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { Repository } from 'typeorm';
+import type { Repository, SelectQueryBuilder } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import type {
@@ -38,7 +38,7 @@ export class NotificationsService {
     query: QueryNotificationDto,
   ): Promise<NotificationListDto> {
     const { page, limit, sort_by, sort_order } = query;
-    const isAdmin = viewer.roles?.includes(RoleEnum.ADMIN) ?? false;
+    const isAdmin = this.isAdmin(viewer);
     const qb = this.notifications.createQueryBuilder('notification');
     if (!isAdmin) {
       qb.andWhere('notification.user_id = :viewerId', { viewerId: viewer.sub });
@@ -57,12 +57,7 @@ export class NotificationsService {
 
     // Counted before the join, which no filter uses.
     const countQuery = qb.clone();
-    if (isAdmin) {
-      // withDeleted keeps the recipient of a notification whose account was soft-deleted.
-      qb.withDeleted()
-        .innerJoin('notification.user', 'recipient')
-        .addSelect(['recipient.id', 'recipient.full_name', 'recipient.email']);
-    }
+    if (isAdmin) this.selectRecipient(qb);
     const [rows, total] = await Promise.all([
       qb
         .orderBy(`notification.${sort_by}`, sort_order)
@@ -81,6 +76,26 @@ export class NotificationsService {
   }
 
   /**
+   * Same scope as findAll. Another user's notification is reported as missing,
+   * so its existence is not revealed. Reading it does not mark it as read.
+   */
+  async findOne(
+    viewer: NotificationViewer,
+    id: string,
+  ): Promise<NotificationDto> {
+    const isAdmin = this.isAdmin(viewer);
+    const qb = this.notifications
+      .createQueryBuilder('notification')
+      .where('notification.id = :id', { id });
+    if (isAdmin) {
+      this.selectRecipient(qb);
+    } else {
+      qb.andWhere('notification.user_id = :viewerId', { viewerId: viewer.sub });
+    }
+    return this.toDto(this.assertFound(await qb.getOne()), isAdmin);
+  }
+
+  /**
    * Only the recipient may mark a notification as read. ADMIN gets no exception,
    * unlike in findAll, so an admin never clears another user's unread badge.
    */
@@ -91,12 +106,7 @@ export class NotificationsService {
       .where('notification.id = :id', { id })
       .andWhere('notification.user_id = :userId', { userId })
       .getOne();
-    if (!row) {
-      throw new NotFoundException(
-        this.i18n.t('errors.notifications.not_found'),
-      );
-    }
-    return this.toDto(row, false);
+    return this.toDto(this.assertFound(row), false);
   }
 
   async markAllRead(userId: string): Promise<MarkAllReadDto> {
@@ -130,6 +140,26 @@ export class NotificationsService {
       userIds.map((user_id) => ({ ...content, user_id })),
     );
     return userIds.length;
+  }
+
+  private isAdmin(viewer: NotificationViewer): boolean {
+    return viewer.roles?.includes(RoleEnum.ADMIN) ?? false;
+  }
+
+  private selectRecipient(qb: SelectQueryBuilder<NotificationEntity>): void {
+    // withDeleted keeps the recipient of a notification whose account was soft-deleted.
+    qb.withDeleted()
+      .innerJoin('notification.user', 'recipient')
+      .addSelect(['recipient.id', 'recipient.full_name', 'recipient.email']);
+  }
+
+  private assertFound(row: NotificationEntity | null): NotificationEntity {
+    if (!row) {
+      throw new NotFoundException(
+        this.i18n.t('errors.notifications.not_found'),
+      );
+    }
+    return row;
   }
 
   private async findNotifiedUserIds(
