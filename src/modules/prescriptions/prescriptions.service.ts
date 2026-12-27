@@ -65,7 +65,7 @@ function prescriptionItemView({
   };
 }
 
-// The remaining endpoints belong to SCRUM-282 through SCRUM-285.
+// The remaining endpoints belong to SCRUM-284 and SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -306,12 +306,47 @@ export class PrescriptionsService {
     });
   }
 
-  updateItem(
-    _id: string,
-    _dto: UpdatePrescriptionItemDto,
-    _user: RequestWithUser['user'],
+  async updateItem(
+    id: string,
+    dto: UpdatePrescriptionItemDto,
+    user: PrescriptionViewer,
   ): Promise<PrescriptionItemDto> {
-    this.notImplemented();
+    return this.db.transaction(async (manager) => {
+      const record = await this.records(manager, user, true)
+        .innerJoin(
+          PrescriptionItemEntity,
+          'item',
+          'item.prescription_id = p.id',
+        )
+        .andWhere('item.id = :id', { id })
+        .getOne();
+
+      if (!record) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.item_not_found'),
+        );
+      }
+
+      // TypeORM skips undefined values, so omitted fields are left unchanged.
+      await manager.update(PrescriptionItemEntity, id, {
+        medication_name: dto.medication_name,
+        dosage: dto.dosage,
+        frequency: dto.frequency,
+        duration_days: dto.duration_days,
+        instructions: dto.instructions,
+      });
+
+      // Read again: the first query may predate a change it waited for.
+      const item = await manager.findOneBy(PrescriptionItemEntity, { id });
+
+      if (!item) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.item_not_found'),
+        );
+      }
+
+      return prescriptionItemView(item);
+    });
   }
 
   removeItem(_id: string, _user: RequestWithUser['user']): Promise<null> {

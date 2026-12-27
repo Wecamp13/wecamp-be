@@ -171,7 +171,7 @@ export class PrescriptionItemsController {
   @ApiOperation({
     summary: 'Update medication information',
     description:
-      'Not implemented yet. After authentication, role checks and validation, this scaffold returns 501. Send at least one editable field. Omitted fields keep their values. prescription_id cannot be changed.',
+      'Send at least one editable field. Omitted fields keep their values, and null clears instructions. CLINIC_ADMIN can only update assigned clinics. prescription_id cannot be changed.',
   })
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiBody({ type: UpdatePrescriptionItemDto })
@@ -186,10 +186,8 @@ export class PrescriptionItemsController {
   @ApiForbiddenResponse({
     description: 'Only ADMIN or CLINIC_ADMIN can update a prescription item.',
   })
-  @ApiNotFoundResponse({ description: 'The prescription item was not found.' })
-  @ApiResponse({
-    status: 501,
-    description: 'This prescriptions endpoint is not implemented yet.',
+  @ApiNotFoundResponse({
+    description: 'The prescription item was not found or you cannot access it.',
   })
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   updateItem(
