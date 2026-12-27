@@ -998,6 +998,29 @@ describe('/api/notifications', () => {
         expect(sql.mock.calls[0][0]).toBe('DELETE FROM "notifications"');
       },
     );
+
+    it.each([
+      ['user_id', otherUser],
+      ['is_read', 'true'],
+      ['id', notificationId],
+    ])(
+      'refuses the %s parameter in en and vi instead of deleting everything',
+      async (name, value) => {
+        for (const [language, message] of [
+          ['en', `Query parameter ${name} is not allowed.`],
+          ['vi', `Không được dùng tham số truy vấn ${name}.`],
+        ]) {
+          const res = await del('', 'ADMIN')
+            .query({ [name]: value })
+            .set('Accept-Language', language)
+            .expect(400);
+          expect((res.body as { message: string[] }).message).toEqual([
+            message,
+          ]);
+        }
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe.each([
