@@ -15,8 +15,7 @@ const requiredRole = {
   all: RoleEnum.ADMIN,
 };
 
-export function applyVaccinationScope(
-  qb: SelectQueryBuilder<VaccinationRecordEntity>,
+export function resolveVaccinationRole(
   viewer: VaccinationViewer,
   scope: QueryVaccinationDto['scope'],
   i18n: I18nService,
@@ -28,7 +27,20 @@ export function applyVaccinationScope(
     throw new BadRequestException(
       i18n.t('validation.vaccinations.scope_required'),
     );
-  const role = scope ? requiredRole[scope] : viewer.roles[0];
+  const role = scope
+    ? requiredRole[scope]
+    : Object.values(requiredRole).find((candidate) => roles.has(candidate));
+  if (!role) throw new ForbiddenException(i18n.t('errors.auth.forbidden'));
+  return role;
+}
+
+export function applyVaccinationScope(
+  qb: SelectQueryBuilder<VaccinationRecordEntity>,
+  viewer: VaccinationViewer,
+  scope: QueryVaccinationDto['scope'],
+  i18n: I18nService,
+): RoleEnum {
+  const role = resolveVaccinationRole(viewer, scope, i18n);
   // Keep history of archived pets for administrators, never deleted vaccinations.
   qb.andWhere('v.deleted_at IS NULL');
   switch (role) {

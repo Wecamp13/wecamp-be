@@ -1,11 +1,22 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  QueryFailedError,
+  type Repository,
+  type SelectQueryBuilder,
+} from 'typeorm';
+import { todayInAppTimezone } from '../../common/utils/date.util.js';
+import { MedicalRecordEntity } from '../medical-records/entities/medical-record.entity.js';
+import type { CreateVaccinationDto } from './dto/create-vaccination.dto.js';
+import type { VaccinationWriteDto } from './dto/vaccination-write-response.dto.js';
+import { VaccinationSource } from './enums/vaccination-source.enum.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
 import { AppointmentStatusEnum } from '../appointments/enums/appointment-status.enum.js';
@@ -25,6 +36,7 @@ import type {
 import { VaccinationRecordEntity } from './entities/vaccination-record.entity.js';
 import {
   applyVaccinationScope,
+  resolveVaccinationRole,
   vaccinationPermissions,
   type VaccinationViewer,
 } from './vaccination-scope.js';
@@ -38,6 +50,157 @@ export class VaccinationsService {
     private readonly pets: Repository<PetEntity>,
     private readonly i18n: I18nService,
   ) {}
+
+  async create(
+    viewer: VaccinationViewer,
+    petId: string,
+    scope: QueryVaccinationDto['scope'],
+    dto: Readonly<CreateVaccinationDto>,
+  ): Promise<VaccinationWriteDto> {
+    const role = resolveVaccinationRole(viewer, scope, this.i18n);
+    const { medical_record_id: recordId, administered_at, next_due_at } = dto;
+    if (role === RoleEnum.CUSTOMER && recordId)
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.record_forbidden'),
+      );
+    if (role === RoleEnum.CLINIC_ADMIN && !recordId)
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.record_required'),
+      );
+    if (recordId && dto.administering_clinic_name !== undefined)
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.clinic_derived'),
+      );
+
+    const context = await this.creationContext(
+      role,
+      viewer.sub,
+      petId,
+      recordId,
+    );
+    if (
+      administered_at > todayInAppTimezone() ||
+      (context.date_of_birth && administered_at < context.date_of_birth)
+    )
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.invalid_date'),
+      );
+    if (next_due_at && next_due_at <= administered_at)
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.invalid_due_date'),
+      );
+
+    const source = {
+      [RoleEnum.CUSTOMER]: VaccinationSource.SELF_REPORTED,
+      [RoleEnum.CLINIC_ADMIN]: VaccinationSource.CLINIC_RECORDED,
+      [RoleEnum.ADMIN]: VaccinationSource.ADMIN_RECORDED,
+    }[role];
+    const fields = {
+      pet_id: context.pet_id,
+      medical_record_id: recordId ?? null,
+      recorded_by_clinic_id:
+        role === RoleEnum.CLINIC_ADMIN ? context.clinic_id : null,
+      administering_clinic_name:
+        context.clinic_name || dto.administering_clinic_name || null,
+      vaccine_name: dto.vaccine_name,
+      administered_at,
+      next_due_at: next_due_at ?? null,
+      batch_number: dto.batch_number || null,
+      notes: dto.notes || null,
+      source,
+    };
+    try {
+      const result = await this.records.insert({
+        ...fields,
+        created_by_user_id: viewer.sub,
+      });
+      const { id, created_at, updated_at } = result.generatedMaps[0];
+      return { ...fields, id, created_at, updated_at };
+    } catch (error) {
+      if (error instanceof QueryFailedError) {
+        const driver = error.driverError as {
+          code?: string;
+          constraint?: string;
+        };
+        if (
+          driver.code === '23505' &&
+          driver.constraint === 'uq_vaccination_active_pet_vaccine_date'
+        )
+          throw new ConflictException(
+            this.i18n.t('errors.vaccinations.duplicate'),
+          );
+      }
+      throw error;
+    }
+  }
+
+  private async creationContext(
+    role: RoleEnum,
+    userId: string,
+    petId: string,
+    recordId?: string,
+  ) {
+    if (!recordId) {
+      const pet = await this.pets.findOne({
+        select: { id: true, date_of_birth: true },
+        where:
+          role === RoleEnum.CUSTOMER
+            ? { id: petId, owner_user_id: userId }
+            : { id: petId },
+      });
+      if (!pet)
+        throw new NotFoundException(this.i18n.t('errors.pets.not_found'));
+      return {
+        pet_id: pet.id,
+        date_of_birth: pet.date_of_birth,
+        clinic_id: null,
+        clinic_name: null,
+      };
+    }
+
+    // The appointment determines both the pet and the clinic, never the request body.
+    const record = this.records.manager
+      .createQueryBuilder(MedicalRecordEntity, 'r')
+      .innerJoin('r.appointment', 'a')
+      .innerJoin('a.pet', 'pet')
+      .innerJoin('a.clinic', 'clinic')
+      .where('r.id = :recordId', { recordId });
+    if (role === RoleEnum.CLINIC_ADMIN)
+      record.innerJoin(
+        ClinicAdminEntity,
+        'ca',
+        'ca.clinic_id = a.clinic_id AND ca.user_id = :userId',
+        { userId },
+      );
+    const context = await record
+      .select([
+        'pet.id AS pet_id',
+        'pet.date_of_birth::text AS date_of_birth',
+        'clinic.id AS clinic_id',
+        'clinic.name AS clinic_name',
+        'clinic.is_active AS is_active',
+      ])
+      .getRawOne<{
+        pet_id: string;
+        date_of_birth: string | null;
+        clinic_id: string;
+        clinic_name: string;
+        is_active: boolean;
+      }>();
+    if (!context)
+      throw new NotFoundException(
+        this.i18n.t('errors.medical_records.not_found'),
+      );
+    if (context.pet_id !== petId.toLowerCase())
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.pet_mismatch'),
+      );
+    if (role === RoleEnum.CLINIC_ADMIN && !context.is_active)
+      throw new ForbiddenException(
+        this.i18n.t('errors.vaccinations.clinic_inactive'),
+      );
+    return context;
+  }
 
   private scopedRecords(
     viewer: VaccinationViewer,

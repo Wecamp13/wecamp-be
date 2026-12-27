@@ -1,5 +1,11 @@
 {
   "vaccinations": {
+    "unexpected_field": "Thông tin mũi tiêm có trường không được phép nhập.",
+    "vaccine_name": "Vui lòng nhập tên vaccine tối đa 255 ký tự.",
+    "medical_record_id": "Mã bệnh án không hợp lệ.",
+    "clinic_name": "Tên phòng khám phải là chuỗi tối đa 255 ký tự.",
+    "batch_number": "Số lô phải là chuỗi tối đa 100 ký tự.",
+    "notes": "Ghi chú phải là chuỗi tối đa 2.000 ký tự.",
     "page": "Trang phải là số nguyên dương.",
     "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
     "sort_by": "Trường sắp xếp không hợp lệ.",

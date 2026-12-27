@@ -8,7 +8,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { DataSource, getMetadataArgsStorage, QueryFailedError } from 'typeorm';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
@@ -28,7 +28,7 @@ class TestDataSource extends DataSource {
   }
 }
 
-describe('Vaccination reads', () => {
+describe('Vaccinations API', () => {
   const secret = 'vaccination-test-only';
   const jwt = new JwtService({ secret });
   const viewer = '11111111-1111-4111-8111-111111111111';
@@ -95,6 +95,201 @@ describe('Vaccination reads', () => {
   beforeEach(() => {
     sql.mockReset().mockResolvedValue({ records: [] });
   });
+  describe('POST /api/pets/:petId/vaccinations', () => {
+    const url = '/api/pets/' + id + '/vaccinations';
+    const create = (...roles: string[]) =>
+      request(app.getHttpServer())
+        .post(url)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+    const body = { vaccine_name: 'Rabies', administered_at: '2025-10-15' };
+    const linked = {
+      ...body,
+      medical_record_id: '33333333-3333-4333-8333-333333333333',
+    };
+    const clinic = {
+      pet_id: id,
+      clinic_id: '44444444-4444-4444-8444-444444444444',
+      clinic_name: 'Sunrise',
+      is_active: true,
+      date_of_birth: null,
+    };
+    const pet = {
+      records: [{ PetEntity_id: id, PetEntity_date_of_birth: '2020-01-01' }],
+    };
+    const generated = {
+      id: '55555555-5555-4555-8555-555555555555',
+      created_at: new Date(),
+      updated_at: new Date(),
+    };
+    const insert = { records: [generated], raw: [generated] };
+
+    it('checks authentication, scope and path before lookup', async () => {
+      await request(app.getHttpServer()).post(url).send(body).expect(401);
+      await request(app.getHttpServer())
+        .post('/api/pets/bad/vaccinations')
+        .auth(jwt.sign({ sub: viewer, roles: ['ADMIN'], jti: 'test' }), {
+          type: 'bearer',
+        })
+        .send(body)
+        .expect(400);
+      await create('OTHER').send(body).expect(403);
+      await create('ADMIN', 'CUSTOMER').send(body).expect(400);
+      await create('CUSTOMER').query({ scope: 'all' }).send(body).expect(403);
+      await create('ADMIN').query({ page: 1 }).send(body).expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { vaccine_name: '   ' },
+      { vaccine_name: 'x'.repeat(256) },
+      { administered_at: '2025-02-29' },
+      { next_due_at: '2025-11-15T00:00:00Z' },
+      { medical_record_id: 'bad' },
+      { notes: 'x'.repeat(2001) },
+      { batch_number: 'x'.repeat(101) },
+      { administering_clinic_name: 'x'.repeat(256) },
+      { source: 'ADMIN_RECORDED' },
+      { pet_id: id },
+      { created_by_user_id: viewer },
+      { recorded_by_clinic_id: id },
+      { created_at: '2020-01-01' },
+    ])('rejects invalid or unexpected fields (case %#)', async (invalid) => {
+      await create('ADMIN')
+        .send({ ...body, ...invalid })
+        .expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires the vaccine and date, and enforces who can specify the clinic or medical record', async () => {
+      await create('ADMIN').send({}).expect(400);
+      await create('CUSTOMER').send(linked).expect(400);
+      await create('CLINIC_ADMIN')
+        .send(body)
+        .set('Accept-Language', 'vi')
+        .expect(400)
+        .expect(/chọn bệnh án/);
+      for (const role of ['ADMIN', 'CLINIC_ADMIN'])
+        await create(role)
+          .send({ ...linked, administering_clinic_name: 'Override' })
+          .expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('uses the selected customer scope, trims input and returns only the write fields', async () => {
+      sql.mockResolvedValueOnce(pet).mockResolvedValueOnce(insert);
+      const response = await create('ADMIN', 'CUSTOMER')
+        .query({ scope: 'mine' })
+        .send({
+          ...body,
+          vaccine_name: ' Rabies ',
+          notes: '  ',
+          administering_clinic_name: ' Happy Pet ',
+          next_due_at: '2025-12-01',
+        })
+        .expect(201);
+      expect(response.body).toEqual({
+        code: 201,
+        message: 'Success',
+        data: {
+          ...body,
+          id: generated.id,
+          pet_id: id,
+          medical_record_id: null,
+          recorded_by_clinic_id: null,
+          administering_clinic_name: 'Happy Pet',
+          source: 'SELF_REPORTED',
+          next_due_at: '2025-12-01',
+          notes: null,
+          batch_number: null,
+          created_at: generated.created_at.toISOString(),
+          updated_at: generated.updated_at.toISOString(),
+        },
+      });
+      expect(sql.mock.calls[0][0]).toContain('owner_user_id');
+      expect(sql.mock.calls[1][1]).toContain(viewer);
+      expect(sql).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['CLINIC_ADMIN', 'ADMIN'])(
+      'derives the clinic name from the medical record for %s',
+      async (role) => {
+        sql
+          .mockResolvedValueOnce({ records: [clinic] })
+          .mockResolvedValueOnce(insert);
+        const response = await create(role).send(linked).expect(201);
+        expect(response.body.data).toMatchObject({
+          ...linked,
+          pet_id: id,
+          administering_clinic_name: clinic.clinic_name,
+          source: role === 'ADMIN' ? 'ADMIN_RECORDED' : 'CLINIC_RECORDED',
+          recorded_by_clinic_id: role === 'ADMIN' ? null : clinic.clinic_id,
+        });
+        const [query, params] = sql.mock.calls[0];
+        expect(query).toContain('"pet"."deleted_at" IS NULL');
+        if (role === 'CLINIC_ADMIN') {
+          expect(query).toContain('clinic_admins');
+          expect(params).toContain(viewer);
+        }
+      },
+    );
+
+    it('allows an admin to record an external vaccination', async () => {
+      sql.mockResolvedValueOnce(pet).mockResolvedValueOnce(insert);
+      const res = await create('ADMIN')
+        .send({ ...body, administering_clinic_name: 'Happy Pet' })
+        .expect(201);
+      expect(res.body.data).toMatchObject({
+        source: 'ADMIN_RECORDED',
+        medical_record_id: null,
+        recorded_by_clinic_id: null,
+        administering_clinic_name: 'Happy Pet',
+      });
+    });
+
+    it('rejects missing or inaccessible pets and records, mismatched pets and inactive clinics', async () => {
+      await create('CUSTOMER').send(body).expect(404);
+      await create('CLINIC_ADMIN').send(linked).expect(404);
+      sql.mockResolvedValueOnce({ records: [{ ...clinic, pet_id: viewer }] });
+      await create('ADMIN').send(linked).expect(400);
+      sql.mockResolvedValueOnce({ records: [{ ...clinic, is_active: false }] });
+      await create('CLINIC_ADMIN').send(linked).expect(403);
+      expect(sql).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      { administered_at: '2019-01-01' },
+      { administered_at: '2999-01-01' },
+      { next_due_at: body.administered_at },
+      { next_due_at: '2025-01-01' },
+    ])('rejects inconsistent dates %#', async (invalid) => {
+      sql.mockResolvedValueOnce(pet);
+      await create('CUSTOMER')
+        .send({ ...body, ...invalid })
+        .expect(400);
+      expect(sql).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['vi', /đã có bản ghi/],
+      ['en', /already has a record/],
+    ] as const)('localizes duplicate conflicts (%s)', async (lang, message) => {
+      const driver = Object.assign(new Error('duplicate'), {
+        code: '23505',
+        constraint: 'uq_vaccination_active_pet_vaccine_date',
+      });
+      sql
+        .mockResolvedValueOnce(pet)
+        .mockRejectedValueOnce(new QueryFailedError('INSERT', [], driver));
+      await create('ADMIN')
+        .set('Accept-Language', lang)
+        .send(body)
+        .expect(409)
+        .expect(message);
+    });
+  });
+
   const get = (...roles: string[]) =>
     request(app.getHttpServer())
       .get('/api/vaccinations')
