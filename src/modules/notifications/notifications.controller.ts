@@ -1,8 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
   Patch,
+  Post,
   Query,
   Req,
   UseFilters,
@@ -11,6 +13,9 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -18,11 +23,14 @@ import {
   ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import {
   I18nValidationExceptionFilter,
   i18nValidationErrorFactory,
 } from 'nestjs-i18n';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { RequestWithUser } from '../../common/types/request-with-user.type.js';
 import {
   type MarkAllReadDto,
@@ -31,28 +39,44 @@ import {
   type NotificationListDto,
   NotificationListResponseDto,
   NotificationResponseDto,
+  SendNotificationResponseDto,
+  type SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import { QueryNotificationDto } from './dto/query-notification.dto.js';
+import { SendNotificationDto } from './dto/send-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
 import { ParseNotificationIdPipe } from './parse-notification-id.pipe.js';
 
-const listQueryPipe = new ValidationPipe({
-  expectedType: QueryNotificationDto,
-  transform: true,
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  // One message per parameter: page=abc would otherwise fail IsInt, Min and Max at once.
-  stopAtFirstError: true,
-  exceptionFactory: (errors) => {
-    for (const error of errors) {
-      if (error.constraints?.whitelistValidation) {
-        error.constraints.whitelistValidation =
-          'validation.notifications.unexpected_query';
+// Validates one DTO with localized messages; a field or query parameter the
+// DTO does not declare is refused with the given message key.
+function localizedPipe(expectedType: new () => object, unexpectedKey: string) {
+  return new ValidationPipe({
+    expectedType,
+    transform: true,
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    // One message per field: page=abc would otherwise fail IsInt, Min and Max at once.
+    stopAtFirstError: true,
+    exceptionFactory: (errors) => {
+      for (const error of errors) {
+        if (error.constraints?.whitelistValidation) {
+          error.constraints.whitelistValidation = unexpectedKey;
+        }
       }
-    }
-    return i18nValidationErrorFactory(errors);
-  },
-});
+      return i18nValidationErrorFactory(errors);
+    },
+  });
+}
+
+const listQueryPipe = localizedPipe(
+  QueryNotificationDto,
+  'validation.notifications.unexpected_query',
+);
+
+const sendBodyPipe = localizedPipe(
+  SendNotificationDto,
+  'validation.notifications.unexpected_field',
+);
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -79,6 +103,36 @@ export class NotificationsController {
     @Query(listQueryPipe) query: Readonly<QueryNotificationDto>,
   ): Promise<NotificationListDto> {
     return this.notifications.findAll(request.user, query);
+  }
+
+  @Post()
+  @Roles(RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'ADMIN gửi thông báo cho người dùng được chọn',
+    description:
+      'Tạo một thông báo SYSTEM_ANNOUNCEMENT chưa đọc cho mỗi người nhận. Chỉ cần một người nhận không tồn tại hoặc ngừng hoạt động thì không thông báo nào được tạo.',
+  })
+  @ApiBody({ type: SendNotificationDto })
+  @ApiCreatedResponse({ type: SendNotificationResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu không hợp lệ hoặc có trường thừa.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được gửi thông báo.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'INVALID_RECIPIENT: có người nhận không tồn tại hoặc ngừng hoạt động.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  send(
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(sendBodyPipe) dto: Readonly<SendNotificationDto>,
+  ): Promise<SendNotificationResultDto> {
+    return this.notifications.send(dto);
   }
 
   // No @Roles: every signed-in account may open its own notifications.

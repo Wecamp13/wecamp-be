@@ -89,6 +89,10 @@
     "sort_order": "Thứ tự sắp xếp phải là một trong các giá trị {values}."
   },
   "notifications": {
+    "unexpected_field": "Trường {property} không được phép gửi.",
+    "title": "Vui lòng nhập tiêu đề.",
+    "message": "Vui lòng nhập nội dung.",
+    "recipient_ids": "Vui lòng chọn ít nhất một người nhận hợp lệ.",
     "unexpected_query": "Không được dùng tham số truy vấn {property}.",
     "page": "Số trang phải là số nguyên từ 1 trở lên.",
     "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",

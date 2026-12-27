@@ -1,17 +1,24 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import type { Repository, SelectQueryBuilder } from 'typeorm';
+import { In, type Repository, type SelectQueryBuilder } from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { UserEntity } from '../users/entities/user.entity.js';
 import type {
   MarkAllReadDto,
   NotificationDto,
   NotificationListDto,
+  SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import type { QueryNotificationDto } from './dto/query-notification.dto.js';
+import type { SendNotificationDto } from './dto/send-notification.dto.js';
 import { NotificationEntity } from './entities/notification.entity.js';
-import type { NotificationTypeEnum } from './enums/notification-type.enum.js';
+import { NotificationTypeEnum } from './enums/notification-type.enum.js';
 
 export type NotificationViewer = Pick<AuthenticatedUser, 'sub' | 'roles'>;
 
@@ -111,6 +118,34 @@ export class NotificationsService {
 
   async markAllRead(userId: string): Promise<MarkAllReadDto> {
     return { updated_count: await this.markUnreadAsRead(userId) };
+  }
+
+  /**
+   * Sends one SYSTEM_ANNOUNCEMENT to each selected user. If any of them does not
+   * exist, is deleted or is inactive, nobody is notified. The records go in as a
+   * single INSERT, so they are created all together or not at all.
+   */
+  async send(dto: SendNotificationDto): Promise<SendNotificationResultDto> {
+    const recipientIds = [...new Set(dto.recipient_ids)];
+    // Soft-deleted accounts are left out of the count by TypeORM.
+    const active = await this.notifications.manager.countBy(UserEntity, {
+      id: In(recipientIds),
+      is_active: true,
+    });
+    if (active !== recipientIds.length) {
+      throw new UnprocessableEntityException({
+        message: this.i18n.t('errors.notifications.invalid_recipient'),
+        error: 'INVALID_RECIPIENT',
+      });
+    }
+    return {
+      created_count: await this.createForRecipients(recipientIds, {
+        type: NotificationTypeEnum.SYSTEM_ANNOUNCEMENT,
+        title: dto.title,
+        message: dto.message,
+        data: null,
+      }),
+    };
   }
 
   /**

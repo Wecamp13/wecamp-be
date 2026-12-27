@@ -90,6 +90,22 @@ export class NotificationResponseDto extends OmitType(ApiResponseDto, [
   data!: NotificationDto;
 }
 
+export class SendNotificationResultDto {
+  @ApiProperty({
+    type: 'integer',
+    example: 2,
+    description: 'Số thông báo đã tạo, mỗi người nhận một thông báo.',
+  })
+  created_count!: number;
+}
+
+export class SendNotificationResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: SendNotificationResultDto })
+  data!: SendNotificationResultDto;
+}
+
 export class MarkAllReadDto {
   @ApiProperty({
     type: 'integer',

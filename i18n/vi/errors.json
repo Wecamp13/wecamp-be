@@ -159,6 +159,7 @@
   },
   "notifications": {
     "invalid_id": "ID thông báo không hợp lệ.",
+    "invalid_recipient": "Có người nhận không tồn tại hoặc đã ngừng hoạt động. Chưa gửi thông báo nào.",
     "not_found": "Không tìm thấy thông báo."
   },
   "prescriptions": {

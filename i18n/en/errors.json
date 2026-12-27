@@ -159,6 +159,7 @@
   },
   "notifications": {
     "invalid_id": "Invalid notification ID.",
+    "invalid_recipient": "One or more recipients do not exist or are inactive. No notification was sent.",
     "not_found": "Notification not found."
   },
   "prescriptions": {
