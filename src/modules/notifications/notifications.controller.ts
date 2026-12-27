@@ -81,6 +81,30 @@ export class NotificationsController {
     return this.notifications.findAll(request.user, query);
   }
 
+  // No @Roles: every signed-in account may open its own notifications.
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Xem chi tiết một thông báo',
+    description:
+      'ADMIN xem được mọi thông báo kèm người nhận; CLINIC_ADMIN và CUSTOMER chỉ xem thông báo của mình. Xem chi tiết không đổi is_read; dùng PATCH /notifications/{id}/read để đánh dấu đã đọc.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiOkResponse({ type: NotificationResponseDto })
+  @ApiBadRequestResponse({ description: 'ID thông báo không hợp lệ.' })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Thông báo không tồn tại, hoặc không phải của bạn khi bạn không phải ADMIN.',
+  })
+  findOne(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseNotificationIdPipe) id: string,
+  ): Promise<NotificationDto> {
+    return this.notifications.findOne(request.user, id);
+  }
+
   @Patch('read-all')
   @ApiOperation({
     summary: 'Đánh dấu đã đọc tất cả thông báo của mình',
