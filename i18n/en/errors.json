@@ -182,6 +182,6 @@
     "empty_update": "Provide at least one field to update.",
     "not_found": "Prescription not found.",
     "item_not_found": "Prescription item not found.",
-    "not_implemented": "This prescriptions endpoint is not implemented yet."
+    "has_items": "Remove all medications from this prescription before deleting it."
   }
 }
