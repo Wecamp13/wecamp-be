@@ -204,12 +204,39 @@ export class PrescriptionsService {
     }
   }
 
-  update(
-    _id: string,
-    _dto: UpdatePrescriptionDto,
-    _user: RequestWithUser['user'],
+  async update(
+    id: string,
+    dto: UpdatePrescriptionDto,
+    user: PrescriptionViewer,
   ): Promise<PrescriptionDto> {
-    this.notImplemented();
+    return this.db.transaction(async (manager) => {
+      const record = await this.records(manager, user, true)
+        .andWhere('p.id = :id', { id })
+        .getOne();
+
+      if (!record) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.not_found'),
+        );
+      }
+
+      // TypeORM skips undefined values, so omitted fields are left unchanged.
+      await manager.update(PrescriptionEntity, id, {
+        instructions: dto.instructions,
+        issued_at: dto.issued_at,
+      });
+
+      // Read again: the first query may predate a change it waited for.
+      const prescription = await manager.findOneBy(PrescriptionEntity, { id });
+
+      if (!prescription) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.not_found'),
+        );
+      }
+
+      return prescriptionView(prescription);
+    });
   }
 
   remove(_id: string, _user: RequestWithUser['user']): Promise<null> {
