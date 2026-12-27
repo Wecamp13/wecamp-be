@@ -1,4 +1,12 @@
-import { Body, Controller, Param, Post, Req, UseFilters } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseFilters,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -21,6 +29,7 @@ import {
   SendNotificationResponseDto,
   type SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
+import { NoQueryDto } from './dto/query-notification.dto.js';
 import { SendClinicNotificationDto } from './dto/send-notification.dto.js';
 import { localizedPipe } from './localized-validation.pipe.js';
 import { NotificationsService } from './notifications.service.js';
@@ -28,6 +37,13 @@ import { NotificationsService } from './notifications.service.js';
 const sendBodyPipe = localizedPipe(
   SendClinicNotificationDto,
   'validation.notifications.unexpected_field',
+);
+
+// recipient_ids sent as a query parameter must be refused: ignoring it would
+// notify every customer.
+const noQueryPipe = localizedPipe(
+  NoQueryDto,
+  'validation.notifications.unexpected_query',
 );
 
 // Lives here rather than in ClinicsModule, so that no module has to import another.
@@ -52,7 +68,7 @@ export class ClinicNotificationsController {
   @ApiCreatedResponse({ type: SendNotificationResponseDto })
   @ApiBadRequestResponse({
     description:
-      'ID phòng khám hoặc dữ liệu không hợp lệ, recipient_ids rỗng, hoặc có trường thừa.',
+      'ID phòng khám hoặc dữ liệu không hợp lệ, recipient_ids rỗng, có trường thừa, hoặc có tham số truy vấn.',
   })
   @ApiUnauthorizedResponse({
     description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
@@ -75,6 +91,8 @@ export class ClinicNotificationsController {
     @Param('clinicId', ParseClinicIdPipe) clinicId: string,
     // Readonly emits Object metadata so only the localized pipe validates this DTO.
     @Body(sendBodyPipe) dto: Readonly<SendClinicNotificationDto>,
+    // Never read; it is declared so that the pipe refuses every query parameter.
+    @Query(noQueryPipe) _query: Readonly<NoQueryDto>,
   ): Promise<SendNotificationResultDto> {
     return this.notifications.sendToClinicCustomers(
       request.user.sub,

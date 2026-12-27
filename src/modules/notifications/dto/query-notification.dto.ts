@@ -87,5 +87,6 @@ export class QueryNotificationDto extends BaseListDto {
   user_id?: string;
 }
 
-// Declares no parameter: deleting all notifications takes no filter.
-export class DeleteAllNotificationsQueryDto {}
+// Declares no parameter: for an endpoint that must refuse every one of them,
+// because ignoring a filter would reach more people than the caller meant.
+export class NoQueryDto {}

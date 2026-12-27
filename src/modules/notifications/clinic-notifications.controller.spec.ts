@@ -349,6 +349,27 @@ describe('POST /api/clinics/:clinicId/notifications', () => {
   );
 
   it.each([
+    ['recipient_ids', customer],
+    ['recipient_ids[]', customer],
+    ['status', 'PENDING'],
+  ])(
+    'refuses the %s query parameter in en and vi instead of notifying every customer',
+    async (name, value) => {
+      for (const [language, message] of [
+        ['en', `Query parameter ${name} is not allowed.`],
+        ['vi', `Không được dùng tham số truy vấn ${name}.`],
+      ]) {
+        const res = await post(body, 'CLINIC_ADMIN')
+          .query({ [name]: value })
+          .set('Accept-Language', language)
+          .expect(400);
+        expect((res.body as { message: string[] }).message).toEqual([message]);
+      }
+      expect(sql).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     ['en', 'The clinic ID is invalid.'],
     ['vi', 'ID phòng khám không hợp lệ.'],
   ])(

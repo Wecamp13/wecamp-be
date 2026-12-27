@@ -43,7 +43,7 @@ import {
   type SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import {
-  DeleteAllNotificationsQueryDto,
+  NoQueryDto,
   QueryNotificationDto,
 } from './dto/query-notification.dto.js';
 import {
@@ -62,7 +62,7 @@ const listQueryPipe = localizedPipe(
 // A filter such as user_id must be refused: ignoring it would delete the
 // notifications of every user.
 const deleteAllQueryPipe = localizedPipe(
-  DeleteAllNotificationsQueryDto,
+  NoQueryDto,
   'validation.notifications.unexpected_query',
 );
 
@@ -237,7 +237,7 @@ export class NotificationsController {
   @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
   removeAll(
     // Never read; it is declared so that the pipe refuses every query parameter.
-    @Query(deleteAllQueryPipe) _query: Readonly<DeleteAllNotificationsQueryDto>,
+    @Query(deleteAllQueryPipe) _query: Readonly<NoQueryDto>,
   ): Promise<DeleteAllNotificationsDto> {
     return this.notifications.removeAll();
   }
