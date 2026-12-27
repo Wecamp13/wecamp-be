@@ -5,12 +5,17 @@ import type { AuthenticatedUser } from '../../common/types/request-with-user.typ
 import { applyAppointmentScope } from '../appointments/appointment-scope.js';
 import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
 import { AppointmentStatusEnum } from '../appointments/enums/appointment-status.enum.js';
+import { MedicalRecordsService } from '../medical-records/medical-records.service.js';
+import type { MedicalRecordViewer } from '../medical-records/medical-records.service.js';
 import type {
   AppointmentStatisticsQueryDto,
   DashboardPeriod,
 } from './dto/dashboard-query.dto.js';
 import type {
   AppointmentStatisticsResponseDto,
+  DashboardPopularServicesResponseDto,
+  DashboardRecentAppointmentsResponseDto,
+  DashboardRecentMedicalRecordsResponseDto,
   DashboardOverviewResponseDto,
 } from './dto/dashboard-response.dto.js';
 
@@ -22,6 +27,18 @@ type SeriesRow = {
   status: AppointmentStatusEnum;
   count: string;
 };
+type RecentAppointmentRow = AppointmentEntity & {
+  pet: { id: string; name: string };
+  clinic: { id: string; name: string };
+  clinic_service: { name: string } | null;
+};
+type PopularServiceRow = {
+  clinic_service_id: string | null;
+  clinic_id: string;
+  clinic_name: string;
+  service_name: string;
+  appointment_count: string;
+};
 
 const PERIOD_DAYS: Record<DashboardPeriod, number> = {
   '7d': 7,
@@ -29,6 +46,12 @@ const PERIOD_DAYS: Record<DashboardPeriod, number> = {
   '90d': 90,
 };
 const STATUSES = Object.values(AppointmentStatusEnum);
+const RECENT_ITEMS_LIMIT = 5;
+const POPULAR_SERVICE_STATUSES = [
+  AppointmentStatusEnum.PENDING,
+  AppointmentStatusEnum.CONFIRMED,
+  AppointmentStatusEnum.COMPLETED,
+];
 
 function todayInProjectTimezone(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -100,6 +123,7 @@ export class DashboardService {
   constructor(
     @InjectRepository(AppointmentEntity)
     private readonly appointments: Repository<AppointmentEntity>,
+    private readonly medicalRecords: MedicalRecordsService,
   ) {}
 
   async appointmentStatistics(
@@ -186,6 +210,108 @@ export class DashboardService {
         appointments_confirmed: stats.by_status.CONFIRMED,
         appointments_completed: stats.by_status.COMPLETED,
       },
+    };
+  }
+
+  async recentAppointments(
+    viewer: Viewer,
+  ): Promise<DashboardRecentAppointmentsResponseDto> {
+    const query = this.appointments.createQueryBuilder('appointment');
+    applyAppointmentScope(query, viewer, 'appointment');
+
+    const rows = (await query
+      .leftJoinAndSelect('appointment.pet', 'pet')
+      .leftJoinAndSelect('appointment.clinic', 'clinic')
+      .leftJoinAndSelect('appointment.clinic_service', 'clinic_service')
+      .orderBy('appointment.created_at', 'DESC')
+      .addOrderBy('appointment.id', 'DESC')
+      .take(RECENT_ITEMS_LIMIT)
+      .getMany()) as RecentAppointmentRow[];
+
+    return {
+      items: rows.map((appointment) => ({
+        id: appointment.id,
+        appointment_date: appointment.appointment_date,
+        status: appointment.status,
+        service_name:
+          appointment.service_name_snapshot ??
+          appointment.clinic_service?.name ??
+          null,
+        pet: { id: appointment.pet.id, name: appointment.pet.name },
+        clinic: { id: appointment.clinic.id, name: appointment.clinic.name },
+        created_at: appointment.created_at.toISOString(),
+      })),
+    };
+  }
+
+  async recentMedicalRecords(
+    viewer: MedicalRecordViewer,
+  ): Promise<DashboardRecentMedicalRecordsResponseDto> {
+    const records = await this.medicalRecords.recentForDashboard(
+      viewer,
+      RECENT_ITEMS_LIMIT,
+    );
+
+    return {
+      items: records.map((record) => ({
+        ...record,
+        examined_at: record.examined_at.toISOString(),
+      })),
+    };
+  }
+
+  async popularServices(
+    viewer: Viewer,
+    period: DashboardPeriod = '30d',
+  ): Promise<DashboardPopularServicesResponseDto> {
+    const endDate = todayInProjectTimezone();
+    const startDate = addDays(endDate, -(PERIOD_DAYS[period] - 1));
+    const serviceNameSql =
+      "COALESCE(NULLIF(BTRIM(appointment.service_name_snapshot), ''), NULLIF(BTRIM(clinic_service.name), ''))";
+    const serviceKeySql = `COALESCE(appointment.clinic_service_id::text, appointment.clinic_id::text || ':' || LOWER(BTRIM(${serviceNameSql})))`;
+
+    const query = this.appointments.createQueryBuilder('appointment');
+    applyAppointmentScope(query, viewer, 'appointment');
+
+    const rows = await query
+      .withDeleted()
+      .leftJoin('appointment.clinic', 'clinic')
+      .leftJoin('appointment.clinic_service', 'clinic_service')
+      .andWhere('appointment.appointment_date BETWEEN :startDate AND :endDate', {
+        startDate,
+        endDate,
+      })
+      .andWhere('appointment.status IN (:...popularStatuses)', {
+        popularStatuses: POPULAR_SERVICE_STATUSES,
+      })
+      .andWhere(`${serviceNameSql} IS NOT NULL`)
+      .select(serviceKeySql, 'service_key')
+      .addSelect('MAX(appointment.clinic_service_id::text)', 'clinic_service_id')
+      .addSelect('appointment.clinic_id', 'clinic_id')
+      .addSelect('clinic.name', 'clinic_name')
+      .addSelect(`MAX(${serviceNameSql})`, 'service_name')
+      .addSelect('COUNT(appointment.id)', 'appointment_count')
+      .groupBy('service_key')
+      .addGroupBy('appointment.clinic_id')
+      .addGroupBy('clinic.name')
+      .orderBy('appointment_count', 'DESC')
+      .addOrderBy('service_name', 'ASC')
+      .addOrderBy('clinic_id', 'ASC')
+      .addOrderBy('clinic_service_id', 'ASC')
+      .take(RECENT_ITEMS_LIMIT)
+      .getRawMany<PopularServiceRow>();
+
+    return {
+      period,
+      start_date: startDate,
+      end_date: endDate,
+      items: rows.map((row) => ({
+        clinic_service_id: row.clinic_service_id,
+        clinic_id: row.clinic_id,
+        clinic_name: row.clinic_name,
+        service_name: row.service_name,
+        appointment_count: Number(row.appointment_count),
+      })),
     };
   }
 }

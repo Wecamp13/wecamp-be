@@ -69,6 +69,18 @@ export interface MedicalRecordView {
   diagnoses?: DiagnosisView[];
 }
 
+/** Minimal, role-scoped projection for the Dashboard. */
+export interface MedicalRecordDashboardSummary {
+  id: string;
+  appointment_id: string;
+  pet_id: string;
+  pet_name: string;
+  clinic_id: string;
+  clinic_name: string;
+  appointment_date: string;
+  examined_at: Date;
+}
+
 function diagnosisView({
   id,
   medical_record_id,
@@ -318,6 +330,35 @@ export class MedicalRecordsService {
         total_pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  /**
+   * Returns a small recent-record projection using this module's existing
+   * medical-record authorization scope. Clinical notes are never selected into
+   * the Dashboard response.
+   */
+  async recentForDashboard(
+    user: MedicalRecordViewer,
+    limit = 5,
+  ): Promise<MedicalRecordDashboardSummary[]> {
+    const rows = (await this.records(this.db.manager, user)
+      .addSelect('pet')
+      .addSelect('clinic')
+      .orderBy('r.examined_at', 'DESC')
+      .addOrderBy('r.id', 'DESC')
+      .take(limit)
+      .getMany()) as AppointmentRecordRow[];
+
+    return rows.map((row) => ({
+      id: row.record.id,
+      appointment_id: row.record.appointment_id,
+      pet_id: row.pet_id,
+      pet_name: row.pet.name,
+      clinic_id: row.clinic_id,
+      clinic_name: row.clinic.name,
+      appointment_date: row.appointment_date,
+      examined_at: row.record.examined_at,
+    }));
   }
 
   async create(

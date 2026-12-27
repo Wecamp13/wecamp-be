@@ -47,8 +47,10 @@ function appointmentQuery() {
     where: vi.fn().mockReturnThis(),
     setLock: vi.fn().mockReturnThis(),
     innerJoinAndMapOne: vi.fn().mockReturnThis(),
+    addSelect: vi.fn().mockReturnThis(),
     andWhere: vi.fn().mockReturnThis(),
     orderBy: vi.fn().mockReturnThis(),
+    addOrderBy: vi.fn().mockReturnThis(),
     skip: vi.fn().mockReturnThis(),
     take: vi.fn().mockReturnThis(),
     getOne: vi.fn(),
@@ -217,6 +219,36 @@ describe('Medical record permissions and relationships', () => {
     );
     expect(query.where.mock.calls[0][0]).not.toContain('owner_user_id');
     expect(manager.update).not.toHaveBeenCalled();
+  });
+
+  it('returns only a stable, minimal Dashboard projection in customer scope', async () => {
+    const row = visitRow();
+    const { service, query } = listHarness([row]);
+
+    await expect(service.recentForDashboard(customer, 5)).resolves.toEqual([
+      {
+        id: 'rec-1',
+        appointment_id: 'appt-1',
+        pet_id: 'pet-1',
+        pet_name: 'Rex',
+        clinic_id: 'clinic-1',
+        clinic_name: 'Downtown',
+        appointment_date: '2026-01-01T10:00:00.000Z',
+        examined_at: new Date('2026-01-01T10:30:00.000Z'),
+      },
+    ]);
+
+    expect(query.where).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'pet.owner_user_id = :actor AND a.requested_by = :actor',
+      ),
+      { actor: 'owner' },
+    );
+    expect(query.orderBy).toHaveBeenCalledWith('r.examined_at', 'DESC');
+    expect(query.addOrderBy).toHaveBeenCalledWith('r.id', 'DESC');
+    expect(query.take).toHaveBeenCalledWith(5);
+    expect(query.addSelect).toHaveBeenCalledWith('pet');
+    expect(query.addSelect).toHaveBeenCalledWith('clinic');
   });
 });
 
