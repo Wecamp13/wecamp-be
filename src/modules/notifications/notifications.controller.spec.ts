@@ -934,4 +934,113 @@ describe('/api/notifications', () => {
       expect(sql).not.toHaveBeenCalled();
     });
   });
+
+  const del = (path: string, ...roles: string[]) =>
+    request(app.getHttpServer())
+      .delete(`/api/notifications${path}`)
+      .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' });
+
+  describe('DELETE /:id', () => {
+    it.each([
+      ['an ADMIN', ['ADMIN']],
+      ['an ADMIN who is also a CUSTOMER', ['CUSTOMER', 'ADMIN']],
+    ])(
+      'lets %s delete only the target, whoever received it',
+      async (_case, roles) => {
+        sql.mockResolvedValue({ records: [], affected: 1 });
+        const res = await del(`/${notificationId}`, ...roles).expect(200);
+        expect(res.body).toEqual({ code: 200, message: 'Success', data: null });
+        expect(
+          sql.mock.calls.map(([query, params]) => [query, params]),
+        ).toEqual([
+          ['DELETE FROM "notifications" WHERE "id" = $1', [notificationId]],
+        ]);
+      },
+    );
+
+    it.each([
+      ['en', 'Notification not found.'],
+      ['vi', 'Không tìm thấy thông báo.'],
+    ])('answers 404 in %s for an unknown id', async (language, message) => {
+      sql.mockResolvedValue({ records: [], affected: 0 });
+      const res = await del(`/${notificationId}`, 'ADMIN')
+        .set('Accept-Language', language)
+        .expect(404);
+      expect(res.body).toMatchObject({ message });
+    });
+
+    it.each([
+      ['en', 'Invalid notification ID.'],
+      ['vi', 'ID thông báo không hợp lệ.'],
+    ])(
+      'rejects an invalid id in %s without querying',
+      async (language, message) => {
+        const res = await del('/not-a-uuid', 'ADMIN')
+          .set('Accept-Language', language)
+          .expect(400);
+        expect(res.body).toMatchObject({ message });
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('DELETE /', () => {
+    // 0: nothing is left to delete, and the request still succeeds.
+    it.each([14, 0])(
+      "deletes every user's notifications and returns %i",
+      async (affected) => {
+        sql.mockResolvedValue({ records: [], affected });
+        const res = await del('', 'ADMIN').expect(200);
+        expect((res.body as { data: object }).data).toEqual({
+          deleted_count: affected,
+        });
+        expect(sql).toHaveBeenCalledOnce();
+        expect(sql.mock.calls[0][0]).toBe('DELETE FROM "notifications"');
+      },
+    );
+
+    it.each([
+      ['user_id', otherUser],
+      ['is_read', 'true'],
+      ['id', notificationId],
+    ])(
+      'refuses the %s parameter in en and vi instead of deleting everything',
+      async (name, value) => {
+        for (const [language, message] of [
+          ['en', `Query parameter ${name} is not allowed.`],
+          ['vi', `Không được dùng tham số truy vấn ${name}.`],
+        ]) {
+          const res = await del('', 'ADMIN')
+            .query({ [name]: value })
+            .set('Accept-Language', language)
+            .expect(400);
+          expect((res.body as { message: string[] }).message).toEqual([
+            message,
+          ]);
+        }
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe.each([
+    ['DELETE /:id', `/${notificationId}`],
+    ['DELETE /', ''],
+  ])('%s access', (_endpoint, path) => {
+    it.each([
+      ['a CUSTOMER', ['CUSTOMER']],
+      ['a CLINIC_ADMIN', ['CLINIC_ADMIN']],
+      ['an account without roles', []],
+    ])('refuses %s', async (_case, roles) => {
+      await del(path, ...roles).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/notifications${path}`)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
 });

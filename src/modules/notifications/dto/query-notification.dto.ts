@@ -86,3 +86,6 @@ export class QueryNotificationDto extends BaseListDto {
   @IsUUID('all', msg('user_id'))
   user_id?: string;
 }
+
+// Declares no parameter: deleting all notifications takes no filter.
+export class DeleteAllNotificationsQueryDto {}

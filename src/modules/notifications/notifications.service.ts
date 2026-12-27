@@ -10,6 +10,7 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
 import { UserEntity } from '../users/entities/user.entity.js';
 import type {
+  DeleteAllNotificationsDto,
   MarkAllReadDto,
   NotificationDto,
   NotificationListDto,
@@ -185,6 +186,22 @@ export class NotificationsService {
   }
 
   /**
+   * Deletes the record itself, whoever received it: the table has no deleted_at.
+   * The endpoint is open to ADMIN only, so there is no owner condition.
+   */
+  async remove(id: string): Promise<null> {
+    const { affected } = await this.notifications.delete({ id });
+    if (!affected) this.throwNotFound();
+    return null;
+  }
+
+  /** Deletes every notification in the system, not only those of the caller. */
+  async removeAll(): Promise<DeleteAllNotificationsDto> {
+    const { affected } = await this.notifications.deleteAll();
+    return { deleted_count: affected ?? 0 };
+  }
+
+  /**
    * Creates one unread notification per recipient and returns how many were
    * created. Other modules call this after their own transaction has committed.
    * When data has an appointment_id, a recipient who already has a notification
@@ -225,12 +242,12 @@ export class NotificationsService {
   }
 
   private assertFound(row: NotificationEntity | null): NotificationEntity {
-    if (!row) {
-      throw new NotFoundException(
-        this.i18n.t('errors.notifications.not_found'),
-      );
-    }
+    if (!row) this.throwNotFound();
     return row;
+  }
+
+  private throwNotFound(): never {
+    throw new NotFoundException(this.i18n.t('errors.notifications.not_found'));
   }
 
   private async findNotifiedUserIds(
