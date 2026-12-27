@@ -3,7 +3,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
@@ -24,6 +23,10 @@ import type { UpdatePrescriptionDto } from './dto/update-prescription.dto.js';
 import type { UpdatePrescriptionItemDto } from './dto/update-prescription-item.dto.js';
 import { PrescriptionItemEntity } from './entities/prescription-item.entity.js';
 import { PrescriptionEntity } from './entities/prescription.entity.js';
+
+// PostgreSQL error codes.
+const UNIQUE_VIOLATION = '23505';
+const FOREIGN_KEY_VIOLATION = '23503';
 
 type PrescriptionViewer = Pick<RequestWithUser['user'], 'sub' | 'roles'>;
 
@@ -65,7 +68,6 @@ function prescriptionItemView({
   };
 }
 
-// The remaining endpoint belongs to SCRUM-285.
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -122,19 +124,13 @@ export class PrescriptionsService {
     return write ? query.setLock('pessimistic_write', undefined, ['a']) : query;
   }
 
-  private isUniqueViolation(error: unknown): boolean {
+  private hasDatabaseCode(error: unknown, code: string): boolean {
     if (!(error instanceof QueryFailedError)) {
       return false;
     }
 
     const driverError = error.driverError as { code?: string } | undefined;
-    return driverError?.code === '23505';
-  }
-
-  private notImplemented(): never {
-    throw new NotImplementedException(
-      this.i18n.t('errors.prescriptions.not_implemented'),
-    );
+    return driverError?.code === code;
   }
 
   async findByMedicalRecordId(
@@ -195,7 +191,7 @@ export class PrescriptionsService {
       });
     } catch (error) {
       // The unique index also stops two requests that arrive at the same time.
-      if (this.isUniqueViolation(error)) {
+      if (this.hasDatabaseCode(error, UNIQUE_VIOLATION)) {
         throw new ConflictException(
           this.i18n.t('errors.prescriptions.already_exists'),
         );
@@ -239,8 +235,42 @@ export class PrescriptionsService {
     });
   }
 
-  remove(_id: string, _user: RequestWithUser['user']): Promise<null> {
-    this.notImplemented();
+  // Only an empty prescription can be deleted. The medical record always stays.
+  async remove(id: string, user: PrescriptionViewer): Promise<null> {
+    return this.db.transaction(async (manager) => {
+      const record = await this.records(manager, user, true)
+        .andWhere('p.id = :id', { id })
+        .getOne();
+
+      if (!record) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.not_found'),
+        );
+      }
+
+      // Every item change takes the same lock, so this answer stays true until
+      // the transaction ends.
+      const hasItems = await manager.existsBy(PrescriptionItemEntity, {
+        prescription_id: id,
+      });
+
+      if (hasItems) {
+        throw new ConflictException(
+          this.i18n.t('errors.prescriptions.has_items'),
+        );
+      }
+
+      const { affected } = await manager.delete(PrescriptionEntity, id);
+
+      // Another request may have deleted the prescription while this one waited.
+      if (!affected) {
+        throw new NotFoundException(
+          this.i18n.t('errors.prescriptions.not_found'),
+        );
+      }
+
+      return null;
+    });
   }
 
   async listItems(
@@ -280,30 +310,40 @@ export class PrescriptionsService {
     dto: CreatePrescriptionItemDto,
     user: PrescriptionViewer,
   ): Promise<PrescriptionItemDto> {
-    return this.db.transaction(async (manager) => {
-      const record = await this.records(manager, user, true)
-        .andWhere('p.id = :id', { id: prescriptionId })
-        .getOne();
+    try {
+      return await this.db.transaction(async (manager) => {
+        const record = await this.records(manager, user, true)
+          .andWhere('p.id = :id', { id: prescriptionId })
+          .getOne();
 
-      if (!record) {
+        if (!record) {
+          throw new NotFoundException(
+            this.i18n.t('errors.prescriptions.not_found'),
+          );
+        }
+
+        const item = await manager.save(
+          manager.create(PrescriptionItemEntity, {
+            prescription_id: prescriptionId,
+            medication_name: dto.medication_name,
+            dosage: dto.dosage,
+            frequency: dto.frequency,
+            duration_days: dto.duration_days,
+            instructions: dto.instructions ?? null,
+          }),
+        );
+
+        return prescriptionItemView(item);
+      });
+    } catch (error) {
+      // The prescription was deleted while this request waited for the lock.
+      if (this.hasDatabaseCode(error, FOREIGN_KEY_VIOLATION)) {
         throw new NotFoundException(
           this.i18n.t('errors.prescriptions.not_found'),
         );
       }
-
-      const item = await manager.save(
-        manager.create(PrescriptionItemEntity, {
-          prescription_id: prescriptionId,
-          medication_name: dto.medication_name,
-          dosage: dto.dosage,
-          frequency: dto.frequency,
-          duration_days: dto.duration_days,
-          instructions: dto.instructions ?? null,
-        }),
-      );
-
-      return prescriptionItemView(item);
-    });
+      throw error;
+    }
   }
 
   async updateItem(

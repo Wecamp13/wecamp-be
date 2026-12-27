@@ -9,7 +9,7 @@ import { getDataSourceToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { DataSource, getMetadataArgsStorage, QueryFailedError } from 'typeorm';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
@@ -313,6 +313,26 @@ describe('prescriptions/:prescriptionId/items', () => {
       await post(['ADMIN']).expect(201);
       expect(calls('SELECT')).toHaveLength(1);
       expect(calls('SELECT')[0][0]).not.toContain('prescription_items');
+    });
+
+    it('returns 404 when the prescription is deleted while waiting for the lock', async () => {
+      sql.mockImplementation(async (query) => {
+        if (query.startsWith('INSERT')) {
+          throw new QueryFailedError(
+            'INSERT',
+            [],
+            Object.assign(new Error('foreign key'), { code: '23503' }),
+          );
+        }
+        return {
+          records: query.startsWith('SELECT')
+            ? [{ r_id: recordId, p_id: prescriptionId }]
+            : [],
+        };
+      });
+      const res = await post(['ADMIN']).expect(404);
+      expect(res.body.message).toBe('Prescription not found.');
+      expect(calls('ROLLBACK')).toHaveLength(1);
     });
 
     it('trims text and saves omitted instructions as null', async () => {

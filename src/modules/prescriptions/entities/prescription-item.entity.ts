@@ -21,10 +21,10 @@ export class PrescriptionItemEntity {
   @Column({ type: 'uuid', nullable: false })
   prescription_id!: string;
 
-  // ON DELETE CASCADE is a DB safety net when a prescription is removed.
+  // ON DELETE RESTRICT keeps the prescription while it still has items.
   @ManyToOne(() => PrescriptionEntity, (prescription) => prescription.items, {
     nullable: false,
-    onDelete: 'CASCADE',
+    onDelete: 'RESTRICT',
   })
   @JoinColumn({ name: 'prescription_id' })
   prescription!: Relation<PrescriptionEntity>;
