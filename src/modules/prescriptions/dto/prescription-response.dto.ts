@@ -37,9 +37,6 @@ export class PrescriptionDto {
 
   @ApiProperty({ type: String, format: 'date', example: '2026-12-24' })
   issued_at!: string;
-
-  @ApiProperty({ type: [PrescriptionItemDto] })
-  items!: PrescriptionItemDto[];
 }
 
 class ListMetaDto {
@@ -67,8 +64,8 @@ export class PrescriptionItemListDto implements PaginationResult<PrescriptionIte
 export class PrescriptionResponseDto extends OmitType(ApiResponseDto, [
   'data',
 ]) {
-  @ApiProperty()
-  data!: PrescriptionDto;
+  @ApiProperty({ type: PrescriptionDto, nullable: true })
+  data!: PrescriptionDto | null;
 }
 
 export class CreatedPrescriptionResponseDto extends OmitType(ApiResponseDto, [

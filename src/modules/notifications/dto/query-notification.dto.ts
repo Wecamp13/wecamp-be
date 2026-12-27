@@ -86,3 +86,7 @@ export class QueryNotificationDto extends BaseListDto {
   @IsUUID('all', msg('user_id'))
   user_id?: string;
 }
+
+// Declares no parameter: for an endpoint that must refuse every one of them,
+// because ignoring a filter would reach more people than the caller meant.
+export class NoQueryDto {}

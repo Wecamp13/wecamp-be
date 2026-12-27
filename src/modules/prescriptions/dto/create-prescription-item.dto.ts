@@ -1,8 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
-import { optionalText } from './create-prescription.dto.js';
+import { optionalText } from './optional-text.js';
+
+// Not a business limit: the largest value a PostgreSQL integer column can hold.
+export const MAX_DURATION_DAYS = 2147483647;
 
 function trimText({ value }: { value: unknown }) {
   return typeof value === 'string' ? value.trim() : value;
@@ -39,11 +49,19 @@ export class CreatePrescriptionItemDto {
   })
   frequency!: string;
 
-  @ApiProperty({ type: 'integer', minimum: 1, example: 7 })
+  @ApiProperty({
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_DURATION_DAYS,
+    example: 7,
+  })
   @IsInt({
     message: i18nValidationMessage('validation.prescriptions.duration_days'),
   })
   @Min(1, {
+    message: i18nValidationMessage('validation.prescriptions.duration_days'),
+  })
+  @Max(MAX_DURATION_DAYS, {
     message: i18nValidationMessage('validation.prescriptions.duration_days'),
   })
   duration_days!: number;

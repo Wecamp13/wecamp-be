@@ -81,10 +81,11 @@
     "unexpected_query": "Query parameter {property} is not allowed.",
     "instructions": "Instructions must be text.",
     "issued_at": "Enter a valid issue date in YYYY-MM-DD format.",
+    "items": "Add at least one medication to the prescription.",
     "medication_name": "Enter a medication name.",
     "dosage": "Enter a dosage.",
     "frequency": "Enter a frequency.",
-    "duration_days": "Duration must be a whole number of days greater than 0.",
+    "duration_days": "Duration must be a whole number of days from 1 to 2147483647.",
     "item_instructions": "Item instructions must be text.",
     "empty_update": "Provide at least one of instructions or issued_at.",
     "empty_item_update": "Provide at least one medication field to update.",
@@ -94,6 +95,10 @@
     "sort_order": "Sort order must be one of {values}."
   },
   "notifications": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "title": "Enter a title.",
+    "message": "Enter a message.",
+    "recipient_ids": "Select at least one valid recipient.",
     "unexpected_query": "Query parameter {property} is not allowed.",
     "page": "Page must be a whole number of 1 or more.",
     "limit": "Limit must be a whole number from 1 to 100.",

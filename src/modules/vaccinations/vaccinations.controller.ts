@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
@@ -16,6 +19,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiParam,
   ApiOkResponse,
@@ -134,6 +138,41 @@ export class VaccinationsController {
     query: Readonly<QueryVaccinationDetailsDto>,
   ): Promise<VaccinationDetailsDto> {
     return this.vaccinations.findOne(request.user, id, query.scope);
+  }
+
+  @Delete(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Xóa mềm bản ghi tiêm chủng',
+    description:
+      'Tài khoản nhiều vai trò phải chọn scope. CUSTOMER chỉ xóa mũi tự khai do mình tạo cho thú cưng còn hoạt động của mình. CLINIC_ADMIN chỉ xóa mũi do phòng khám mình quản lý ghi nhận. ADMIN được xóa mọi bản ghi.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ type: QueryVaccinationDetailsDto })
+  @ApiNoContentResponse({ description: 'Xóa bản ghi tiêm chủng thành công.' })
+  @ApiBadRequestResponse({
+    description:
+      'Mã hoặc tham số không hợp lệ, hoặc thiếu scope khi có nhiều vai trò.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền sử dụng scope hoặc xóa bản ghi.',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Bản ghi không tồn tại, đã bị xóa hoặc nằm ngoài phạm vi được xem.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  remove(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseVaccinationIdPipe) id: string,
+    @Query(vaccinationPipe(QueryVaccinationDetailsDto))
+    query: Readonly<QueryVaccinationDetailsDto>,
+  ): Promise<void> {
+    return this.vaccinations.remove(request.user, id, query.scope);
   }
 }
 

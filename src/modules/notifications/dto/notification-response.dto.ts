@@ -90,6 +90,22 @@ export class NotificationResponseDto extends OmitType(ApiResponseDto, [
   data!: NotificationDto;
 }
 
+export class SendNotificationResultDto {
+  @ApiProperty({
+    type: 'integer',
+    example: 2,
+    description: 'Số thông báo đã tạo, mỗi người nhận một thông báo.',
+  })
+  created_count!: number;
+}
+
+export class SendNotificationResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: SendNotificationResultDto })
+  data!: SendNotificationResultDto;
+}
+
 export class MarkAllReadDto {
   @ApiProperty({
     type: 'integer',
@@ -102,4 +118,34 @@ export class MarkAllReadDto {
 export class MarkAllReadResponseDto extends OmitType(ApiResponseDto, ['data']) {
   @ApiProperty({ type: MarkAllReadDto })
   data!: MarkAllReadDto;
+}
+
+export class DeleteNotificationResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: false,
+    nullable: true,
+    example: null,
+    description: 'Luôn là null.',
+  })
+  data!: null;
+}
+
+export class DeleteAllNotificationsDto {
+  @ApiProperty({
+    type: 'integer',
+    example: 14,
+    description: 'Số thông báo đã xóa.',
+  })
+  deleted_count!: number;
+}
+
+export class DeleteAllNotificationsResponseDto extends OmitType(
+  ApiResponseDto,
+  ['data'],
+) {
+  @ApiProperty({ type: DeleteAllNotificationsDto })
+  data!: DeleteAllNotificationsDto;
 }

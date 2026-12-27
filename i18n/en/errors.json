@@ -8,6 +8,7 @@
     "duplicate": "This pet already has a record for this vaccine on that date.",
     "pet_mismatch": "The medical record belongs to a different pet.",
     "clinic_inactive": "This clinic is inactive.",
+    "delete_forbidden": "You do not have permission to delete this vaccination record.",
     "invalid_id": "Invalid vaccination record ID.",
     "not_found": "Vaccination record not found."
   },
@@ -166,15 +167,21 @@
   },
   "notifications": {
     "invalid_id": "Invalid notification ID.",
+    "invalid_recipient": "One or more recipients do not exist or are inactive. No notification was sent.",
+    "clinic_inactive": "This clinic is inactive, so it cannot send notifications.",
+    "recipient_not_customer": "One or more recipients are not active customers of this clinic. No notification was sent.",
     "not_found": "Notification not found."
   },
   "prescriptions": {
+    "already_exists": "This medical record already has a prescription.",
     "invalid_id": "The prescription ID is invalid.",
     "invalid_item_id": "The prescription item ID is invalid.",
     "invalid_medical_record_id": "The medical record ID is invalid.",
     "patch_body_invalid": "Provide at least one of instructions or issued_at.",
     "patch_item_body_invalid": "Provide at least one medication field to update.",
     "empty_update": "Provide at least one field to update.",
+    "not_found": "Prescription not found.",
+    "item_not_found": "Prescription item not found.",
     "not_implemented": "This prescriptions endpoint is not implemented yet."
   }
 }

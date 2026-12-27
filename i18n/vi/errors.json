@@ -8,6 +8,7 @@
     "duplicate": "Thú cưng đã có bản ghi loại vaccine này vào ngày tiêm đã chọn.",
     "pet_mismatch": "Bệnh án thuộc về thú cưng khác.",
     "clinic_inactive": "Phòng khám đã ngừng hoạt động.",
+    "delete_forbidden": "Bạn không có quyền xóa bản ghi tiêm chủng này.",
     "invalid_id": "Mã bản ghi tiêm chủng không hợp lệ.",
     "not_found": "Không tìm thấy bản ghi tiêm chủng."
   },
@@ -166,15 +167,21 @@
   },
   "notifications": {
     "invalid_id": "ID thông báo không hợp lệ.",
+    "invalid_recipient": "Có người nhận không tồn tại hoặc đã ngừng hoạt động. Chưa gửi thông báo nào.",
+    "clinic_inactive": "Phòng khám đã ngừng hoạt động nên không thể gửi thông báo.",
+    "recipient_not_customer": "Có người nhận không phải là khách hàng đang hoạt động của phòng khám. Chưa gửi thông báo nào.",
     "not_found": "Không tìm thấy thông báo."
   },
   "prescriptions": {
+    "already_exists": "Hồ sơ bệnh án này đã có đơn thuốc.",
     "invalid_id": "ID đơn thuốc không hợp lệ.",
     "invalid_item_id": "ID thuốc trong đơn không hợp lệ.",
     "invalid_medical_record_id": "ID bệnh án không hợp lệ.",
     "patch_body_invalid": "Vui lòng gửi ít nhất một trong các trường instructions hoặc issued_at.",
     "patch_item_body_invalid": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",
     "empty_update": "Vui lòng gửi ít nhất một trường cần cập nhật.",
+    "not_found": "Không tìm thấy đơn thuốc.",
+    "item_not_found": "Không tìm thấy thuốc trong đơn.",
     "not_implemented": "API đơn thuốc này chưa được triển khai."
   }
 }
