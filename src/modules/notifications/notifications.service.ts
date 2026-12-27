@@ -16,7 +16,10 @@ import type {
   SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import type { QueryNotificationDto } from './dto/query-notification.dto.js';
-import type { SendNotificationDto } from './dto/send-notification.dto.js';
+import type {
+  BroadcastNotificationDto,
+  SendNotificationDto,
+} from './dto/send-notification.dto.js';
 import { NotificationEntity } from './entities/notification.entity.js';
 import { NotificationTypeEnum } from './enums/notification-type.enum.js';
 
@@ -146,6 +149,39 @@ export class NotificationsService {
         data: null,
       }),
     };
+  }
+
+  /**
+   * Sends one SYSTEM_ANNOUNCEMENT to every active user, the sender included.
+   * The database picks the recipients in the same INSERT that writes the records.
+   * Roles are not joined, so a user with several roles gets one record.
+   */
+  async broadcast(
+    dto: BroadcastNotificationDto,
+  ): Promise<SendNotificationResultDto> {
+    const result = await this.notifications
+      .createQueryBuilder()
+      .insert()
+      .into(NotificationEntity, ['user_id', 'type', 'title', 'message'])
+      .valuesFromSelect((qb) =>
+        qb
+          // Soft-deleted accounts are left out by TypeORM.
+          .select('recipient.id')
+          .addSelect(':type')
+          .addSelect(':title')
+          .addSelect(':message')
+          .from(UserEntity, 'recipient')
+          .where('recipient.is_active = true')
+          .setParameters({
+            type: NotificationTypeEnum.SYSTEM_ANNOUNCEMENT,
+            title: dto.title,
+            message: dto.message,
+          }),
+      )
+      .updateEntity(false)
+      .returning('id')
+      .execute();
+    return { created_count: (result.raw as object[]).length };
   }
 
   /**

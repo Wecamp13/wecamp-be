@@ -43,7 +43,10 @@ import {
   type SendNotificationResultDto,
 } from './dto/notification-response.dto.js';
 import { QueryNotificationDto } from './dto/query-notification.dto.js';
-import { SendNotificationDto } from './dto/send-notification.dto.js';
+import {
+  BroadcastNotificationDto,
+  SendNotificationDto,
+} from './dto/send-notification.dto.js';
 import { NotificationsService } from './notifications.service.js';
 import { ParseNotificationIdPipe } from './parse-notification-id.pipe.js';
 
@@ -75,6 +78,11 @@ const listQueryPipe = localizedPipe(
 
 const sendBodyPipe = localizedPipe(
   SendNotificationDto,
+  'validation.notifications.unexpected_field',
+);
+
+const broadcastBodyPipe = localizedPipe(
+  BroadcastNotificationDto,
   'validation.notifications.unexpected_field',
 );
 
@@ -133,6 +141,32 @@ export class NotificationsController {
     @Body(sendBodyPipe) dto: Readonly<SendNotificationDto>,
   ): Promise<SendNotificationResultDto> {
     return this.notifications.send(dto);
+  }
+
+  @Post('broadcast')
+  @Roles(RoleEnum.ADMIN)
+  @ApiOperation({
+    summary: 'ADMIN gửi thông báo cho mọi người dùng đang hoạt động',
+    description:
+      'Tạo một thông báo SYSTEM_ANNOUNCEMENT chưa đọc cho mỗi tài khoản đang hoạt động và chưa bị xóa, kể cả người gửi. Người có nhiều vai trò chỉ nhận một thông báo. Mỗi lần gọi tạo một đợt thông báo mới.',
+  })
+  @ApiBody({ type: BroadcastNotificationDto })
+  @ApiCreatedResponse({ type: SendNotificationResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu không hợp lệ hoặc có trường thừa.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Chỉ tài khoản có vai trò ADMIN được gửi thông báo.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  broadcast(
+    // Readonly emits Object metadata so only the localized pipe validates this DTO.
+    @Body(broadcastBodyPipe) dto: Readonly<BroadcastNotificationDto>,
+  ): Promise<SendNotificationResultDto> {
+    return this.notifications.broadcast(dto);
   }
 
   // No @Roles: every signed-in account may open its own notifications.
