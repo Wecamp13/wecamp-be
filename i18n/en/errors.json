@@ -1,5 +1,13 @@
 {
   "vaccinations": {
+    "record_forbidden": "A self-reported vaccination cannot be linked to a medical record.",
+    "record_required": "Select a medical record to register a vaccination at a clinic.",
+    "clinic_derived": "Omit the clinic name when linking a medical record.",
+    "invalid_date": "The vaccination date cannot precede the pet's birth date or be in the future.",
+    "invalid_due_date": "The next due date must be after the vaccination date.",
+    "duplicate": "This pet already has a record for this vaccine on that date.",
+    "pet_mismatch": "The medical record belongs to a different pet.",
+    "clinic_inactive": "This clinic is inactive.",
     "delete_forbidden": "You do not have permission to delete this vaccination record.",
     "invalid_id": "Invalid vaccination record ID.",
     "not_found": "Vaccination record not found."

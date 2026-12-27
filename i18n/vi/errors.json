@@ -1,5 +1,13 @@
 {
   "vaccinations": {
+    "record_forbidden": "Không thể liên kết bệnh án với mũi tiêm tự khai.",
+    "record_required": "Vui lòng chọn bệnh án để ghi nhận mũi tiêm tại phòng khám.",
+    "clinic_derived": "Không nhập tên phòng khám khi đã liên kết bệnh án.",
+    "invalid_date": "Ngày tiêm không được trước ngày sinh của thú cưng hoặc sau ngày hiện tại.",
+    "invalid_due_date": "Ngày tiêm tiếp theo phải sau ngày tiêm.",
+    "duplicate": "Thú cưng đã có bản ghi loại vaccine này vào ngày tiêm đã chọn.",
+    "pet_mismatch": "Bệnh án thuộc về thú cưng khác.",
+    "clinic_inactive": "Phòng khám đã ngừng hoạt động.",
     "delete_forbidden": "Bạn không có quyền xóa bản ghi tiêm chủng này.",
     "invalid_id": "Mã bản ghi tiêm chủng không hợp lệ.",
     "not_found": "Không tìm thấy bản ghi tiêm chủng."
