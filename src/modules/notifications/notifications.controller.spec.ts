@@ -701,8 +701,8 @@ describe('/api/notifications', () => {
         // Only active, non-deleted users, and no join on roles, which would give
         // a user with several roles several records.
         expect(query).toBe(
-          'INSERT INTO "notifications"("user_id", "type", "title", "message") ' +
-            'SELECT "recipient"."id" AS "recipient_id", $1, $2, $3 FROM "users" "recipient" ' +
+          'INSERT INTO "notifications"("user_id", "type", "title", "message", "data") ' +
+            'SELECT "recipient"."id" AS "recipient_id", $1, $2, $3, CAST($4 AS jsonb) FROM "users" "recipient" ' +
             'WHERE ( "recipient"."is_active" = true ) AND ( "recipient"."deleted_at" IS NULL ) ' +
             'RETURNING id',
         );
@@ -710,6 +710,7 @@ describe('/api/notifications', () => {
           'SYSTEM_ANNOUNCEMENT',
           body.title,
           body.message,
+          null,
         ]);
       },
     );
@@ -724,6 +725,7 @@ describe('/api/notifications', () => {
         'SYSTEM_ANNOUNCEMENT',
         'Maintenance',
         'Tonight.',
+        null,
       ]);
     });
 

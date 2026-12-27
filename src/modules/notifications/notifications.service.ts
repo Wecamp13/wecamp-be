@@ -5,9 +5,17 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { I18nService } from 'nestjs-i18n';
-import { In, type Repository, type SelectQueryBuilder } from 'typeorm';
+import {
+  type EntityManager,
+  In,
+  type Repository,
+  type SelectQueryBuilder,
+} from 'typeorm';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import type { AuthenticatedUser } from '../../common/types/request-with-user.type.js';
+import { AppointmentEntity } from '../appointments/entities/appointment.entity.js';
+import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
+import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
 import { UserEntity } from '../users/entities/user.entity.js';
 import type {
   DeleteAllNotificationsDto,
@@ -19,6 +27,7 @@ import type {
 import type { QueryNotificationDto } from './dto/query-notification.dto.js';
 import type {
   BroadcastNotificationDto,
+  SendClinicNotificationDto,
   SendNotificationDto,
 } from './dto/send-notification.dto.js';
 import { NotificationEntity } from './entities/notification.entity.js';
@@ -154,35 +163,85 @@ export class NotificationsService {
 
   /**
    * Sends one SYSTEM_ANNOUNCEMENT to every active user, the sender included.
-   * The database picks the recipients in the same INSERT that writes the records.
    * Roles are not joined, so a user with several roles gets one record.
    */
   async broadcast(
     dto: BroadcastNotificationDto,
   ): Promise<SendNotificationResultDto> {
-    const result = await this.notifications
-      .createQueryBuilder()
-      .insert()
-      .into(NotificationEntity, ['user_id', 'type', 'title', 'message'])
-      .valuesFromSelect((qb) =>
-        qb
-          // Soft-deleted accounts are left out by TypeORM.
-          .select('recipient.id')
-          .addSelect(':type')
-          .addSelect(':title')
-          .addSelect(':message')
-          .from(UserEntity, 'recipient')
-          .where('recipient.is_active = true')
-          .setParameters({
-            type: NotificationTypeEnum.SYSTEM_ANNOUNCEMENT,
-            title: dto.title,
-            message: dto.message,
-          }),
+    return {
+      created_count: await this.createForActiveUsers(
+        this.notifications.manager,
+        {
+          type: NotificationTypeEnum.SYSTEM_ANNOUNCEMENT,
+          title: dto.title,
+          message: dto.message,
+          data: null,
+        },
+      ),
+    };
+  }
+
+  /**
+   * Sends one CLINIC_ANNOUNCEMENT to the customers of a clinic the sender is
+   * assigned to: all of them, or only recipient_ids when it is given. If any of
+   * those is not a customer of the clinic, nobody is notified.
+   */
+  async sendToClinicCustomers(
+    senderId: string,
+    clinicId: string,
+    dto: SendClinicNotificationDto,
+  ): Promise<SendNotificationResultDto> {
+    const { manager } = this.notifications;
+    // A clinic the sender is not assigned to is reported as missing, so its
+    // existence is not revealed. TypeORM leaves out soft-deleted clinics.
+    const clinic = await manager
+      .createQueryBuilder(ClinicEntity, 'clinic')
+      .select(['clinic.id', 'clinic.name', 'clinic.is_active'])
+      .innerJoin(
+        ClinicAdminEntity,
+        'assignment',
+        'assignment.clinic_id = clinic.id AND assignment.user_id = :senderId',
+        { senderId },
       )
-      .updateEntity(false)
-      .returning('id')
-      .execute();
-    return { created_count: (result.raw as object[]).length };
+      .where('clinic.id = :clinicId', { clinicId })
+      .getOne();
+    if (!clinic) {
+      throw new NotFoundException(this.i18n.t('errors.clinics.not_found'));
+    }
+    if (!clinic.is_active) {
+      throw new UnprocessableEntityException({
+        message: this.i18n.t('errors.notifications.clinic_inactive'),
+        error: 'CLINIC_INACTIVE',
+      });
+    }
+
+    const recipientIds = dto.recipient_ids && [...new Set(dto.recipient_ids)];
+    const created_count = await manager.transaction(async (transaction) => {
+      const created = await this.createForActiveUsers(
+        transaction,
+        {
+          type: NotificationTypeEnum.CLINIC_ANNOUNCEMENT,
+          title: dto.title,
+          message: dto.message,
+          data: { clinic_id: clinic.id, clinic_name: clinic.name },
+        },
+        (qb) => {
+          this.limitToClinicCustomers(qb, clinic.id);
+          if (recipientIds) {
+            qb.andWhere('recipient.id IN (:...recipientIds)', { recipientIds });
+          }
+        },
+      );
+      // Thrown inside the transaction, so the records just created are undone.
+      if (recipientIds && created !== recipientIds.length) {
+        throw new UnprocessableEntityException({
+          message: this.i18n.t('errors.notifications.recipient_not_customer'),
+          error: 'INVALID_RECIPIENT',
+        });
+      }
+      return created;
+    });
+    return { created_count };
   }
 
   /**
@@ -228,6 +287,64 @@ export class NotificationsService {
       userIds.map((user_id) => ({ ...content, user_id })),
     );
     return userIds.length;
+  }
+
+  /**
+   * Creates one unread notification for each active user that limit keeps (every
+   * active user without it) and returns how many were created. The database picks
+   * the recipients in the same INSERT that writes the records.
+   */
+  private async createForActiveUsers(
+    manager: EntityManager,
+    { type, title, message, data }: NotificationContent,
+    limit?: (qb: SelectQueryBuilder<UserEntity>) => void,
+  ): Promise<number> {
+    const result = await manager
+      .createQueryBuilder()
+      .insert()
+      .into(NotificationEntity, ['user_id', 'type', 'title', 'message', 'data'])
+      .valuesFromSelect((qb) => {
+        const recipients = qb
+          // Soft-deleted accounts are left out by TypeORM.
+          .select('recipient.id')
+          .addSelect(':type')
+          .addSelect(':title')
+          .addSelect(':message')
+          .addSelect('CAST(:data AS jsonb)')
+          .from(UserEntity, 'recipient')
+          .where('recipient.is_active = true')
+          .setParameters({
+            type,
+            title,
+            message,
+            data: data && JSON.stringify(data),
+          });
+        limit?.(recipients);
+        return recipients;
+      })
+      .updateEntity(false)
+      .returning('id')
+      .execute();
+    return (result.raw as object[]).length;
+  }
+
+  /**
+   * The one definition of a clinic's customer: a user who requested at least one
+   * appointment there, in any status. EXISTS keeps a user with several
+   * appointments to one row.
+   */
+  private limitToClinicCustomers(
+    qb: SelectQueryBuilder<UserEntity>,
+    clinicId: string,
+  ): void {
+    const appointments = qb
+      .subQuery()
+      .select('1')
+      .from(AppointmentEntity, 'appointment')
+      .where('appointment.requested_by = recipient.id')
+      .andWhere('appointment.clinic_id = :clinicId')
+      .getQuery();
+    qb.andWhere(`EXISTS ${appointments}`, { clinicId });
   }
 
   private isAdmin(viewer: NotificationViewer): boolean {
