@@ -20,6 +20,8 @@ import { VaccinationSource } from '../enums/vaccination-source.enum.js';
 @Index('idx_vaccinations_pet_id', ['pet_id'])
 @Index('idx_vaccinations_recorded_by_clinic_id', ['recorded_by_clinic_id'])
 @Index('idx_vaccinations_administered_at', ['administered_at'])
+// The migration manages the partial unique index on the normalized vaccine name.
+@Index('uq_vaccination_active_pet_vaccine_date', { synchronize: false })
 export class VaccinationRecordEntity {
   @PrimaryGeneratedColumn('uuid') id!: string;
 
