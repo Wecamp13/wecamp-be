@@ -107,5 +107,10 @@
     "is_read": "Read status must be true or false.",
     "type": "Type must be one of {values}.",
     "user_id": "Select a valid recipient."
+  },
+  "dashboard": {
+    "unexpected_query": "Query parameter {property} is not allowed.",
+    "period": "Period must be 7d, 30d or 90d.",
+    "group_by": "Group by must be day or week."
   }
 }
