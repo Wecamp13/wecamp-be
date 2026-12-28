@@ -28,6 +28,7 @@ import { ClinicServicesModule } from './modules/clinic-services/clinic-services.
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { PrescriptionsModule } from './modules/prescriptions/prescriptions.module.js';
 import { DiagnosesModule } from './modules/diagnoses/diagnoses.module.js';
+import { ChatbotModule } from './modules/chatbot/chatbot.module.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -91,6 +92,7 @@ const __dirname = dirname(__filename);
     NotificationsModule,
     PrescriptionsModule,
     DiagnosesModule,
+    ChatbotModule,
   ],
   controllers: [AppController],
   providers: [AppService],

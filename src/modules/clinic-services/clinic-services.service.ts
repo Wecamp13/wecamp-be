@@ -21,11 +21,64 @@ import { AppointmentEntity } from '../appointments/entities/appointment.entity.j
 import { ACTIVE_APPOINTMENT_STATUSES } from '../appointments/enums/appointment-status.enum.js';
 import { ClinicAdminEntity } from '../clinics/entities/clinic-admin.entity.js';
 import { ClinicEntity } from '../clinics/entities/clinic.entity.js';
+import { citiesMatch } from '../chatbot/utils/city.util.js';
+import { textMatchesQuery } from '../chatbot/utils/description-match.util.js';
+import { normalizeText } from '../chatbot/utils/text-normalize.util.js';
 import type { CreateClinicServiceDto } from './dto/create-clinic-service.dto.js';
 import type { UpdateClinicServiceDto } from './dto/update-clinic-service.dto.js';
 import type { ClinicServiceResponseDto } from './dto/clinic-service-response.dto.js';
 import type { ClinicServicesQueryDto } from './dto/clinic-services-query.dto.js';
 import { ClinicServiceEntity } from './entities/clinic-service.entity.js';
+
+const DEFAULT_SERVICE_SEARCH_LIMIT = 20;
+const MAX_SERVICE_SEARCH_LIMIT = 50;
+/** Từ khoá chung chung (hỏi bảng giá/danh sách dịch vụ) → trả mọi dịch vụ active. */
+const GENERIC_SERVICE_KEYWORDS = new Set([
+  'dich vu',
+  'services',
+  'service',
+  'tat ca',
+  'all',
+  'bang gia',
+  'bang gia dich vu',
+  'danh sach dich vu',
+  'cac dich vu',
+  'menu',
+  'gia',
+  'chi phi',
+]);
+
+export interface ActiveServiceSearchParams {
+  keyword: string;
+  city?: string;
+  limit?: number;
+}
+
+export interface ActiveServiceSearchClinic {
+  id: string;
+  name: string;
+  description: string | null;
+  address: string | null;
+  city: string | null;
+  phone: string | null;
+  email: string | null;
+  logo_url: string | null;
+}
+
+export interface ActiveServiceSearchService {
+  id: string;
+  clinic_id: string;
+  name: string;
+  description: string | null;
+  /** Giữ nguyên string từ DB. */
+  price: string;
+  duration_minutes: number;
+}
+
+export interface ActiveServiceSearchItem {
+  clinic: ActiveServiceSearchClinic;
+  service: ActiveServiceSearchService;
+}
 
 @Injectable()
 export class ClinicServicesService {
@@ -78,6 +131,120 @@ export class ClinicServicesService {
         total_pages: Math.ceil(total / limit),
       },
     };
+  }
+
+  /**
+   * Tìm dịch vụ đang active (chưa xoá mềm) thuộc clinic đang active (chưa xoá
+   * mềm) theo từ khoá trên tên/mô tả dịch vụ, mô tả phòng khám và thành phố.
+   * Chỉ đọc dữ liệu, so khớp trực tiếp không dùng ontology/alias.
+   */
+  async searchActiveServices({
+    keyword,
+    city,
+    limit,
+  }: ActiveServiceSearchParams): Promise<ActiveServiceSearchItem[]> {
+    const normalizedKeyword = normalizeText(keyword);
+
+    if (!normalizedKeyword) {
+      return [];
+    }
+
+    const matchAllServices = GENERIC_SERVICE_KEYWORDS.has(normalizedKeyword);
+    const cityFilter = city?.trim();
+    const requestedLimit = Math.trunc(limit ?? DEFAULT_SERVICE_SEARCH_LIMIT);
+    const take = Math.min(
+      Math.max(
+        Number.isFinite(requestedLimit) && requestedLimit > 0
+          ? requestedLimit
+          : DEFAULT_SERVICE_SEARCH_LIMIT,
+        1,
+      ),
+      MAX_SERVICE_SEARCH_LIMIT,
+    );
+
+    const rows = await this.clinicServices.find({
+      where: {
+        is_active: true,
+        deleted_at: IsNull(),
+        clinic: {
+          is_active: true,
+          deleted_at: IsNull(),
+        },
+      },
+      relations: { clinic: true },
+      order: { name: 'ASC', id: 'ASC' },
+    });
+
+    const matched: Array<{
+      rank: number;
+      name: string;
+      service: ClinicServiceEntity;
+    }> = [];
+
+    for (const service of rows) {
+      const clinic = service.clinic;
+
+      // Phòng thủ thêm ở tầng ứng dụng nếu relation chưa được lọc đúng.
+      if (!clinic || !clinic.is_active || clinic.deleted_at) {
+        continue;
+      }
+
+      if (service.deleted_at || !service.is_active) {
+        continue;
+      }
+
+      if (cityFilter && !citiesMatch(clinic.city, cityFilter)) {
+        continue;
+      }
+
+      const inName =
+        matchAllServices || textMatchesQuery(keyword, service.name);
+      const inServiceDescription =
+        !inName && textMatchesQuery(keyword, service.description ?? '');
+      const inClinicDescription =
+        !inName &&
+        !inServiceDescription &&
+        textMatchesQuery(
+          keyword,
+          [clinic.name, clinic.description ?? ''].filter(Boolean).join(' '),
+        );
+
+      if (!inName && !inServiceDescription && !inClinicDescription) {
+        continue;
+      }
+
+      matched.push({
+        rank: inName ? 0 : inServiceDescription ? 1 : 2,
+        name: service.name,
+        service,
+      });
+    }
+
+    matched.sort(
+      (left, right) =>
+        left.rank - right.rank || left.name.localeCompare(right.name, 'vi'),
+    );
+
+    return matched.slice(0, take).map(({ service }) => ({
+      clinic: {
+        id: service.clinic.id,
+        name: service.clinic.name,
+        description: service.clinic.description ?? null,
+        address: service.clinic.address ?? null,
+        city: service.clinic.city ?? null,
+        phone: service.clinic.phone ?? null,
+        email: service.clinic.email ?? null,
+        logo_url: service.clinic.logo_url ?? null,
+      },
+      service: {
+        id: service.id,
+        clinic_id: service.clinic_id,
+        name: service.name,
+        description: service.description ?? null,
+        price: service.price,
+        duration_minutes: service.duration_minutes,
+      },
+    }));
   }
 
   async createForClinic(

@@ -14,6 +14,6 @@ import { ClinicEntity } from './entities/clinic.entity.js';
   ],
   controllers: [ClinicsController],
   providers: [ClinicsService, ClinicsAuthReader],
-  exports: [ClinicsAuthReader],
+  exports: [ClinicsService, ClinicsAuthReader],
 })
 export class ClinicsModule {}
