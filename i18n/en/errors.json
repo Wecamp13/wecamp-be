@@ -1,5 +1,9 @@
 {
   "vaccinations": {
+    "empty_update": "Provide at least one vaccination field to update.",
+    "update_forbidden": "You do not have permission to edit this vaccination record.",
+    "clinic_locked": "The clinic name cannot be edited on a clinic-recorded or linked vaccination.",
+    "concurrent_update": "This vaccination record changed during the update. Reload it and try again.",
     "record_forbidden": "A self-reported vaccination cannot be linked to a medical record.",
     "record_required": "Select a medical record to register a vaccination at a clinic.",
     "clinic_derived": "Omit the clinic name when linking a medical record.",

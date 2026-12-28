@@ -86,12 +86,22 @@ export function vaccinationWriteCriteria(role: RoleEnum, userId: string) {
 export function vaccinationPermissions(
   role: RoleEnum,
   userId: string,
-  record: Pick<VaccinationRecordEntity, 'source' | 'created_by_user_id'>,
+  record: Pick<
+    VaccinationRecordEntity,
+    'source' | 'created_by_user_id' | 'pet' | 'recorded_by_clinic'
+  >,
 ) {
   const criteria = vaccinationWriteCriteria(role, userId);
   const allowed =
     (!criteria.source || record.source === criteria.source) &&
     (!criteria.created_by_user_id ||
       record.created_by_user_id === criteria.created_by_user_id);
-  return { can_edit: allowed, can_delete: allowed };
+  const clinic = record.recorded_by_clinic;
+  const canEdit =
+    allowed &&
+    (role !== RoleEnum.CLINIC_ADMIN ||
+      (!record.pet.deleted_at &&
+        clinic?.is_active === true &&
+        !clinic.deleted_at));
+  return { can_edit: canEdit, can_delete: allowed };
 }
