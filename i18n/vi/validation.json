@@ -32,6 +32,8 @@
     "name_required": "Tên dịch vụ là bắt buộc.",
     "name_too_long": "Tên dịch vụ không được vượt quá 255 ký tự.",
     "description_must_be_string": "Mô tả dịch vụ phải là chuỗi hoặc null.",
+    "symptoms_must_be_string": "Triệu chứng phù hợp của dịch vụ phải là chuỗi hoặc null.",
+    "symptoms_too_long": "Triệu chứng phù hợp của dịch vụ không được vượt quá 1000 ký tự.",
     "price_must_be_number": "Giá dịch vụ phải là số.",
     "price_non_negative": "Giá dịch vụ phải lớn hơn hoặc bằng 0.",
     "duration_must_be_integer": "Thời lượng dịch vụ phải là số nguyên.",

@@ -50,6 +50,7 @@ export interface RecommendationServiceRecord {
   clinic_id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   price: string;
   duration_minutes: number;
   is_active: boolean;
@@ -71,6 +72,7 @@ export interface RecommendationService {
   id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   price: string;
   duration_minutes: number;
 }
@@ -131,6 +133,7 @@ function toService(record: RecommendationServiceRecord): RecommendationService {
     id: record.id,
     name: record.name,
     description: record.description ?? null,
+    symptoms: record.symptoms ?? null,
     // Giữ nguyên string từ DB, không tự đổi đơn vị/tiền tệ.
     price: record.price,
     duration_minutes: record.duration_minutes,
@@ -162,7 +165,9 @@ function buildClinicMatchText(clinic: RecommendationClinicRecord): string {
 }
 
 function buildServiceMatchText(service: RecommendationServiceRecord): string {
-  return [service.name, service.description ?? ''].filter(Boolean).join(' ');
+  return [service.name, service.description ?? '', service.symptoms ?? '']
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**
@@ -172,7 +177,8 @@ function buildServiceMatchText(service: RecommendationServiceRecord): string {
  * Quy tắc:
  * - Chỉ xét clinic/service đang active và chưa xoá mềm.
  * - So khớp trực tiếp triệu chứng/từ khoá với tên + description của clinic và
- *   service (không phân biệt dấu, hoa thường; ưu tiên khớp cụm, sau đó token).
+ *   tên + description + symptoms của service (không phân biệt dấu, hoa thường;
+ *   ưu tiên khớp cụm, sau đó token).
  * - Mỗi từ khoá của người dùng khớp mô tả clinic hoặc service: +3 một lần;
  *   mỗi service khớp thêm: +1.
  * - Đúng thành phố người dùng yêu cầu: +2.
@@ -452,7 +458,8 @@ export class ClinicRecommendationService {
 
   /**
    * Chỉ đọc dữ liệu phòng khám/dịch vụ đang active; so khớp trực tiếp theo
-   * tên + mô tả, không dùng bảng kiến thức/ontology.
+   * tên + mô tả + triệu chứng phù hợp của dịch vụ, không dùng bảng kiến
+   * thức/ontology.
    */
   async recommend(
     input: RecommendClinicsInput,

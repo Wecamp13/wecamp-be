@@ -37,6 +37,9 @@ export class ChatRecommendationServiceDto {
   @ApiProperty({ type: String, nullable: true })
   description!: string | null;
 
+  @ApiProperty({ type: String, nullable: true })
+  symptoms!: string | null;
+
   @ApiProperty({
     type: String,
     example: '200000.00',

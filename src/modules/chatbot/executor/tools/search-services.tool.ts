@@ -26,7 +26,7 @@ export interface SearchServicesData {
 }
 
 export const SEARCH_SERVICES_DESCRIPTION =
-  'Tìm dịch vụ đang hoạt động theo từ khoá khớp trực tiếp với tên/mô tả dịch vụ và mô tả phòng khám (keyword), có thể lọc theo thành phố (city). Không có alias/ontology: chỉ khớp từ có trong dữ liệu tên/mô tả. Trả kèm giá, thời gian và phòng khám cung cấp. Dùng khi hỏi giá dịch vụ, phòng nào có dịch vụ X, dịch vụ ở thành phố nào.';
+  'Tìm dịch vụ đang hoạt động theo từ khoá khớp trực tiếp với tên/mô tả/triệu chứng phù hợp của dịch vụ và tên/mô tả phòng khám (keyword), có thể lọc theo thành phố (city). Không có alias/ontology: chỉ khớp từ có trong dữ liệu tên/mô tả/triệu chứng. Trả kèm mô tả, triệu chứng phù hợp (nếu có), giá, thời gian và phòng khám cung cấp. Dùng khi hỏi giá dịch vụ, phòng nào có dịch vụ X, dịch vụ ở thành phố nào.';
 
 const TOOL_NAME = 'search_services' as const;
 const SEARCH_LIMIT = 20;

@@ -38,6 +38,7 @@ const serviceResponse: ChatResponseDto = {
           id: '20000000-0000-4000-8000-000000000001',
           name: 'General Check-up',
           description: null,
+          symptoms: 'Sốt, nôn, bỏ ăn',
           price: '200000.00',
           duration_minutes: 30,
         },

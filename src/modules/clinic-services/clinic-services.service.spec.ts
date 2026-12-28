@@ -24,6 +24,7 @@ describe('ClinicServicesService', () => {
     clinic_id: clinicId,
     name: 'Consultation',
     description: null,
+    symptoms: null,
     price: '50.00',
     duration_minutes: 30,
     is_active: true,
@@ -145,6 +146,7 @@ describe('ClinicServicesService', () => {
           clinic_id: activeService.clinic_id,
           name: activeService.name,
           description: activeService.description,
+          symptoms: activeService.symptoms,
           price: 50,
           duration_minutes: activeService.duration_minutes,
           is_active: activeService.is_active,
@@ -274,6 +276,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Consultation',
       description: null,
+      symptoms: null,
       price: 50,
       duration_minutes: 30,
       is_active: true,
@@ -381,6 +384,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: dto.name,
       description: null,
+      symptoms: null,
       price: dto.price,
       duration_minutes: dto.duration_minutes,
       is_active: true,
@@ -391,6 +395,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: dto.name,
       description: null,
+      symptoms: null,
       price: '45.5',
       duration_minutes: 30,
       is_active: true,
@@ -403,6 +408,7 @@ describe('ClinicServicesService', () => {
     const dto: CreateClinicServiceDto = {
       name: 'Grooming',
       description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
       price: 25,
       duration_minutes: 45,
       is_active: false,
@@ -415,7 +421,13 @@ describe('ClinicServicesService', () => {
       jti: 'clinic-admin-token',
     };
 
-    await service.createForClinic(clinicId, dto, clinicAdmin);
+    await expect(
+      service.createForClinic(clinicId, dto, clinicAdmin),
+    ).resolves.toMatchObject({
+      name: 'Grooming',
+      description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
+    });
 
     expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
       where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
@@ -425,6 +437,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Grooming',
       description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
       price: '25',
       duration_minutes: 45,
       is_active: false,
@@ -561,6 +574,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Updated consultation',
       description: null,
+      symptoms: null,
       price: 50,
       duration_minutes: 30,
       is_active: true,
@@ -582,11 +596,52 @@ describe('ClinicServicesService', () => {
     });
     expect(changes).not.toHaveProperty('price');
     expect(changes).not.toHaveProperty('description');
+    expect(changes).not.toHaveProperty('symptoms');
     expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith({
       id: activeService.id,
       clinic_id: clinicId,
       deleted_at: expect.anything(),
     });
+  });
+
+  it('updates and clears service symptoms without touching other fields', async () => {
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await service.updateForClinic(
+      clinicId,
+      activeService.id,
+      { symptoms: 'Sốt, nôn' },
+      admin,
+    );
+    expect(transactionClinicServiceRepository.update).toHaveBeenLastCalledWith(
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      expect.objectContaining({ symptoms: 'Sốt, nôn' }),
+    );
+
+    await service.updateForClinic(
+      clinicId,
+      activeService.id,
+      { symptoms: null },
+      admin,
+    );
+    expect(transactionClinicServiceRepository.update).toHaveBeenLastCalledWith(
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      expect.objectContaining({ symptoms: null }),
+    );
   });
 
   it('checks clinic assignment before updating for a CLINIC_ADMIN', async () => {
@@ -834,6 +889,7 @@ describe('ClinicServicesService.searchActiveServices', () => {
   ) =>
     Object.assign(new ClinicServiceEntity(), {
       description: null,
+      symptoms: null,
       price: '100.00',
       duration_minutes: 30,
       is_active: true,
@@ -915,6 +971,7 @@ describe('ClinicServicesService.searchActiveServices', () => {
           clinic_id: clinicB.id,
           name: 'Vaccination',
           description: null,
+          symptoms: null,
           price: '25.00',
           duration_minutes: 30,
         },
@@ -935,6 +992,7 @@ describe('ClinicServicesService.searchActiveServices', () => {
           clinic_id: sunrise.id,
           name: 'Vaccination',
           description: 'Routine vaccination',
+          symptoms: null,
           price: '350000.00',
           duration_minutes: 20,
         },
@@ -988,6 +1046,42 @@ describe('ClinicServicesService.searchActiveServices', () => {
       service.searchActiveServices({ keyword: 'health check' }),
     ).resolves.toMatchObject([
       { clinic: { id: sunrise.id }, service: { id: 'sunrise-checkup' } },
+    ]);
+  });
+
+  it('matches keywords in the optional service symptoms and returns them', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({
+        id: 'sunrise-checkup',
+        clinic_id: sunrise.id,
+        name: 'General Check-up',
+        description: 'Routine health check and consultation',
+        symptoms: 'Sốt, nôn, tiêu chảy, bỏ ăn',
+        price: '200000.00',
+        clinic: sunrise,
+      }),
+      makeService({
+        id: 'sunrise-vaccination',
+        clinic_id: sunrise.id,
+        name: 'Vaccination',
+        description: 'Routine vaccination',
+        symptoms: 'Phòng bệnh dại, care, parvo',
+        price: '350000.00',
+        duration_minutes: 20,
+        clinic: sunrise,
+      }),
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'tiêu chảy' }),
+    ).resolves.toMatchObject([
+      {
+        clinic: { id: sunrise.id },
+        service: {
+          id: 'sunrise-checkup',
+          symptoms: 'Sốt, nôn, tiêu chảy, bỏ ăn',
+        },
+      },
     ]);
   });
 

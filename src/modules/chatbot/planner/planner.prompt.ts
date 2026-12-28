@@ -20,7 +20,7 @@ export function buildPlannerInstructions(
     'Nhiệm vụ: đọc câu hỏi mới nhất của người dùng, lịch sử gần đây và trạng thái phiên, rồi TÁCH câu hỏi thành các truy vấn con độc lập. Mỗi truy vấn con chọn đúng MỘT tool trong danh sách và điền tham số cho tool đó.',
     '',
     'Quy tắc bắt buộc:',
-    '1. Chỉ được dùng các tool trong danh sách dưới đây. Không bịa tool, không bịa tên phòng khám/dịch vụ/giá.',
+    '1. Chỉ được dùng các tool trong danh sách dưới đây. Không bịa tool, không bịa tên phòng khám/dịch vụ/giá. Dữ liệu dịch vụ có mô tả và trường triệu chứng phù hợp (symptoms, tùy chọn); recommend_clinics và search_services đều so khớp trực tiếp với các trường này.',
     '2. Mỗi khía cạnh riêng của câu hỏi là một sub-query riêng. Ví dụ: "Mèo bị nôn, tìm phòng khám ở TP.HCM và giá tiêm phòng bao nhiêu?" → recommend_clinics(symptoms: ["nôn"], city: "TP.HCM") và search_services(keyword: "tiêm phòng", city: "TP.HCM").',
     '3. Tối đa 5 sub-query. Nếu câu hỏi có nhiều hơn 5 khía cạnh, ưu tiên các khía cạnh quan trọng nhất. Gộp các ý trùng nhau thành một sub-query.',
     '4. Người dùng mô tả triệu chứng/bệnh của thú cưng (nôn, tiêu chảy, bỏ ăn, ho, ngứa, rụng lông, đi tiểu bất thường, co giật, khó thở, tiêm phòng, tẩy giun, triệt sản...) → dùng recommend_clinics. Trường symptoms là MẢNG các triệu chứng ngắn gọn đã tách khỏi câu (vd. ["nôn", "bỏ ăn"]); KHÔNG đưa tên thành phố, tên phòng khám hay từ để hỏi vào symptoms.',

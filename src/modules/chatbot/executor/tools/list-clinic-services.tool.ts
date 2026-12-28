@@ -26,6 +26,7 @@ export interface ListedClinicService {
   id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   price: number;
   duration_minutes: number;
 }
@@ -40,7 +41,7 @@ export interface ListClinicServicesData {
 }
 
 export const LIST_CLINIC_SERVICES_DESCRIPTION =
-  'Liệt kê các dịch vụ đang hoạt động của MỘT phòng khám cụ thể (theo clinic_id hoặc clinic_name), kèm giá và thời gian thực hiện. Dùng khi hỏi "phòng khám X có những dịch vụ gì", "bảng giá dịch vụ của phòng khám X". Tối đa 100 dịch vụ.';
+  'Liệt kê các dịch vụ đang hoạt động của MỘT phòng khám cụ thể (theo clinic_id hoặc clinic_name), kèm mô tả, triệu chứng phù hợp (nếu có), giá và thời gian thực hiện. Dùng khi hỏi "phòng khám X có những dịch vụ gì", "bảng giá dịch vụ của phòng khám X". Tối đa 100 dịch vụ.';
 
 const TOOL_NAME = 'list_clinic_services' as const;
 const SERVICES_LIMIT = 100;
@@ -94,6 +95,7 @@ export class ListClinicServicesTool implements ChatbotTool<
           id: service.id,
           name: service.name,
           description: service.description ?? null,
+          symptoms: service.symptoms ?? null,
           price: Number(service.price),
           duration_minutes: service.duration_minutes,
         })),

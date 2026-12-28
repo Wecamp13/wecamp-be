@@ -77,6 +77,7 @@ export function buildRecommendationCards(
           id: service.id,
           name: service.name,
           description: service.description,
+          symptoms: service.symptoms ?? null,
           price: service.price,
           duration_minutes: service.duration_minutes,
         })),

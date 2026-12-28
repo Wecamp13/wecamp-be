@@ -70,6 +70,7 @@ export interface ActiveServiceSearchService {
   clinic_id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   /** Giữ nguyên string từ DB. */
   price: string;
   duration_minutes: number;
@@ -135,8 +136,9 @@ export class ClinicServicesService {
 
   /**
    * Tìm dịch vụ đang active (chưa xoá mềm) thuộc clinic đang active (chưa xoá
-   * mềm) theo từ khoá trên tên/mô tả dịch vụ, mô tả phòng khám và thành phố.
-   * Chỉ đọc dữ liệu, so khớp trực tiếp không dùng ontology/alias.
+   * mềm) theo từ khoá trên tên/mô tả/triệu chứng phù hợp của dịch vụ, tên/mô
+   * tả phòng khám và thành phố. Chỉ đọc dữ liệu, so khớp trực tiếp không dùng
+   * ontology/alias.
    */
   async searchActiveServices({
     keyword,
@@ -199,22 +201,28 @@ export class ClinicServicesService {
 
       const inName =
         matchAllServices || textMatchesQuery(keyword, service.name);
-      const inServiceDescription =
-        !inName && textMatchesQuery(keyword, service.description ?? '');
+      const inServiceDetails =
+        !inName &&
+        textMatchesQuery(
+          keyword,
+          [service.description ?? '', service.symptoms ?? '']
+            .filter(Boolean)
+            .join(' '),
+        );
       const inClinicDescription =
         !inName &&
-        !inServiceDescription &&
+        !inServiceDetails &&
         textMatchesQuery(
           keyword,
           [clinic.name, clinic.description ?? ''].filter(Boolean).join(' '),
         );
 
-      if (!inName && !inServiceDescription && !inClinicDescription) {
+      if (!inName && !inServiceDetails && !inClinicDescription) {
         continue;
       }
 
       matched.push({
-        rank: inName ? 0 : inServiceDescription ? 1 : 2,
+        rank: inName ? 0 : inServiceDetails ? 1 : 2,
         name: service.name,
         service,
       });
@@ -241,6 +249,7 @@ export class ClinicServicesService {
         clinic_id: service.clinic_id,
         name: service.name,
         description: service.description ?? null,
+        symptoms: service.symptoms ?? null,
         price: service.price,
         duration_minutes: service.duration_minutes,
       },
@@ -260,6 +269,7 @@ export class ClinicServicesService {
         clinic_id: clinicId,
         name: dto.name,
         description: dto.description ?? null,
+        symptoms: dto.symptoms ?? null,
         price: String(dto.price),
         duration_minutes: dto.duration_minutes,
         is_active: dto.is_active ?? true,
@@ -289,6 +299,7 @@ export class ClinicServicesService {
         ...(dto.description !== undefined
           ? { description: dto.description }
           : {}),
+        ...(dto.symptoms !== undefined ? { symptoms: dto.symptoms } : {}),
         ...(dto.price !== undefined ? { price: String(dto.price) } : {}),
         ...(dto.duration_minutes !== undefined
           ? { duration_minutes: dto.duration_minutes }
@@ -480,6 +491,7 @@ export class ClinicServicesService {
       clinic_id: service.clinic_id,
       name: service.name,
       description: service.description,
+      symptoms: service.symptoms ?? null,
       price: Number(service.price),
       duration_minutes: service.duration_minutes,
       is_active: service.is_active,

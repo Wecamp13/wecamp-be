@@ -27,6 +27,7 @@ function service(index: number) {
     id: `svc-${index}`,
     name: `Service ${index}`,
     description: null,
+    symptoms: null,
     price: '100000.00',
     duration_minutes: 30,
   };

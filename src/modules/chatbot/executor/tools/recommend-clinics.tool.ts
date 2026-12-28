@@ -22,7 +22,7 @@ export const RecommendClinicsArgsSchema = z.object({
 export type RecommendClinicsArgs = z.infer<typeof RecommendClinicsArgsSchema>;
 
 export const RECOMMEND_CLINICS_DESCRIPTION =
-  'Gợi ý phòng khám phù hợp nhất với triệu chứng của thú cưng. Truyền symptoms là MẢNG các triệu chứng đã tách khỏi câu hỏi (vd. ["nôn", "bỏ ăn"]), city nếu người dùng nêu thành phố, species nếu rõ loài (dog/cat/other/unknown). Trả về phòng khám + dịch vụ phù hợp + lý do + cảnh báo cấp cứu nếu có + thành phố/dịch vụ hiện có khi không khớp. Dùng khi người dùng mô tả triệu chứng/bệnh và muốn biết nên đưa thú cưng đến phòng khám nào.';
+  'Gợi ý phòng khám phù hợp nhất với triệu chứng của thú cưng. Truyền symptoms là MẢNG các triệu chứng đã tách khỏi câu hỏi (vd. ["nôn", "bỏ ăn"]), city nếu người dùng nêu thành phố, species nếu rõ loài (dog/cat/other/unknown). So khớp trực tiếp với tên/mô tả phòng khám và tên/mô tả/triệu chứng phù hợp của dịch vụ. Trả về phòng khám + dịch vụ phù hợp kèm mô tả/triệu chứng + lý do + cảnh báo cấp cứu nếu có + thành phố/dịch vụ hiện có khi không khớp. Dùng khi người dùng mô tả triệu chứng/bệnh và muốn biết nên đưa thú cưng đến phòng khám nào.';
 
 const TOOL_NAME = 'recommend_clinics' as const;
 

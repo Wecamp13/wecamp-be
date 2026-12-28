@@ -103,6 +103,7 @@ function service(
     clinic_id,
     name,
     description: null,
+    symptoms: null,
     price,
     duration_minutes: 30,
     is_active: true,
@@ -310,6 +311,40 @@ describe('recommendClinicsFromData', () => {
     expect(result.matches.length).toBe(3);
     expect(result.matches.every((match) => match.matched_on === 'general_checkup')).toBe(true);
     expect(result.matches[0].reasons.join(' ')).not.toContain('Chưa có dịch vụ chuyên biệt');
+  });
+
+  it('matches symptoms declared on a service even when its name and description do not match', () => {
+    const symptomService = service(
+      'sunrise-dermatology',
+      CLINIC_IDS.SUNRISE,
+      'Specialist visit',
+      '300000.00',
+      {
+        description: 'Focused consultation',
+        symptoms: 'Ngứa da, rụng lông, viêm da',
+      },
+    );
+
+    const result = recommendClinicsFromData(
+      [clinics[2]!],
+      [symptomService],
+      { symptoms: ['ngứa da'] },
+    );
+
+    expect(result.unmatched_symptoms).toEqual([]);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({
+      matched_on: 'symptom',
+      matched_terms: ['ngứa da'],
+      score: 4,
+      matched_services: [
+        {
+          id: 'sunrise-dermatology',
+          symptoms: 'Ngứa da, rụng lông, viêm da',
+        },
+      ],
+    });
+    expect(result.matches[0]!.reasons.join(' ')).toContain('Specialist visit');
   });
 
   it('matches directly against clinic descriptions and keeps the symptom match metadata', () => {

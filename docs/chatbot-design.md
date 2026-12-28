@@ -6,11 +6,13 @@ planner/synthesizer, session Redis, cấu hình và các điểm cần lưu ý.
 
 ## 1. Phạm vi & nguyên tắc
 
-- Chỉ đọc dữ liệu hiện có của `clinics` và `clinic_services` (không thêm bảng,
-  cột, migration hay sửa dữ liệu phòng khám/dịch vụ).
+- Chỉ đọc dữ liệu hiện có của `clinics` và `clinic_services`. Riêng
+  `clinic_services` có thêm cột tùy chọn `symptoms` (text, nullable) để phòng
+  khám khai báo triệu chứng phù hợp của dịch vụ; không thêm bảng ontology hay
+  sửa dữ liệu phòng khám/dịch vụ khi chạy chatbot.
 - Không dùng ontology/từ điển triệu chứng hay trang “Kiến thức chatbot”.
   Gợi ý/tìm kiếm so khớp trực tiếp từ khoá/triệu chứng với tên + mô tả của
-  phòng khám và dịch vụ hiện có.
+  phòng khám và tên + mô tả + `symptoms` của dịch vụ hiện có.
 - Phase A (ontology do ADMIN quản trị) và Phase B (geolocation/khoảng cách)
   đều không triển khai theo quyết định người dùng.
 - Planner (Groq) tách câu hỏi thành các sub-query; mỗi sub-query chọn đúng 1
@@ -74,7 +76,7 @@ Response (`ChatResponseDto`, được `TransformInterceptor` bọc thành
         "address": "...", "city": "...", "phone": "...", "email": "...", "logo_url": "..."
       },
       "services": [
-        { "id": "uuid", "name": "...", "description": "hoặc null", "price": "200000.00", "duration_minutes": 30 }
+        { "id": "uuid", "name": "...", "description": "hoặc null", "symptoms": "hoặc null", "price": "200000.00", "duration_minutes": 30 }
       ],
       "reasons": ["Có dịch vụ ... phù hợp ..."],
       "score": 6,
@@ -102,9 +104,9 @@ response lỗi 400/409/429/503 được mô tả trên handler.
 | --- | --- | --- | --- |
 | `search_clinics` | `name?, city?` | `ClinicsService.findAll` (limit `-1`, active + chưa xoá) | lọc city bằng alias bỏ dấu, trả tối đa 10 item + `total`, `available_cities`, `filters` |
 | `get_clinic_details` | `clinic_id?, clinic_name?` | `ClinicsService.findOne(id)` hoặc resolve theo tên qua `findAll` | tên khớp chính xác (bỏ dấu/hoa thường) được ưu tiên, sau đó `includes`, cuối cùng item đầu |
-| `list_clinic_services` | `clinic_id?, clinic_name?` | `ClinicServicesService.findActiveByClinic(clinicId, { page: 1, limit: 100 })` | chỉ service active, tối đa 100; giá trả dạng `number` (DTO `findActiveByClinic`) |
-| `search_services` | `keyword`, `city?` | `ClinicServicesService.searchActiveServices` (mới) | so khớp trực tiếp từ khoá với tên/mô tả dịch vụ + mô tả phòng khám (bỏ dấu); tối đa 20; giá giữ nguyên string từ DB |
-| `recommend_clinics` | `symptoms: string[]`, `city?`, `species?` | `ClinicRecommendationService.recommend` (mới) | so khớp trực tiếp theo tên + mô tả clinic/service; top 3 (tối đa 5); giá giữ nguyên string |
+| `list_clinic_services` | `clinic_id?, clinic_name?` | `ClinicServicesService.findActiveByClinic(clinicId, { page: 1, limit: 100 })` | chỉ service active, tối đa 100; kèm mô tả, `symptoms` (nếu có), giá trả dạng `number` (DTO `findActiveByClinic`) |
+| `search_services` | `keyword`, `city?` | `ClinicServicesService.searchActiveServices` (mới) | so khớp trực tiếp từ khoá với tên/mô tả/`symptoms` dịch vụ + tên/mô tả phòng khám (bỏ dấu); tối đa 20; kèm `symptoms`; giá giữ nguyên string từ DB |
+| `recommend_clinics` | `symptoms: string[]`, `city?`, `species?` | `ClinicRecommendationService.recommend` (mới) | so khớp trực tiếp theo tên + mô tả clinic và tên + mô tả + `symptoms` service; top 3 (tối đa 5); kèm `symptoms` trong service trả về; giá giữ nguyên string |
 
 Tool result chuẩn: `{ ok, tool, data: object | null, error: string | null }`.
 Lỗi tool luôn trả message tiếng Việt an toàn (không stack trace); tool không
@@ -114,25 +116,27 @@ tự throw ra ngoài.
 
 - Query repository `find` với `is_active = true`, `deleted_at IS NULL` cho cả
   service và clinic, `relations: { clinic: true }`, `order: { name: 'ASC', id: 'ASC' }`.
-- So khớp trực tiếp `keyword` với tên/mô tả service và tên/mô tả phòng khám
-  (`textMatchesQuery`: chuẩn hoá bỏ dấu/hoa thường, ưu tiên khớp nguyên cụm,
-  sau đó token có nghĩa; không alias/ontology). Không dịch từ khoá giữa Việt
-  và Anh: chỉ khớp từ thực sự có trong tên/mô tả dữ liệu. Item khớp ở tên xếp
-  trước khớp ở mô tả dịch vụ, rồi mới đến mô tả phòng khám; lọc city bằng
-  alias thành phố bỏ dấu (`TP.HCM` ↔ `Ho Chi Minh City`, `Hà Nội` ↔ `Ha Noi`).
+- So khớp trực tiếp `keyword` với tên/mô tả/`symptoms` service và tên/mô tả
+  phòng khám (`textMatchesQuery`: chuẩn hoá bỏ dấu/hoa thường, ưu tiên khớp
+  nguyên cụm, sau đó token có nghĩa; không alias/ontology). Không dịch từ khoá
+  giữa Việt và Anh: chỉ khớp từ thực sự có trong tên/mô tả/`symptoms` dữ liệu.
+  Item khớp ở tên xếp trước khớp ở mô tả/`symptoms` dịch vụ, rồi mới đến mô tả
+  phòng khám; lọc city bằng alias thành phố bỏ dấu (`TP.HCM` ↔
+  `Ho Chi Minh City`, `Hà Nội` ↔ `Ha Noi`).
 - **Từ khoá generic** (`dịch vụ`, `bảng giá`, `danh sách dịch vụ`, `menu`,
   `services`, `all`, `giá`, `chi phí`...) được hiểu là "liệt kê toàn bộ dịch
   vụ active" (có lọc city nếu có) thay vì tìm chuỗi con — vì `dịch vụ` không
   khớp tên/mô tả tiếng Anh của dữ liệu hiện có.
 - `limit` mặc định 20, tối đa 50; `keyword` rỗng trả `[]` không query.
 
-### 4.2 `ClinicRecommendationService` — so khớp mô tả trực tiếp
+### 4.2 `ClinicRecommendationService` — so khớp mô tả + triệu chứng trực tiếp
 
 - Chuẩn hoá text: lowercase, bỏ dấu NFD + `đ → d`, gộp khoảng trắng.
 - Không có bảng/từ điển triệu chứng. Mỗi triệu chứng/từ khoá người dùng được
   so khớp trực tiếp với:
   - văn bản `clinic.name + clinic.description` (mô tả phòng khám),
-  - văn bản `service.name + service.description` (mô tả dịch vụ).
+  - văn bản `service.name + service.description + service.symptoms` (tên, mô tả
+    và triệu chứng phù hợp do phòng khám khai báo cho dịch vụ).
 - Quy tắc so khớp (`utils/description-match.util.ts`):
   - Ưu tiên khớp nguyên cụm sau chuẩn hoá bỏ dấu (ví dụ `tiêm phòng` khớp
     `tiem phong`).
@@ -140,7 +144,7 @@ tự throw ra ngoài.
     loài/từ chỉ ý định; chấp nhận tiền tố token ≥ 4 ký tự để xử lý số nhiều
     tiếng Anh đơn giản (`vaccination` ↔ `vaccinations`).
   - Không dịch nghĩa/alias Việt–Anh: từ khoá phải xuất hiện (gần đúng) trong
-    tên hoặc mô tả dữ liệu.
+    tên, mô tả hoặc `symptoms` của dữ liệu.
 - Scoring thuần trên dữ liệu:
   - +3 cho mỗi triệu chứng/từ khoá khớp mô tả clinic hoặc ít nhất một dịch vụ
     của clinic đó (chỉ cộng một lần cho mỗi từ khoá mỗi clinic);
@@ -148,15 +152,16 @@ tự throw ra ngoài.
   - +2 nếu `clinic.city` khớp thành phố người dùng (so bỏ dấu).
 - Không trừ/cộng theo loài vì DB không có dữ liệu phân loại loài; nếu người
   dùng nêu `species` (dog/cat/other/unknown) trả `species_note` giải thích.
-- Không có clinic nào khớp mô tả chuyên biệt → fallback clinic có dịch vụ
-  khám tổng quát/tư vấn (nhận diện bằng danh sách cụm cố định trong code, không
-  phải ontology) với `matched_on: 'general_checkup'`.
+- Không có clinic nào khớp mô tả/`symptoms` chuyên biệt → fallback clinic có
+  dịch vụ khám tổng quát/tư vấn (nhận diện bằng danh sách cụm cố định trong
+  code, không phải ontology) với `matched_on: 'general_checkup'`.
 - City không có clinic → `matches: []`, `available_cities`,
   `clinics_without_city`.
 - Emergency term (danh sách cố định trong code) → `emergency: true`,
   `emergency_terms`, `emergency_advice`.
 - Luôn kèm `available_cities`, `available_services`, `unmatched_symptoms`
-  (triệu chứng không khớp mô tả clinic/dịch vụ active nào), `total_matched`.
+  (triệu chứng không khớp mô tả clinic/tên-mô tả-`symptoms` dịch vụ active
+  nào), `total_matched`.
 - Chỉ đọc record `is_active = true`, `deleted_at IS NULL` (cả clinic/service).
 
 ## 5. Planner
