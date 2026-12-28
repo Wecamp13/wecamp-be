@@ -15,6 +15,7 @@ import {
 import { todayInAppTimezone } from '../../common/utils/date.util.js';
 import { MedicalRecordEntity } from '../medical-records/entities/medical-record.entity.js';
 import type { CreateVaccinationDto } from './dto/create-vaccination.dto.js';
+import type { UpdateVaccinationDto } from './dto/update-vaccination.dto.js';
 import type { VaccinationWriteDto } from './dto/vaccination-write-response.dto.js';
 import { VaccinationSource } from './enums/vaccination-source.enum.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
@@ -79,17 +80,7 @@ export class VaccinationsService {
       petId,
       recordId,
     );
-    if (
-      administered_at > todayInAppTimezone() ||
-      (context.date_of_birth && administered_at < context.date_of_birth)
-    )
-      throw new BadRequestException(
-        this.i18n.t('errors.vaccinations.invalid_date'),
-      );
-    if (next_due_at && next_due_at <= administered_at)
-      throw new BadRequestException(
-        this.i18n.t('errors.vaccinations.invalid_due_date'),
-      );
+    this.validateDates(administered_at, next_due_at, context.date_of_birth);
 
     const source = {
       [RoleEnum.CUSTOMER]: VaccinationSource.SELF_REPORTED,
@@ -118,21 +109,40 @@ export class VaccinationsService {
       const { id, created_at, updated_at } = result.generatedMaps[0];
       return { ...fields, id, created_at, updated_at };
     } catch (error) {
-      if (error instanceof QueryFailedError) {
-        const driver = error.driverError as {
-          code?: string;
-          constraint?: string;
-        };
-        if (
-          driver.code === '23505' &&
-          driver.constraint === 'uq_vaccination_active_pet_vaccine_date'
-        )
-          throw new ConflictException(
-            this.i18n.t('errors.vaccinations.duplicate'),
-          );
-      }
-      throw error;
+      this.rethrowWriteError(error);
     }
+  }
+
+  private validateDates(
+    administered: string,
+    due: string | null | undefined,
+    birth: string | null,
+  ) {
+    if (administered > todayInAppTimezone() || (birth && administered < birth))
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.invalid_date'),
+      );
+    if (due && due <= administered)
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.invalid_due_date'),
+      );
+  }
+
+  private rethrowWriteError(error: unknown): never {
+    if (error instanceof QueryFailedError) {
+      const driver = error.driverError as {
+        code?: string;
+        constraint?: string;
+      };
+      if (
+        driver.code === '23505' &&
+        driver.constraint === 'uq_vaccination_active_pet_vaccine_date'
+      )
+        throw new ConflictException(
+          this.i18n.t('errors.vaccinations.duplicate'),
+        );
+    }
+    throw error;
   }
 
   private async creationContext(
@@ -221,19 +231,7 @@ export class VaccinationsService {
     scope: QueryVaccinationDto['scope'],
   ): Promise<VaccinationDetailsDto> {
     const { qb, role } = this.scopedRecords(viewer, scope);
-    const record = await this.selectSummary(qb)
-      .addSelect([
-        'v.medical_record_id',
-        'v.batch_number',
-        'v.notes',
-        'v.created_at',
-        'v.updated_at',
-        'v.created_by_user_id',
-      ])
-      .andWhere('v.id = :id', { id })
-      .getOne();
-    if (!record)
-      throw new NotFoundException(this.i18n.t('errors.vaccinations.not_found'));
+    const { record } = await this.loadRecord(qb, id);
     return {
       ...this.toSummary(record),
       medical_record_id: record.medical_record_id,
@@ -243,6 +241,128 @@ export class VaccinationsService {
       updated_at: record.updated_at,
       ...vaccinationPermissions(role, viewer.sub, record),
     };
+  }
+
+  private async loadRecord(
+    qb: SelectQueryBuilder<VaccinationRecordEntity>,
+    id: string,
+  ) {
+    const { entities, raw } = await this.selectSummary(qb)
+      .addSelect([
+        'pet.deleted_at',
+        'pet.date_of_birth',
+        'clinic.is_active',
+        'clinic.deleted_at',
+        'v.recorded_by_clinic_id',
+        'v.medical_record_id',
+        'v.batch_number',
+        'v.notes',
+        'v.created_at',
+        'v.updated_at',
+        'v.created_by_user_id',
+      ])
+      // Preserve PostgreSQL microseconds for the conditional update.
+      .addSelect('v.updated_at::text', 'version')
+      .andWhere('v.id = :id', { id })
+      .getRawAndEntities<{ version: string }>();
+    const [record] = entities;
+    if (!record)
+      throw new NotFoundException(this.i18n.t('errors.vaccinations.not_found'));
+    return { record, version: raw[0].version };
+  }
+
+  async update(
+    viewer: VaccinationViewer,
+    id: string,
+    scope: QueryVaccinationDto['scope'],
+    dto: Readonly<UpdateVaccinationDto>,
+  ): Promise<VaccinationWriteDto> {
+    const { qb, role } = this.scopedRecords(viewer, scope);
+    if (!Object.values(dto).some((value) => value !== undefined))
+      throw new BadRequestException(
+        this.i18n.t('errors.vaccinations.empty_update'),
+      );
+
+    const loadEditable = async () => {
+      const snapshot = await this.loadRecord(
+        this.scopedRecords(viewer, scope).qb,
+        id,
+      );
+      if (!vaccinationPermissions(role, viewer.sub, snapshot.record).can_edit)
+        throw new ForbiddenException(
+          this.i18n.t('errors.vaccinations.update_forbidden'),
+        );
+      return snapshot;
+    };
+    const { record, version } = await loadEditable();
+    const changes = this.updateFields(dto, record);
+    const editable = qb.select('v.id').andWhere('v.id = :id', { id });
+    if (role === RoleEnum.CLINIC_ADMIN)
+      editable
+        .innerJoin('v.recorded_by_clinic', 'clinic')
+        .andWhere(
+          'pet.deleted_at IS NULL AND clinic.is_active = TRUE AND clinic.deleted_at IS NULL',
+        );
+
+    const update = this.records
+      .createQueryBuilder()
+      .update()
+      .set(changes)
+      .where(`id IN (${editable.getQuery()})`, editable.getParameters())
+      .andWhere(vaccinationWriteCriteria(role, viewer.sub))
+      .andWhere('deleted_at IS NULL AND updated_at = :version', { version })
+      .returning(
+        'id, pet_id, medical_record_id, recorded_by_clinic_id, source, vaccine_name, administered_at::text AS administered_at, next_due_at::text AS next_due_at, batch_number, administering_clinic_name, notes, created_at, updated_at',
+      );
+    const result = await update
+      .execute()
+      .catch((error: unknown) => this.rethrowWriteError(error));
+    if (!result.affected) {
+      // Distinguish a delete or permission change from a concurrent edit.
+      await loadEditable();
+      throw new ConflictException(
+        this.i18n.t('errors.vaccinations.concurrent_update'),
+      );
+    }
+    return result.raw[0] as VaccinationWriteDto;
+  }
+
+  private updateFields(
+    dto: Readonly<UpdateVaccinationDto>,
+    record: VaccinationRecordEntity,
+  ) {
+    const changes: Partial<VaccinationRecordEntity> = {};
+    if (dto.vaccine_name !== undefined) changes.vaccine_name = dto.vaccine_name;
+    if (dto.notes !== undefined) changes.notes = dto.notes || null;
+    if (dto.batch_number !== undefined)
+      changes.batch_number = dto.batch_number || null;
+    if (dto.administering_clinic_name !== undefined) {
+      if (
+        record.medical_record_id ||
+        record.recorded_by_clinic_id ||
+        record.source === VaccinationSource.CLINIC_RECORDED
+      )
+        throw new BadRequestException(
+          this.i18n.t('errors.vaccinations.clinic_locked'),
+        );
+      changes.administering_clinic_name = dto.administering_clinic_name || null;
+    }
+    if (dto.administered_at !== undefined || dto.next_due_at !== undefined) {
+      const administered = dto.administered_at ?? record.administered_at;
+      if (dto.administered_at !== undefined)
+        changes.administered_at = administered;
+      if (dto.next_due_at !== undefined) changes.next_due_at = dto.next_due_at;
+      else if (administered !== record.administered_at)
+        changes.next_due_at = null;
+      this.validateDates(
+        administered,
+        changes.next_due_at === undefined
+          ? record.next_due_at
+          : changes.next_due_at,
+        record.pet.date_of_birth,
+      );
+    }
+    return changes;
   }
 
   async remove(

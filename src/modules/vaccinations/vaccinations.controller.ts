@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -54,7 +55,9 @@ import {
 } from './dto/vaccination-details.dto.js';
 import { ParseVaccinationIdPipe } from './parse-vaccination-id.pipe.js';
 import { CreateVaccinationDto } from './dto/create-vaccination.dto.js';
+import { UpdateVaccinationDto } from './dto/update-vaccination.dto.js';
 import {
+  UpdatedVaccinationResponseDto,
   VaccinationWriteResponseDto,
   type VaccinationWriteDto,
 } from './dto/vaccination-write-response.dto.js';
@@ -70,7 +73,8 @@ function vaccinationPipe(expectedType: new () => object) {
       for (const error of errors) {
         if (error.constraints?.whitelistValidation)
           error.constraints.whitelistValidation =
-            expectedType === CreateVaccinationDto
+            expectedType === CreateVaccinationDto ||
+            expectedType === UpdateVaccinationDto
               ? 'validation.vaccinations.unexpected_field'
               : 'validation.vaccinations.unexpected_query';
       }
@@ -138,6 +142,53 @@ export class VaccinationsController {
     query: Readonly<QueryVaccinationDetailsDto>,
   ): Promise<VaccinationDetailsDto> {
     return this.vaccinations.findOne(request.user, id, query.scope);
+  }
+
+  @Patch(':id')
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @ApiOperation({
+    summary: 'Cập nhật một phần bản ghi tiêm chủng',
+    description:
+      'Tài khoản nhiều vai trò phải chọn scope. Gửi ít nhất một trường. Đổi ngày tiêm mà không gửi next_due_at sẽ xóa ngày nhắc cũ. Gửi null để xóa trường tùy chọn. Không được đổi thú cưng, bệnh án, nguồn hoặc phòng khám ghi nhận. Chỉ ADMIN được sửa lịch sử khi thú cưng đã xóa hoặc phòng khám ghi nhận đã ngừng hoạt động.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ type: QueryVaccinationDetailsDto })
+  @ApiBody({
+    type: UpdateVaccinationDto,
+    examples: {
+      notes: { value: { notes: 'Đã đối chiếu sổ tiêm.' } },
+      changeDate: {
+        value: { administered_at: '2026-12-15', next_due_at: '2027-12-15' },
+      },
+      clear: { value: { next_due_at: null, batch_number: null } },
+    },
+  })
+  @ApiOkResponse({ type: UpdatedVaccinationResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Dữ liệu trống, không hợp lệ hoặc chứa trường bị khóa.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Chưa đăng nhập hoặc phiên không hợp lệ.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Không có quyền sử dụng scope hoặc sửa bản ghi.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Không tìm thấy bản ghi trong phạm vi được xem.',
+  })
+  @ApiConflictResponse({
+    description: 'Trùng mũi tiêm hoặc bản ghi vừa được cập nhật.',
+  })
+  @UseFilters(new I18nValidationExceptionFilter({ detailedErrors: false }))
+  update(
+    @Req() request: RequestWithUser,
+    @Param('id', ParseVaccinationIdPipe) id: string,
+    @Query(vaccinationPipe(QueryVaccinationDetailsDto))
+    query: Readonly<QueryVaccinationDetailsDto>,
+    @Body(vaccinationPipe(UpdateVaccinationDto))
+    dto: Readonly<UpdateVaccinationDto>,
+  ): Promise<VaccinationWriteDto> {
+    return this.vaccinations.update(request.user, id, query.scope, dto);
   }
 
   @Delete(':id')

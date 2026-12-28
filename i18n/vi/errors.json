@@ -1,5 +1,9 @@
 {
   "vaccinations": {
+    "empty_update": "Vui lòng nhập ít nhất một trường cần cập nhật.",
+    "update_forbidden": "Bạn không có quyền sửa bản ghi tiêm chủng này.",
+    "clinic_locked": "Không thể sửa tên nơi tiêm khi mũi tiêm do phòng khám ghi nhận hoặc đã liên kết với phòng khám hay bệnh án.",
+    "concurrent_update": "Bản ghi tiêm chủng vừa được cập nhật. Vui lòng tải lại và thử lại.",
     "record_forbidden": "Không thể liên kết bệnh án với mũi tiêm tự khai.",
     "record_required": "Vui lòng chọn bệnh án để ghi nhận mũi tiêm tại phòng khám.",
     "clinic_derived": "Không nhập tên phòng khám khi đã liên kết bệnh án.",

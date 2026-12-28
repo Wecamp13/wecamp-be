@@ -20,3 +20,9 @@ export class VaccinationWriteResponseDto extends OmitType(ApiResponseDto, [
   @ApiProperty({ example: 201 }) code!: number;
   @ApiProperty({ type: VaccinationWriteDto }) data!: VaccinationWriteDto;
 }
+
+export class UpdatedVaccinationResponseDto extends OmitType(ApiResponseDto, [
+  'data',
+]) {
+  @ApiProperty({ type: VaccinationWriteDto }) data!: VaccinationWriteDto;
+}
