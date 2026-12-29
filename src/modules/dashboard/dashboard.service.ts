@@ -9,7 +9,9 @@ import { MedicalRecordsService } from '../medical-records/medical-records.servic
 import type { MedicalRecordViewer } from '../medical-records/medical-records.service.js';
 import type {
   AppointmentStatisticsQueryDto,
+  DashboardOverviewQueryDto,
   DashboardPeriod,
+  DashboardResponsePeriod,
 } from './dto/dashboard-query.dto.js';
 import type {
   AppointmentStatisticsResponseDto,
@@ -118,6 +120,35 @@ function makeBuckets(
   return result;
 }
 
+function resolveDateWindow(query: DashboardOverviewQueryDto): {
+  period: DashboardResponsePeriod;
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+} {
+  if (query.from_date && query.to_date) {
+    const start = new Date(`${query.from_date}T00:00:00.000Z`);
+    const end = new Date(`${query.to_date}T00:00:00.000Z`);
+    const dayCount = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+    return {
+      period: 'custom',
+      startDate: query.from_date,
+      endDate: query.to_date,
+      dayCount,
+    };
+  }
+
+  const period = query.period ?? '30d';
+  const endDate = todayInProjectTimezone();
+  const dayCount = PERIOD_DAYS[period];
+  return {
+    period,
+    startDate: addDays(endDate, -(dayCount - 1)),
+    endDate,
+    dayCount,
+  };
+}
+
 @Injectable()
 export class DashboardService {
   constructor(
@@ -130,10 +161,12 @@ export class DashboardService {
     viewer: Viewer,
     query: AppointmentStatisticsQueryDto,
   ): Promise<AppointmentStatisticsResponseDto> {
-    const period = query.period ?? '30d';
-    const endDate = todayInProjectTimezone();
-    const startDate = addDays(endDate, -(PERIOD_DAYS[period] - 1));
-    const groupBy = query.group_by ?? (period === '7d' ? 'day' : 'week');
+    const { period, startDate, endDate, dayCount } = resolveDateWindow(query);
+    const defaultGroupBy =
+      period === '7d' || (period === 'custom' && dayCount <= 14)
+        ? 'day'
+        : 'week';
+    const groupBy = query.group_by ?? defaultGroupBy;
 
     const scoped = this.appointments.createQueryBuilder('appointment');
     applyAppointmentScope(scoped, viewer, 'appointment');
@@ -197,9 +230,9 @@ export class DashboardService {
 
   async overview(
     viewer: Viewer,
-    period: DashboardPeriod = '30d',
+    query: DashboardOverviewQueryDto,
   ): Promise<DashboardOverviewResponseDto> {
-    const stats = await this.appointmentStatistics(viewer, { period });
+    const stats = await this.appointmentStatistics(viewer, query);
     return {
       period: stats.period,
       start_date: stats.start_date,
@@ -222,6 +255,7 @@ export class DashboardService {
     applyAppointmentScope(query, viewer, 'appointment');
 
     const rows = (await query
+      .withDeleted()
       .leftJoinAndSelect('appointment.pet', 'pet')
       .leftJoinAndSelect('appointment.clinic', 'clinic')
       .leftJoinAndSelect('appointment.clinic_service', 'clinic_service')
@@ -264,10 +298,9 @@ export class DashboardService {
 
   async popularServices(
     viewer: Viewer,
-    period: DashboardPeriod = '30d',
+    rangeQuery: AppointmentStatisticsQueryDto,
   ): Promise<DashboardPopularServicesResponseDto> {
-    const endDate = todayInProjectTimezone();
-    const startDate = addDays(endDate, -(PERIOD_DAYS[period] - 1));
+    const { period, startDate, endDate } = resolveDateWindow(rangeQuery);
     const serviceNameSql =
       "COALESCE(NULLIF(BTRIM(appointment.service_name_snapshot), ''), NULLIF(BTRIM(clinic_service.name), ''))";
     const serviceKeySql = `COALESCE(appointment.clinic_service_id::text, appointment.clinic_id::text || ':' || LOWER(BTRIM(${serviceNameSql})))`;

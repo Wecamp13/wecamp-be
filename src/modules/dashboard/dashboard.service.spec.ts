@@ -243,7 +243,7 @@ describe('DashboardService appointment statistics', () => {
 
     const result = await service.overview(
       { sub: USER_ID, roles: [RoleEnum.ADMIN] },
-      '30d',
+      { period: '30d' },
     );
 
     expect(result.cards).toEqual({
@@ -253,6 +253,69 @@ describe('DashboardService appointment statistics', () => {
       appointments_completed: 6,
       appointments_rejected: 4,
       appointments_cancelled: 5,
+    });
+  });
+
+  it('loads soft-deleted pet and clinic relations for recent appointments', async () => {
+    const queryOrder: string[] = [];
+    const createdAt = new Date('2026-12-25T10:15:00.000Z');
+    const deletedAt = new Date('2026-12-26T10:15:00.000Z');
+    const appointment = {
+      id: 'appointment-id',
+      appointment_date: '2026-12-28',
+      status: AppointmentStatusEnum.PENDING,
+      service_name_snapshot: 'Wellness check',
+      clinic_service: null,
+      pet: { id: 'pet-id', name: 'Mochi', deleted_at: deletedAt },
+      clinic: { id: 'clinic-id', name: 'PetCare Clinic', deleted_at: deletedAt },
+      created_at: createdAt,
+    };
+
+    vi.spyOn(SelectQueryBuilder.prototype, 'withDeleted').mockImplementation(
+      function (this: SelectQueryBuilder<ObjectLiteral>) {
+        queryOrder.push('withDeleted');
+        return this;
+      },
+    );
+    vi.spyOn(
+      SelectQueryBuilder.prototype,
+      'leftJoinAndSelect',
+    ).mockImplementation(
+      function (
+        this: SelectQueryBuilder<ObjectLiteral>,
+        ...args: Parameters<SelectQueryBuilder<ObjectLiteral>['leftJoinAndSelect']>
+      ) {
+        queryOrder.push(String(args[0]));
+        return this;
+      },
+    );
+    vi.spyOn(SelectQueryBuilder.prototype, 'getMany').mockResolvedValue([
+      appointment,
+    ] as never);
+
+    const result = await service.recentAppointments({
+      sub: USER_ID,
+      roles: [RoleEnum.ADMIN],
+    });
+
+    expect(queryOrder).toEqual([
+      'withDeleted',
+      'appointment.pet',
+      'appointment.clinic',
+      'appointment.clinic_service',
+    ]);
+    expect(result).toEqual({
+      items: [
+        {
+          id: 'appointment-id',
+          appointment_date: '2026-12-28',
+          status: AppointmentStatusEnum.PENDING,
+          service_name: 'Wellness check',
+          pet: { id: 'pet-id', name: 'Mochi' },
+          clinic: { id: 'clinic-id', name: 'PetCare Clinic' },
+          created_at: createdAt.toISOString(),
+        },
+      ],
     });
   });
 
@@ -269,7 +332,7 @@ describe('DashboardService appointment statistics', () => {
       examined_at: examinedAt,
     };
     recentForDashboard.mockResolvedValue([record]);
-    const viewer = { sub: USER_ID, roles: [RoleEnum.CUSTOMER] };
+    const viewer = { sub: USER_ID, roles: [RoleEnum.CLINIC_ADMIN] };
 
     await expect(service.recentMedicalRecords(viewer)).resolves.toEqual({
       items: [{ ...record, examined_at: examinedAt.toISOString() }],
@@ -297,9 +360,9 @@ describe('DashboardService appointment statistics', () => {
         return Promise.resolve(rows as ObjectLiteral[]);
       },
     );
-    const viewer = { sub: USER_ID, roles: [RoleEnum.CUSTOMER] };
+    const viewer = { sub: USER_ID, roles: [RoleEnum.CLINIC_ADMIN] };
 
-    await expect(service.popularServices(viewer, '7d')).resolves.toEqual({
+    await expect(service.popularServices(viewer, { period: '7d' })).resolves.toEqual({
       period: '7d',
       start_date: '2026-12-20',
       end_date: '2026-12-26',
@@ -313,7 +376,8 @@ describe('DashboardService appointment statistics', () => {
         },
       ],
     });
-    expect(sql).toContain('"appointment"."requested_by" =');
+    expect(sql).toContain('scope_clinic_admin');
+    expect(sql).toContain('"appointment"."clinic_id" IN');
     expect(sql).toContain('"appointment"."appointment_date" BETWEEN');
     expect(sql).toContain('"appointment"."status" IN');
     expect(params).toContain(USER_ID);
@@ -393,6 +457,34 @@ describe('DashboardService appointment statistics', () => {
       expect(result.start_date).toBe('2026-09-28');
       expect(result.end_date).toBe('2026-12-26');
       expect(result.series).toHaveLength(90);
+    });
+
+    it('uses an inclusive custom range and defaults short custom ranges to daily buckets', async () => {
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        function (this: SelectQueryBuilder<ObjectLiteral>) {
+          const [sql, params] = this.getQueryAndParameters();
+          queries.push({ sql, params });
+          return Promise.resolve([]);
+        },
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { from_date: '2026-12-01', to_date: '2026-12-14' },
+      );
+
+      expect(result).toMatchObject({
+        period: 'custom',
+        start_date: '2026-12-01',
+        end_date: '2026-12-14',
+        group_by: 'day',
+      });
+      expect(result.series).toHaveLength(14);
+      for (const query of queries) {
+        expect(query.params).toContain('2026-12-01');
+        expect(query.params).toContain('2026-12-14');
+      }
     });
   });
 
@@ -680,7 +772,7 @@ describe('DashboardService appointment statistics', () => {
 
       const result = await service.overview(
         { sub: USER_ID, roles: [RoleEnum.ADMIN] },
-        '7d',
+        { period: '7d' },
       );
 
       expect(result.cards.appointments_total).toBe(15);

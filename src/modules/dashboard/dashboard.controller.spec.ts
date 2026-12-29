@@ -9,10 +9,9 @@ import {
 } from './dto/dashboard-query.dto.js';
 import { DashboardController } from './dashboard.controller.js';
 
-const ALL_DASHBOARD_ROLES = [
+const INTERNAL_DASHBOARD_ROLES = [
   RoleEnum.ADMIN,
   RoleEnum.CLINIC_ADMIN,
-  RoleEnum.CUSTOMER,
 ];
 
 describe('DashboardController contract', () => {
@@ -22,15 +21,13 @@ describe('DashboardController contract', () => {
     'recentAppointments',
     'recentMedicalRecords',
   ] as const)(
-    '%s allows only the three scoped dashboard roles',
+    '%s allows only Admin and Clinic Admin',
     (methodName) => {
       const handler = Object.getOwnPropertyDescriptor(
         DashboardController.prototype,
         methodName,
       )?.value;
-      expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual(
-        ALL_DASHBOARD_ROLES,
-      );
+      expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual(INTERNAL_DASHBOARD_ROLES);
     },
   );
 
@@ -46,7 +43,7 @@ describe('DashboardController contract', () => {
   });
 
   it('forwards the signed-in viewer to the recent appointment service', async () => {
-    const viewer = { sub: 'viewer-id', roles: [RoleEnum.CUSTOMER] };
+    const viewer = { sub: 'viewer-id', roles: [RoleEnum.CLINIC_ADMIN] };
     const dashboard = {
       recentAppointments: vi.fn().mockResolvedValue({ items: [] }),
     };
@@ -59,7 +56,7 @@ describe('DashboardController contract', () => {
   });
 
   it('forwards the signed-in viewer to the medical-record service path', async () => {
-    const viewer = { sub: 'viewer-id', roles: [RoleEnum.CUSTOMER] };
+    const viewer = { sub: 'viewer-id', roles: [RoleEnum.ADMIN] };
     const dashboard = {
       recentMedicalRecords: vi.fn().mockResolvedValue({ items: [] }),
     };
@@ -84,11 +81,11 @@ describe('DashboardController contract', () => {
     await expect(
       controller.popularServices({ user: viewer } as never, query),
     ).resolves.toEqual({ period: '7d', items: [] });
-    expect(dashboard.popularServices).toHaveBeenCalledWith(viewer, '7d');
+    expect(dashboard.popularServices).toHaveBeenCalledWith(viewer, query);
   });
 
-  it('defaults the overview period to 30 calendar days', () => {
-    expect(new DashboardOverviewQueryDto().period).toBe('30d');
+  it('leaves default period resolution to the service', () => {
+    expect(new DashboardOverviewQueryDto().period).toBeUndefined();
   });
 
   it.each(['7d', '30d', '90d'] as const)(
@@ -106,6 +103,27 @@ describe('DashboardController contract', () => {
     expect(
       validateSync(query).some((error) => error.property === 'period'),
     ).toBe(true);
+  });
+
+  it('accepts a complete custom date range without a period', () => {
+    const query = Object.assign(new DashboardOverviewQueryDto(), {
+      from_date: '2026-12-01',
+      to_date: '2026-12-29',
+    });
+    expect(validateSync(query)).toHaveLength(0);
+  });
+
+  it.each([
+    { from_date: '2026-12-01' },
+    { from_date: '2026-12-29', to_date: '2026-12-01' },
+    { from_date: '2026-01-01', to_date: '2026-04-01' },
+    { period: '30d', from_date: '2026-12-01', to_date: '2026-12-29' },
+    { from_date: '2026-02-30', to_date: '2026-03-01' },
+  ])('rejects an invalid custom range: %o', (range) => {
+    const query = Object.assign(new DashboardOverviewQueryDto(), range);
+    expect(validateSync(query).some((error) =>
+      error.property === 'from_date' || error.property === 'to_date',
+    )).toBe(true);
   });
 
   it.each(['day', 'week'] as const)(
