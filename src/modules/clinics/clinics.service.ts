@@ -30,6 +30,7 @@ import { ClinicAdminEntity } from './entities/clinic-admin.entity.js';
 import { ClinicEntity } from './entities/clinic.entity.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
 import { RoleEntity } from '../roles/entities/role.entity.js';
+import { ClinicListPublicDto } from './dto/clinic-list-public.dto.js';
 
 const CLINIC_SORT_FIELDS = ['name', 'city', 'created_at'];
 const CLINIC_ADMIN_SORT_FIELDS = ['joined_at'];
@@ -39,8 +40,10 @@ export class ClinicsService {
   constructor(
     @InjectRepository(ClinicEntity)
     private readonly clinics: Repository<ClinicEntity>,
+
     @InjectRepository(ClinicAdminEntity)
     private readonly clinicAdmins: Repository<ClinicAdminEntity>,
+
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly i18n: I18nService,
@@ -672,6 +675,160 @@ export class ClinicsService {
     return Object.assign(clinicItem, {
       clinic_admin: result.clinic_admin,
     });
+  }
+
+  async getPublic(query: ClinicListPublicDto) {
+    const page = Number(query.page);
+    const limit = Number(query.limit);
+
+    if (
+      query.min_price !== undefined &&
+      query.max_price !== undefined &&
+      query.min_price > query.max_price
+    ) {
+      throw new BadRequestException(
+        this.i18n.t('errors.clinics.invalid_price_range'),
+      );
+    }
+
+    const qb = this.clinics
+      .createQueryBuilder('clinic')
+      .leftJoinAndSelect(
+        'clinic.services',
+        'service',
+        'service.is_active = :serviceActive',
+        { serviceActive: true },
+      )
+      .where('clinic.is_active = :clinicActive', {
+        clinicActive: true,
+      });
+
+    // filter by city
+    if (query.city?.trim()) {
+      qb.andWhere('clinic.city ILIKE :city', {
+        city: `%${query.city.trim()}%`,
+      });
+    }
+
+    // search clinic name / service name
+    if (query.clinic_name?.trim() && query.service_name?.trim()) {
+      qb.andWhere(
+        `(
+        clinic.name ILIKE :clinicName
+        OR EXISTS (
+          SELECT 1
+          FROM clinic_services search_service
+          WHERE search_service.clinic_id = clinic.id
+            AND search_service.is_active = TRUE
+            AND search_service.name ILIKE :serviceName
+            ${query.min_price !== undefined ? 'AND search_service.price >= :minPrice' : ''}
+            ${query.max_price !== undefined ? 'AND search_service.price <= :maxPrice' : ''}
+        )
+      )`,
+        {
+          clinicName: `%${query.clinic_name.trim()}%`,
+          serviceName: `%${query.service_name.trim()}%`,
+          ...(query.min_price !== undefined && {
+            minPrice: query.min_price,
+          }),
+          ...(query.max_price !== undefined && {
+            maxPrice: query.max_price,
+          }),
+        },
+      );
+    } else if (query.clinic_name?.trim()) {
+      qb.andWhere('clinic.name ILIKE :clinicName', {
+        clinicName: `%${query.clinic_name.trim()}%`,
+      });
+    } else if (query.service_name?.trim()) {
+      qb.andWhere(
+        `EXISTS (
+        SELECT 1
+        FROM clinic_services search_service
+        WHERE search_service.clinic_id = clinic.id
+          AND search_service.is_active = TRUE
+          AND search_service.name ILIKE :serviceName
+          ${query.min_price !== undefined ? 'AND search_service.price >= :minPrice' : ''}
+          ${query.max_price !== undefined ? 'AND search_service.price <= :maxPrice' : ''}
+      )`,
+        {
+          serviceName: `%${query.service_name.trim()}%`,
+          ...(query.min_price !== undefined && {
+            minPrice: query.min_price,
+          }),
+          ...(query.max_price !== undefined && {
+            maxPrice: query.max_price,
+          }),
+        },
+      );
+    }
+
+    // filter price range
+    if (query.min_price !== undefined || query.max_price !== undefined) {
+      qb.andWhere(
+        `EXISTS (
+        SELECT 1
+        FROM clinic_services price_service
+        WHERE price_service.clinic_id = clinic.id
+          AND price_service.is_active = TRUE
+          ${query.min_price !== undefined ? 'AND price_service.price >= :minPrice' : ''}
+          ${query.max_price !== undefined ? 'AND price_service.price <= :maxPrice' : ''}
+      )`,
+        {
+          ...(query.min_price !== undefined && {
+            minPrice: query.min_price,
+          }),
+          ...(query.max_price !== undefined && {
+            maxPrice: query.max_price,
+          }),
+        },
+      );
+    }
+
+    // sorting
+    const sortFields: Record<string, string> = {
+      created_at: 'clinic.created_at',
+      updated_at: 'clinic.updated_at',
+      name: 'clinic.name',
+      city: 'clinic.city',
+    };
+
+    const sortBy = sortFields[query.sort_by] ?? 'clinic.created_at';
+    const sortOrder = query.sort_order === 'ASC' ? 'ASC' : 'DESC';
+
+    qb.orderBy(sortBy, sortOrder);
+
+    // pagination
+    if (limit !== -1) {
+      qb.skip((page - 1) * limit).take(limit);
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+
+    return {
+      items: items.map((clinic) => ({
+        id: clinic.id,
+        name: clinic.name,
+        description: clinic.description,
+        address: clinic.address,
+        city: clinic.city,
+        latitude: clinic.latitude,
+        longitude: clinic.longitude,
+        logo_url: clinic.logo_url,
+        services: (clinic.services ?? []).map((service) => ({
+          id: service.id,
+          name: service.name,
+          price: service.price,
+        })),
+      })),
+      meta: {
+        page,
+        limit,
+        total,
+        total_pages:
+          limit === -1 ? (total > 0 ? 1 : 0) : Math.ceil(total / limit),
+      },
+    };
   }
 
   private profilePatch(dto: UpdateClinicDto): Partial<ClinicEntity> {
