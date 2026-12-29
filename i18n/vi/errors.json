@@ -77,6 +77,7 @@
     "invalid_name": "Tên phòng khám phải là chuỗi không rỗng.",
     "invalid_description": "Mô tả phòng khám phải là chuỗi.",
     "invalid_phone": "Số điện thoại phòng khám phải là chuỗi.",
+    "invalid_phone_format": "Số điện thoại phải có từ 10 đến 12 chữ số.",
     "invalid_email": "Email phòng khám không hợp lệ.",
     "invalid_address": "Địa chỉ phòng khám phải là chuỗi.",
     "invalid_city": "Thành phố phòng khám phải là chuỗi.",
