@@ -26,5 +26,6 @@ import { ClinicServiceStatusService } from './clinic-service-status.service.js';
     ClinicAssignmentGuard,
     PatchClinicServiceBodyGuard,
   ],
+  exports: [ClinicServicesService],
 })
 export class ClinicServicesModule {}

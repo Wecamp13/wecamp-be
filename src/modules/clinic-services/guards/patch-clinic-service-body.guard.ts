@@ -10,6 +10,7 @@ import type { RequestWithUser } from '../../../common/types/request-with-user.ty
 const editableFields = new Set([
   'name',
   'description',
+  'symptoms',
   'price',
   'duration_minutes',
 ]);

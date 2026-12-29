@@ -11,6 +11,10 @@ import {
 } from 'class-validator';
 import { i18nValidationMessage } from 'nestjs-i18n';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  CLINIC_SERVICE_SYMPTOMS_MAX_LENGTH,
+  optionalClinicServiceText,
+} from './create-clinic-service.dto.js';
 
 export class UpdateClinicServiceDto {
   @ValidateIf((_, value: unknown) => value !== undefined)
@@ -41,6 +45,26 @@ export class UpdateClinicServiceDto {
     example: 'Initial examination and consultation',
   })
   description?: string | null;
+
+  @IsOptional()
+  @Transform(optionalClinicServiceText)
+  @IsString({
+    message: i18nValidationMessage(
+      'validation.clinic_services.symptoms_must_be_string',
+    ),
+  })
+  @MaxLength(CLINIC_SERVICE_SYMPTOMS_MAX_LENGTH, {
+    message: i18nValidationMessage(
+      'validation.clinic_services.symptoms_too_long',
+    ),
+  })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: CLINIC_SERVICE_SYMPTOMS_MAX_LENGTH,
+    example: 'Sốt, nôn, tiêu chảy, bỏ ăn',
+  })
+  symptoms?: string | null;
 
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsNumber(

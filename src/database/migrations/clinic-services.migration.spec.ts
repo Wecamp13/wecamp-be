@@ -13,6 +13,7 @@ import { AddClinicServiceDeletedAt1767226800000 } from './1767226800000-add-clin
 import { CreateClinicAdmins1767226200000 } from './1767226200000-create-clinic-admins.js';
 import { CreateClinicServices1767225600000 } from './1767225600000-create-clinic-services.js';
 import { RequireClinicAdminJoinedAt1797638400000 } from './1797638400000-require-clinic-admin-joined-at.js';
+import { AddClinicServiceSymptoms1798502400000 } from './1798502400000-add-clinic-service-symptoms.js';
 
 const clinicAId = CLINIC_SEED_IDS.A;
 const clinicBId = CLINIC_SEED_IDS.B;
@@ -36,6 +37,17 @@ describe('clinic service seed fixtures', () => {
         (service) => String(service.clinic_id) === clinicCId,
       ),
     ).toBe(false);
+  });
+
+  it('includes optional symptom fixtures and omits symptoms on some services', () => {
+    expect(
+      clinicServiceFixtures.some(
+        (service) => typeof service.symptoms === 'string' && service.symptoms.length > 0,
+      ),
+    ).toBe(true);
+    expect(clinicServiceFixtures.some((service) => service.symptoms === null)).toBe(
+      true,
+    );
   });
 
   it('uses the same clinic IDs as the clinic fixtures for appointment services', () => {
@@ -139,6 +151,7 @@ describe.skipIf(!hasTestDatabase)(
       await queryRunner.connect();
       const migration = new CreateClinicServices1767225600000();
       const deletedAtMigration = new AddClinicServiceDeletedAt1767226800000();
+      const symptomsMigration = new AddClinicServiceSymptoms1798502400000();
 
       try {
         await migration.up(queryRunner);
@@ -146,15 +159,22 @@ describe.skipIf(!hasTestDatabase)(
         expect(await queryRunner.hasColumn('clinic_services', 'deleted_at')).toBe(
           true,
         );
+        await symptomsMigration.up(queryRunner);
+        expect(await queryRunner.hasColumn('clinic_services', 'symptoms')).toBe(
+          true,
+        );
         await new ClinicServiceSeeder().run(dataSource);
 
         const seededRows: Array<{
           clinic_id: string;
           is_active: boolean;
+          symptoms: string | null;
         }> = await queryRunner.query(
-          'SELECT "clinic_id", "is_active" FROM "clinic_services"',
+          'SELECT "clinic_id", "is_active", "symptoms" FROM "clinic_services"',
         );
         expect(seededRows).toHaveLength(clinicServiceFixtures.length);
+        expect(seededRows.some((service) => service.symptoms !== null)).toBe(true);
+        expect(seededRows.some((service) => service.symptoms === null)).toBe(true);
         expect(
           seededRows.filter((service) => service.clinic_id === clinicAId),
         ).toHaveLength(3);
@@ -245,6 +265,10 @@ describe.skipIf(!hasTestDatabase)(
           ),
         ).rejects.toThrow();
 
+        await symptomsMigration.down(queryRunner);
+        expect(
+          await queryRunner.hasColumn('clinic_services', 'symptoms'),
+        ).toBe(false);
         await deletedAtMigration.down(queryRunner);
         expect(
           await queryRunner.hasColumn('clinic_services', 'deleted_at'),

@@ -14,6 +14,7 @@ describe('ClinicServiceStatusService', () => {
     clinic_id: clinicId,
     name: 'Wellness check',
     description: null,
+    symptoms: 'Sốt, nôn',
     price: '250000.00',
     duration_minutes: 30,
     is_active: true,
