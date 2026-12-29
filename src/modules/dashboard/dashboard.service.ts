@@ -23,7 +23,7 @@ type Viewer = Pick<AuthenticatedUser, 'sub' | 'roles'>;
 type StatusCounts = Record<AppointmentStatusEnum, number>;
 type StatusRow = { status: AppointmentStatusEnum; count: string };
 type SeriesRow = {
-  bucket: string | Date;
+  bucket: string;
   status: AppointmentStatusEnum;
   count: string;
 };
@@ -155,7 +155,7 @@ export class DashboardService {
     const rows = await scoped
       .clone()
       .select(
-        'DATE_TRUNC(:groupBy, appointment.appointment_date::timestamp)::date',
+        "TO_CHAR(DATE_TRUNC(:groupBy, appointment.appointment_date::timestamp)::date, 'YYYY-MM-DD')",
         'bucket',
       )
       .addSelect('appointment.status', 'status')
@@ -209,6 +209,8 @@ export class DashboardService {
         appointments_pending: stats.by_status.PENDING,
         appointments_confirmed: stats.by_status.CONFIRMED,
         appointments_completed: stats.by_status.COMPLETED,
+        appointments_rejected: stats.by_status.REJECTED,
+        appointments_cancelled: stats.by_status.CANCELLED,
       },
     };
   }
@@ -274,7 +276,6 @@ export class DashboardService {
     applyAppointmentScope(query, viewer, 'appointment');
 
     const rows = await query
-      .withDeleted()
       .leftJoin('appointment.clinic', 'clinic')
       .leftJoin('appointment.clinic_service', 'clinic_service')
       .andWhere('appointment.appointment_date BETWEEN :startDate AND :endDate', {

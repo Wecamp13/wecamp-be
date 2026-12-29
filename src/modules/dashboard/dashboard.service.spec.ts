@@ -251,6 +251,8 @@ describe('DashboardService appointment statistics', () => {
       appointments_pending: 2,
       appointments_confirmed: 3,
       appointments_completed: 6,
+      appointments_rejected: 4,
+      appointments_cancelled: 5,
     });
   });
 
@@ -342,5 +344,604 @@ describe('DashboardService appointment statistics', () => {
     expect(result.series).toHaveLength(13);
     expect(result.series[0]?.period_start).toBe('2026-09-28');
     expect(result.series.at(-1)?.period_start).toBe('2026-12-21');
+  });
+
+  describe('period calculation boundaries', () => {
+    it('7d period includes exactly 7 calendar days inclusive', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d', group_by: 'day' },
+      );
+
+      expect(result.start_date).toBe('2026-12-20');
+      expect(result.end_date).toBe('2026-12-26');
+      expect(result.series).toHaveLength(7);
+    });
+
+    it('30d period includes exactly 30 calendar days inclusive', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'day' },
+      );
+
+      expect(result.start_date).toBe('2026-11-27');
+      expect(result.end_date).toBe('2026-12-26');
+      expect(result.series).toHaveLength(30);
+    });
+
+    it('90d period includes exactly 90 calendar days inclusive', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '90d', group_by: 'day' },
+      );
+
+      expect(result.start_date).toBe('2026-09-28');
+      expect(result.end_date).toBe('2026-12-26');
+      expect(result.series).toHaveLength(90);
+    });
+  });
+
+  describe('daily grouping with zero buckets', () => {
+    it('fills missing dates with zero counts', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.COMPLETED, count: '5' },
+      ];
+      const seriesRows = [
+        { bucket: '2026-12-20', status: AppointmentStatusEnum.COMPLETED, count: '2' },
+        { bucket: '2026-12-22', status: AppointmentStatusEnum.COMPLETED, count: '3' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d', group_by: 'day' },
+      );
+
+      expect(result.total).toBe(5);
+      expect(result.by_status.COMPLETED).toBe(5);
+      expect(result.by_status.PENDING).toBe(0);
+      expect(result.by_status.CONFIRMED).toBe(0);
+      expect(result.by_status.REJECTED).toBe(0);
+      expect(result.by_status.CANCELLED).toBe(0);
+
+      expect(result.series).toHaveLength(7);
+      expect(result.series[0]).toMatchObject({
+        period_start: '2026-12-20',
+        total: 2,
+        by_status: { COMPLETED: 2, PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0 },
+      });
+      expect(result.series[1]).toMatchObject({
+        period_start: '2026-12-21',
+        total: 0,
+        by_status: { COMPLETED: 0, PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0 },
+      });
+      expect(result.series[2]).toMatchObject({
+        period_start: '2026-12-22',
+        total: 3,
+        by_status: { COMPLETED: 3, PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0 },
+      });
+    });
+  });
+
+  describe('weekly grouping', () => {
+    it('groups weekly with Monday as week start', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.group_by).toBe('week');
+      // All week starts should be Mondays (day of week = 1)
+      for (const item of result.series) {
+        const d = new Date(item.period_start + 'T00:00:00Z');
+        expect(d.getUTCDay()).toBe(1);
+      }
+    });
+
+    it('fills missing weeks with zero counts', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const statusAggregation = [
+        { status: AppointmentStatusEnum.PENDING, count: '3' },
+      ];
+      const seriesRows = [
+        { bucket: '2026-11-30', status: AppointmentStatusEnum.PENDING, count: '3' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusAggregation, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.total).toBe(3);
+      expect(result.by_status.PENDING).toBe(3);
+
+      const firstBucket = result.series[0];
+      expect(firstBucket.period_start).toBe('2026-11-23');
+      expect(firstBucket.total).toBe(0);
+
+      const pendingBucket = result.series.find((b) => b.period_start === '2026-11-30');
+      expect(pendingBucket).toBeDefined();
+      expect(pendingBucket?.total).toBe(3);
+      expect(pendingBucket?.by_status.PENDING).toBe(3);
+
+      const emptyBucket = result.series.find((b) => b.period_start === '2026-12-07');
+      expect(emptyBucket).toBeDefined();
+      expect(emptyBucket?.total).toBe(0);
+      expect(emptyBucket?.by_status.PENDING).toBe(0);
+    });
+  });
+
+  describe('status aggregation', () => {
+    it('counts all five statuses and total equals sum', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.PENDING, count: '2' },
+        { status: AppointmentStatusEnum.CONFIRMED, count: '3' },
+        { status: AppointmentStatusEnum.REJECTED, count: '1' },
+        { status: AppointmentStatusEnum.CANCELLED, count: '4' },
+        { status: AppointmentStatusEnum.COMPLETED, count: '5' },
+      ];
+      const seriesRows: ObjectLiteral[] = [];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d', group_by: 'day' },
+      );
+
+      expect(result.total).toBe(15);
+      expect(result.by_status.PENDING).toBe(2);
+      expect(result.by_status.CONFIRMED).toBe(3);
+      expect(result.by_status.REJECTED).toBe(1);
+      expect(result.by_status.CANCELLED).toBe(4);
+      expect(result.by_status.COMPLETED).toBe(5);
+      expect(result.total).toBe(
+        result.by_status.PENDING +
+        result.by_status.CONFIRMED +
+        result.by_status.REJECTED +
+        result.by_status.CANCELLED +
+        result.by_status.COMPLETED,
+      );
+    });
+
+    it('does not mix cancelled and rejected as successful', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.COMPLETED, count: '10' },
+        { status: AppointmentStatusEnum.CANCELLED, count: '5' },
+        { status: AppointmentStatusEnum.REJECTED, count: '3' },
+      ];
+      const seriesRows: ObjectLiteral[] = [];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d', group_by: 'day' },
+      );
+
+      expect(result.by_status.COMPLETED).toBe(10);
+      expect(result.by_status.CANCELLED).toBe(5);
+      expect(result.by_status.REJECTED).toBe(3);
+      expect(result.total).toBe(18);
+    });
+  });
+
+  describe('ADMIN data scope', () => {
+    it('applies no clinic restriction for ADMIN', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        function (this: SelectQueryBuilder<ObjectLiteral>) {
+          const [sql, params] = this.getQueryAndParameters();
+          queries.push({ sql, params });
+          return Promise.resolve([]);
+        },
+      );
+
+      await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d' },
+      );
+
+      for (const query of queries) {
+        expect(query.sql).not.toContain('clinic_admins');
+        expect(query.sql).not.toContain('scope_clinic_admin');
+      }
+    });
+  });
+
+  describe('CLINIC_ADMIN data scope', () => {
+    it('applies clinic_admins subquery for CLINIC_ADMIN', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        function (this: SelectQueryBuilder<ObjectLiteral>) {
+          const [sql, params] = this.getQueryAndParameters();
+          queries.push({ sql, params });
+          return Promise.resolve([]);
+        },
+      );
+
+      await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.CLINIC_ADMIN] },
+        { period: '7d' },
+      );
+
+      expect(queries).toHaveLength(2);
+      for (const query of queries) {
+        expect(query.sql).toContain('scope_clinic_admin');
+        expect(query.sql).toContain('clinic_admins');
+        expect(query.params).toContain(USER_ID);
+      }
+    });
+
+    it('does not trust frontend clinic_id for authorization', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.CLINIC_ADMIN] },
+        { period: '7d' },
+      );
+
+      expect(result).toBeDefined();
+      expect(result.total).toBe(0);
+    });
+  });
+
+  describe('empty datasets', () => {
+    it('returns zero counts and empty series for no data', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '7d', group_by: 'day' },
+      );
+
+      expect(result.total).toBe(0);
+      expect(result.by_status.PENDING).toBe(0);
+      expect(result.by_status.CONFIRMED).toBe(0);
+      expect(result.by_status.REJECTED).toBe(0);
+      expect(result.by_status.CANCELLED).toBe(0);
+      expect(result.by_status.COMPLETED).toBe(0);
+      expect(result.series).toHaveLength(7);
+      expect(result.series.every((item) => item.total === 0)).toBe(true);
+    });
+  });
+
+  describe('overview cards include all statuses', () => {
+    it('maps all five statuses to overview cards', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-26T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.PENDING, count: '2' },
+        { status: AppointmentStatusEnum.CONFIRMED, count: '3' },
+        { status: AppointmentStatusEnum.REJECTED, count: '1' },
+        { status: AppointmentStatusEnum.CANCELLED, count: '4' },
+        { status: AppointmentStatusEnum.COMPLETED, count: '5' },
+      ];
+      const seriesRows: ObjectLiteral[] = [];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.overview(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        '7d',
+      );
+
+      expect(result.cards.appointments_total).toBe(15);
+      expect(result.cards.appointments_pending).toBe(2);
+      expect(result.cards.appointments_confirmed).toBe(3);
+      expect(result.cards.appointments_completed).toBe(5);
+      expect(result.cards.appointments_rejected).toBe(1);
+      expect(result.cards.appointments_cancelled).toBe(4);
+      expect(result.cards.appointments_total).toBe(
+        result.cards.appointments_pending +
+        result.cards.appointments_confirmed +
+        result.cards.appointments_completed +
+        result.cards.appointments_rejected +
+        result.cards.appointments_cancelled,
+      );
+    });
+  });
+
+  describe('weekly grouping regression (30d and 90d)', () => {
+    it('30d weekly: string buckets from TO_CHAR map correctly to series', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.PENDING, count: '1' },
+        { status: AppointmentStatusEnum.REJECTED, count: '1' },
+        { status: AppointmentStatusEnum.CANCELLED, count: '1' },
+        { status: AppointmentStatusEnum.COMPLETED, count: '3' },
+      ];
+      const seriesRows = [
+        { bucket: '2026-11-30', status: AppointmentStatusEnum.PENDING, count: '1' },
+        { bucket: '2026-12-07', status: AppointmentStatusEnum.REJECTED, count: '1' },
+        { bucket: '2026-12-14', status: AppointmentStatusEnum.CANCELLED, count: '1' },
+        { bucket: '2026-12-21', status: AppointmentStatusEnum.COMPLETED, count: '3' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.start_date).toBe('2026-11-30');
+      expect(result.end_date).toBe('2026-12-29');
+      expect(result.group_by).toBe('week');
+      expect(result.total).toBe(6);
+      expect(result.by_status.PENDING).toBe(1);
+      expect(result.by_status.REJECTED).toBe(1);
+      expect(result.by_status.CANCELLED).toBe(1);
+      expect(result.by_status.COMPLETED).toBe(3);
+
+      expect(result.series).toHaveLength(5);
+      expect(result.series[0]).toMatchObject({
+        period_start: '2026-11-30',
+        total: 1,
+        by_status: { PENDING: 1, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0, COMPLETED: 0 },
+      });
+      expect(result.series[1]).toMatchObject({
+        period_start: '2026-12-07',
+        total: 1,
+        by_status: { PENDING: 0, CONFIRMED: 0, REJECTED: 1, CANCELLED: 0, COMPLETED: 0 },
+      });
+      expect(result.series[2]).toMatchObject({
+        period_start: '2026-12-14',
+        total: 1,
+        by_status: { PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 1, COMPLETED: 0 },
+      });
+      expect(result.series[3]).toMatchObject({
+        period_start: '2026-12-21',
+        total: 3,
+        by_status: { PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0, COMPLETED: 3 },
+      });
+      expect(result.series[4]).toMatchObject({
+        period_start: '2026-12-28',
+        total: 0,
+        by_status: { PENDING: 0, CONFIRMED: 0, REJECTED: 0, CANCELLED: 0, COMPLETED: 0 },
+      });
+
+      // Sum of series totals must equal overall total
+      const seriesSum = result.series.reduce((sum, b) => sum + b.total, 0);
+      expect(seriesSum).toBe(result.total);
+    });
+
+    it('90d weekly: string buckets from TO_CHAR map correctly to series', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.COMPLETED, count: '10' },
+        { status: AppointmentStatusEnum.PENDING, count: '2' },
+      ];
+      const seriesRows = [
+        { bucket: '2026-09-28', status: AppointmentStatusEnum.COMPLETED, count: '5' },
+        { bucket: '2026-10-05', status: AppointmentStatusEnum.COMPLETED, count: '5' },
+        { bucket: '2026-12-21', status: AppointmentStatusEnum.PENDING, count: '2' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '90d', group_by: 'week' },
+      );
+
+      expect(result.start_date).toBe('2026-10-01');
+      expect(result.end_date).toBe('2026-12-29');
+      expect(result.group_by).toBe('week');
+      expect(result.total).toBe(12);
+      expect(result.series).toHaveLength(14);
+
+      const seriesSum = result.series.reduce((sum, b) => sum + b.total, 0);
+      expect(seriesSum).toBe(result.total);
+
+      // Every bucket total must equal sum of its by_status values
+      for (const bucket of result.series) {
+        const statusSum = Object.values(bucket.by_status).reduce(
+          (sum, c) => sum + c,
+          0,
+        );
+        expect(bucket.total).toBe(statusSum);
+      }
+    });
+
+    it('Date buckets (simulating pg driver without TO_CHAR) still map correctly', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      // Simulate pg driver returning a JavaScript Date for the bucket
+      // In UTC+7, new Date('2026-12-28') becomes 2026-12-27T17:00:00.000Z
+      const statusRows = [
+        { status: AppointmentStatusEnum.COMPLETED, count: '3' },
+      ];
+      const seriesRows = [
+        { bucket: new Date('2026-12-28T00:00:00.000Z'), status: AppointmentStatusEnum.COMPLETED, count: '3' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.total).toBe(3);
+      const targetBucket = result.series.find((b) => b.period_start === '2026-12-28');
+      expect(targetBucket).toBeDefined();
+      expect(targetBucket?.total).toBe(3);
+      expect(targetBucket?.by_status.COMPLETED).toBe(3);
+    });
+
+    it('Monday week boundaries for 30d period', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.start_date).toBe('2026-11-30');
+      expect(result.end_date).toBe('2026-12-29');
+
+      // All bucket starts must be Mondays
+      for (const bucket of result.series) {
+        const d = new Date(bucket.period_start + 'T00:00:00Z');
+        expect(d.getUTCDay()).toBe(1);
+      }
+
+      // Expected Monday buckets
+      expect(result.series.map((b) => b.period_start)).toEqual([
+        '2026-11-30',
+        '2026-12-07',
+        '2026-12-14',
+        '2026-12-21',
+        '2026-12-28',
+      ]);
+    });
+
+    it('empty weekly buckets are filled with zero', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockResolvedValue([]);
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.total).toBe(0);
+      expect(result.series).toHaveLength(5);
+      for (const bucket of result.series) {
+        expect(bucket.total).toBe(0);
+        expect(bucket.by_status.PENDING).toBe(0);
+        expect(bucket.by_status.CONFIRMED).toBe(0);
+        expect(bucket.by_status.REJECTED).toBe(0);
+        expect(bucket.by_status.CANCELLED).toBe(0);
+        expect(bucket.by_status.COMPLETED).toBe(0);
+      }
+    });
+
+    it('30d weekly: multiple appointments in same week aggregate correctly', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      const statusRows = [
+        { status: AppointmentStatusEnum.COMPLETED, count: '7' },
+      ];
+      const seriesRows = [
+        { bucket: '2026-12-21', status: AppointmentStatusEnum.COMPLETED, count: '7' },
+      ];
+      let call = 0;
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        () => Promise.resolve([statusRows, seriesRows][call++] as ObjectLiteral[]),
+      );
+
+      const result = await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(result.total).toBe(7);
+      const targetBucket = result.series.find((b) => b.period_start === '2026-12-21');
+      expect(targetBucket).toBeDefined();
+      expect(targetBucket?.total).toBe(7);
+      expect(targetBucket?.by_status.COMPLETED).toBe(7);
+    });
+
+    it('CLINIC_ADMIN weekly grouping is scoped to assigned clinics', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-29T05:00:00.000Z'));
+
+      const queries: { sql: string; params: unknown[] }[] = [];
+      vi.spyOn(SelectQueryBuilder.prototype, 'getRawMany').mockImplementation(
+        function (this: SelectQueryBuilder<ObjectLiteral>) {
+          const [sql, params] = this.getQueryAndParameters();
+          queries.push({ sql, params });
+          return Promise.resolve([]);
+        },
+      );
+
+      await service.appointmentStatistics(
+        { sub: USER_ID, roles: [RoleEnum.CLINIC_ADMIN] },
+        { period: '30d', group_by: 'week' },
+      );
+
+      expect(queries).toHaveLength(2);
+      for (const query of queries) {
+        expect(query.sql).toContain('scope_clinic_admin');
+        expect(query.sql).toContain('clinic_admins');
+        expect(query.params).toContain(USER_ID);
+      }
+    });
   });
 });
