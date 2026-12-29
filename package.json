@@ -22,7 +22,7 @@
     "migration:run": "pnpm build && typeorm migration:run -d dist/database/data-source.js",
     "migration:revert": "pnpm build && typeorm migration:revert -d dist/database/data-source.js",
     "lint": "oxlint --type-aware src/ test/",
-    "test:db": "vitest run src/database/migrations/clinic-services.migration.spec.ts",
+    "test:db": "vitest run src/database/migrations",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",

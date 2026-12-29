@@ -232,7 +232,9 @@ To start again after `docker compose down`, run `docker compose up -d postgresql
 
 ### How the schema is managed
 
-- There are **no migration files** and **no migration script** in this repository.
+- Migrations live in `src/database/migrations`. `pnpm migration:run` builds the project and applies the pending ones; `pnpm migration:revert` undoes the last one.
+- **The migrations cannot build an empty database yet.** No migration creates `users`, `roles`, `user_roles`, `refresh_tokens`, `oauth_accounts`, `clinics`, or `pets`, so on an empty database the first migration fails with `relation "clinics" does not exist`.
+- Do not run the migrations on a database that `synchronize` created: its tables already exist.
 - The app uses TypeORM with `autoLoadEntities: true` in `src/app.module.ts`.
 - `synchronize` is enabled only when `NODE_ENV === 'development'`.
 - There is no automatic seed run at application startup.
@@ -262,7 +264,7 @@ Every entity extends `BaseEntity`, which adds `id` (UUID), `created_at`, `update
 
 Starting the database container only creates the database itself. It does **not** create tables. The seed command also does not create tables, so the app must have started at least once in development before seeding.
 
-> **Production warning:** `synchronize: true` can alter or drop columns and data. It is suitable only for local development in this starter. Before any real deployment, add a migration strategy and keep `NODE_ENV` set to a non-development value.
+> **Production warning:** `synchronize: true` can alter or drop columns and data. It is suitable only for local development in this starter. Before any real deployment, keep `NODE_ENV` set to a non-development value and add migrations for `users`, `roles`, `user_roles`, `refresh_tokens`, `oauth_accounts`, `clinics`, and `pets`. Their timestamps must be lower than `1767225600000`, because the first existing migration already references `clinics`.
 
 The application's database connection configuration lives in `src/app.module.ts` (`TypeOrmModule.forRootAsync`). The CLI seed data source is `src/database/data-source.ts`; it reads `.env` through `dotenv/config`.
 
@@ -365,6 +367,7 @@ The following scripts exist in `package.json`:
 | `pnpm start:debug` | Start in watch mode with the Node debugger attached.                                                                               |
 | `pnpm start:prod`  | Run the compiled output with `node dist/main` (run `pnpm build` first).                                                            |
 | `pnpm seed`        | Run `typeorm-extension seed:run` against `src/database/data-source.ts`. Modifies database contents but is idempotent for accounts. |
+| `pnpm test:db`     | Run the migration specs. The database ones are skipped unless `TEST_DB_*` points at a disposable database.                         |
 | `pnpm lint`        | Run oxlint with type-aware checks on `src/` and `test/`.                                                                           |
 | `pnpm test`        | Run unit tests once with Vitest.                                                                                                   |
 | `pnpm test:watch`  | Run Vitest in watch mode.                                                                                                          |
@@ -663,7 +666,7 @@ docker compose exec redis redis-cli ping
 
 ### `relation ... does not exist` or missing tables
 
-The project has no migrations. Start the app once with `NODE_ENV=development` so TypeORM `synchronize` creates the schema:
+For local development, start the app once with `NODE_ENV=development` so TypeORM `synchronize` creates the schema:
 
 ```bash
 pnpm dev
