@@ -95,7 +95,8 @@
     "user_not_found": "User not found",
     "user_inactive": "User account is inactive",
     "customer_role_required": "Only customers can register a clinic",
-    "clinic_admin_role_not_found": "Clinic administrator role not found"
+    "clinic_admin_role_not_found": "Clinic administrator role not found",
+    "invalid_price_range": "Minimum price must be less than or equal to maximum price"
   },
   "clinic_services": {
     "invalid_id": "The clinic ID is invalid.",
