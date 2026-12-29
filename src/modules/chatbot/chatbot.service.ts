@@ -154,6 +154,7 @@ export class ChatbotService {
         PLANNER_HISTORY_MAX_TOKENS,
       ),
       state: session.state,
+      language,
     });
     const planMs = Date.now() - planStartedAt;
 
@@ -185,6 +186,7 @@ export class ChatbotService {
         clarification: plan.clarification,
         toolResults: outcome.results,
         degraded: plan.degraded || outcome.hadErrors,
+        language,
       });
     } catch (error) {
       this.logger.error(

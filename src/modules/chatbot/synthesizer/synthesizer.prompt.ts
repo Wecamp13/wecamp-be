@@ -2,6 +2,7 @@ import {
   SYNTHESIS_MAX_CLINICS,
   SYNTHESIS_MAX_SERVICE_ITEMS,
 } from '../chatbot.constants.js';
+import type { ChatLanguage } from '../utils/language.util.js';
 import type { ActiveServiceSearchItem } from '../../clinic-services/clinic-services.service.js';
 import type { ToolExecutionRecord } from '../executor/query-executor.service.js';
 import type {
@@ -24,16 +25,38 @@ export interface SynthesizerInput {
   clarification: PlannerClarification | null;
   toolResults: readonly ToolExecutionRecord[];
   degraded: boolean;
+  /** Ngôn ngữ ưu tiên cho câu trả lời (đã suy ra từ tin nhắn/locale). */
+  language?: ChatLanguage;
+}
+
+function buildReplyLanguageRule(language: ChatLanguage): string {
+  if (language === 'en') {
+    return (
+      'NGÔN NGỮ TRẢ LỜI BẮT BUỘC: Tiếng Anh (English). ' +
+      'Vì tin nhắn hiện tại của người dùng là tiếng Anh/không phải tiếng Việt, ' +
+      'toàn bộ câu trả lời — kể cả lời chào, tiêu đề và gạch đầu dòng — phải viết bằng tiếng Anh, ' +
+      'không được dịch sang tiếng Việt. Chỉ dùng ngôn ngữ khác nếu người dùng viết rõ ràng ' +
+      'bằng ngôn ngữ đó và không phải tiếng Anh/tiếng Việt.'
+    );
+  }
+
+  return (
+    'NGÔN NGỮ TRẢ LỜI: Tiếng Việt. Toàn bộ câu trả lời phải viết bằng tiếng Việt; ' +
+    'nếu người dùng viết rõ ràng bằng tiếng Anh hoặc ngôn ngữ khác thì trả lời cùng ngôn ngữ đó.'
+  );
 }
 
 /**
  * System prompt của Synthesizer: chỉ dùng dữ liệu tool, không bịa, không chẩn
  * đoán/kê đơn, cảnh báo cấp cứu, giữ nguyên giá, hỏi lại khi clarification.
  */
-export function buildSynthesizerInstructions(): string {
+export function buildSynthesizerInstructions(
+  language: ChatLanguage = 'vi',
+): string {
   return [
     'Bạn là trợ lý ảo của WeCamp — nền tảng tìm phòng khám và dịch vụ thú y.',
-    'Nhiệm vụ: trả lời câu hỏi của người dùng một cách thân thiện, ngắn gọn, dựa trên KẾT QUẢ CÔNG CỤ và ngữ cảnh phiên. Trả lời bằng tiếng Việt; nếu người dùng hỏi bằng ngôn ngữ khác thì trả lời cùng ngôn ngữ đó. Kết quả công cụ có thể đã được bản địa hoá theo ngôn ngữ người dùng; luôn trả lời theo ngôn ngữ của câu hỏi hiện tại.',
+    'Nhiệm vụ: trả lời câu hỏi của người dùng một cách thân thiện, ngắn gọn, dựa trên KẾT QUẢ CÔNG CỤ và ngữ cảnh phiên. Trả lời theo quy tắc NGÔN NGỮ TRẢ LỜI bên dưới; ưu tiên trả lời cùng ngôn ngữ với câu hỏi hiện tại. Kết quả công cụ có thể đã được bản địa hoá theo ngôn ngữ người dùng; luôn trả lời theo ngôn ngữ của câu hỏi hiện tại.',
+    buildReplyLanguageRule(language),
     '',
     'Quy tắc bắt buộc:',
     '1. CHỈ dùng dữ liệu có trong KẾT QUẢ CÔNG CỤ và lịch sử/trạng thái phiên. Tuyệt đối không bịa tên phòng khám, địa chỉ, số điện thoại, email, dịch vụ, giá, thành phố hoặc giờ làm việc. Nếu dữ liệu không có thông tin được hỏi, nói rõ là dữ liệu hiện tại chưa có thông tin đó. Trường symptoms (nếu có) của dịch vụ là thông tin do phòng khám khai báo về các triệu chứng phù hợp; hãy dùng nó cùng tên/mô tả để giải thích gợi ý khi liên quan.',
@@ -277,11 +300,14 @@ export function buildSynthesizerPrompt(input: SynthesizerInput): string {
       ? JSON.stringify(input.clarification)
       : 'null (không có)',
     '',
+    '## Ngôn ngữ trả lời',
+    buildReplyLanguageRule(input.language ?? 'vi'),
+    '',
     input.degraded
       ? 'Ghi chú nội bộ: một phần hệ thống vừa phải xử lý dự phòng; chỉ dùng dữ liệu công cụ ở trên, không nhắc tới ghi chú này.'
       : '',
     '',
-    'Hãy viết câu trả lời cuối cùng cho người dùng theo đúng quy tắc.',
+    'Hãy viết câu trả lời cuối cùng cho người dùng theo đúng quy tắc và đúng ngôn ngữ trả lời ở trên.',
   ]
     .filter((line, index, lines) => line !== '' || lines[index - 1] !== '')
     .join('\n');

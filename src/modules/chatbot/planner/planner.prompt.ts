@@ -3,6 +3,7 @@ import type {
   ChatHistoryMessage,
   ChatSessionState,
 } from '../session/session.types.js';
+import type { ChatLanguage } from '../utils/language.util.js';
 
 /**
  * Xây system prompt cho Planner từ ToolRegistry: chỉ liệt kê các tool trong
@@ -45,6 +46,15 @@ export interface PlannerPromptInput {
   message: string;
   history: readonly ChatHistoryMessage[];
   state: ChatSessionState;
+  language?: ChatLanguage;
+}
+
+function buildClarificationLanguageRule(language: ChatLanguage): string {
+  if (language === 'en') {
+    return 'Tiếng Anh (English) — clarification.question (nếu có) phải viết hoàn toàn bằng tiếng Anh.';
+  }
+
+  return 'Tiếng Việt — clarification.question (nếu có) phải viết bằng tiếng Việt; nếu người dùng rõ ràng dùng ngôn ngữ khác thì dùng cùng ngôn ngữ đó.';
 }
 
 /** Xây prompt người dùng cho Planner: state + lịch sử đã cắt cửa sổ + câu hỏi mới. */
@@ -52,6 +62,7 @@ export function buildPlannerPrompt({
   message,
   history,
   state,
+  language = 'vi',
 }: PlannerPromptInput): string {
   const historyLines = history.map((item) => {
     const speaker = item.role === 'user' ? 'Người dùng' : 'Trợ lý';
@@ -81,6 +92,9 @@ export function buildPlannerPrompt({
     '<user_message>',
     message,
     '</user_message>',
+    '',
+    '## Ngôn ngữ cho câu hỏi clarification',
+    buildClarificationLanguageRule(language),
     '',
     'Hãy tách thành các truy vấn con và trả JSON theo schema.',
   ].join('\n');

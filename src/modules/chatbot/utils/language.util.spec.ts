@@ -19,9 +19,11 @@ describe('chatbot language utilities', () => {
     expect(detectChatLanguage('meo bi non o dau')).toBe('vi');
   });
 
-  it('detects English messages from common pet/clinic words', () => {
+  it('detects English messages from common pet/clinic words and greetings', () => {
     expect(detectChatLanguage('My dog is vomiting')).toBe('en');
     expect(detectChatLanguage('cheap vaccination clinic near me')).toBe('en');
+    expect(detectChatLanguage('hello')).toBe('en');
+    expect(detectChatLanguage('Thanks!')).toBe('en');
   });
 
   it('returns null when there is not enough signal', () => {
@@ -31,6 +33,7 @@ describe('chatbot language utilities', () => {
 
   it('prefers the message language over the client locale, then falls back to locale', () => {
     expect(resolveChatLanguage('My dog is vomiting', 'vi')).toBe('en');
+    expect(resolveChatLanguage('hello', 'vi')).toBe('en');
     expect(resolveChatLanguage('Mèo bị nôn', 'en')).toBe('vi');
     expect(resolveChatLanguage('ok', 'en')).toBe('en');
     expect(resolveChatLanguage('ok')).toBe('vi');

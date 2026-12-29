@@ -278,6 +278,7 @@ describe('ChatbotService', () => {
       message: 'Mèo nhà mình bị nôn',
       history: [],
       state: createEmptySession().state,
+      language: 'vi',
     });
     expect(executor.execute).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -296,6 +297,7 @@ describe('ChatbotService', () => {
         clarification: null,
         toolResults: results,
         degraded: false,
+        language: 'vi',
       }),
     );
 
@@ -414,7 +416,7 @@ describe('ChatbotService', () => {
         expected: 'vi',
       },
     ]) {
-      const { service, planner, executor } = buildChatbot();
+      const { service, planner, executor, synthesizer } = buildChatbot();
       planner.plan.mockResolvedValue(planWith([]));
       executor.execute.mockResolvedValue({
         results: [],
@@ -427,8 +429,14 @@ describe('ChatbotService', () => {
         ...(testCase.locale ? { locale: testCase.locale } : {}),
       });
 
+      expect(planner.plan).toHaveBeenCalledWith(
+        expect.objectContaining({ language: testCase.expected }),
+      );
       expect(executor.execute).toHaveBeenCalledWith(
         [],
+        expect.objectContaining({ language: testCase.expected }),
+      );
+      expect(synthesizer.synthesize).toHaveBeenCalledWith(
         expect.objectContaining({ language: testCase.expected }),
       );
     }
