@@ -24,6 +24,7 @@ describe('ClinicServicesService', () => {
     clinic_id: clinicId,
     name: 'Consultation',
     description: null,
+    symptoms: null,
     price: '50.00',
     duration_minutes: 30,
     is_active: true,
@@ -145,6 +146,7 @@ describe('ClinicServicesService', () => {
           clinic_id: activeService.clinic_id,
           name: activeService.name,
           description: activeService.description,
+          symptoms: activeService.symptoms,
           price: 50,
           duration_minutes: activeService.duration_minutes,
           is_active: activeService.is_active,
@@ -274,6 +276,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Consultation',
       description: null,
+      symptoms: null,
       price: 50,
       duration_minutes: 30,
       is_active: true,
@@ -381,6 +384,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: dto.name,
       description: null,
+      symptoms: null,
       price: dto.price,
       duration_minutes: dto.duration_minutes,
       is_active: true,
@@ -391,6 +395,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: dto.name,
       description: null,
+      symptoms: null,
       price: '45.5',
       duration_minutes: 30,
       is_active: true,
@@ -403,6 +408,7 @@ describe('ClinicServicesService', () => {
     const dto: CreateClinicServiceDto = {
       name: 'Grooming',
       description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
       price: 25,
       duration_minutes: 45,
       is_active: false,
@@ -415,7 +421,13 @@ describe('ClinicServicesService', () => {
       jti: 'clinic-admin-token',
     };
 
-    await service.createForClinic(clinicId, dto, clinicAdmin);
+    await expect(
+      service.createForClinic(clinicId, dto, clinicAdmin),
+    ).resolves.toMatchObject({
+      name: 'Grooming',
+      description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
+    });
 
     expect(transactionClinicAdminRepository.findOne).toHaveBeenCalledWith({
       where: { user_id: clinicAdmin.sub, clinic_id: clinicId },
@@ -425,6 +437,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Grooming',
       description: 'Basic grooming',
+      symptoms: 'Ngứa da, rụng lông',
       price: '25',
       duration_minutes: 45,
       is_active: false,
@@ -561,6 +574,7 @@ describe('ClinicServicesService', () => {
       clinic_id: clinicId,
       name: 'Updated consultation',
       description: null,
+      symptoms: null,
       price: 50,
       duration_minutes: 30,
       is_active: true,
@@ -582,11 +596,52 @@ describe('ClinicServicesService', () => {
     });
     expect(changes).not.toHaveProperty('price');
     expect(changes).not.toHaveProperty('description');
+    expect(changes).not.toHaveProperty('symptoms');
     expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith({
       id: activeService.id,
       clinic_id: clinicId,
       deleted_at: expect.anything(),
     });
+  });
+
+  it('updates and clears service symptoms without touching other fields', async () => {
+    const admin: AuthenticatedUser = {
+      sub: 'system-admin',
+      email: 'admin@example.test',
+      name: 'Admin',
+      roles: [RoleEnum.ADMIN],
+      jti: 'admin-token',
+    };
+
+    await service.updateForClinic(
+      clinicId,
+      activeService.id,
+      { symptoms: 'Sốt, nôn' },
+      admin,
+    );
+    expect(transactionClinicServiceRepository.update).toHaveBeenLastCalledWith(
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      expect.objectContaining({ symptoms: 'Sốt, nôn' }),
+    );
+
+    await service.updateForClinic(
+      clinicId,
+      activeService.id,
+      { symptoms: null },
+      admin,
+    );
+    expect(transactionClinicServiceRepository.update).toHaveBeenLastCalledWith(
+      {
+        id: activeService.id,
+        clinic_id: clinicId,
+        deleted_at: expect.anything(),
+      },
+      expect.objectContaining({ symptoms: null }),
+    );
   });
 
   it('checks clinic assignment before updating for a CLINIC_ADMIN', async () => {
@@ -812,5 +867,304 @@ describe('ClinicServicesService', () => {
 
     expect(transactionAppointmentRepository.exists).not.toHaveBeenCalled();
     expect(transactionClinicServiceRepository.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('ClinicServicesService.searchActiveServices', () => {
+  const deletedAt = new Date('2026-01-01T00:00:00.000Z');
+  const makeClinic = (values: Partial<ClinicEntity> & Pick<ClinicEntity, 'id' | 'name'>) =>
+    Object.assign(new ClinicEntity(), {
+      description: null,
+      address: null,
+      city: null,
+      phone: null,
+      email: null,
+      logo_url: null,
+      is_active: true,
+      deleted_at: null,
+      ...values,
+    });
+  const makeService = (
+    values: Partial<ClinicServiceEntity> & Pick<ClinicServiceEntity, 'id' | 'clinic_id' | 'name'>,
+  ) =>
+    Object.assign(new ClinicServiceEntity(), {
+      description: null,
+      symptoms: null,
+      price: '100.00',
+      duration_minutes: 30,
+      is_active: true,
+      deleted_at: null,
+      ...values,
+    });
+
+  const clinicA = makeClinic({ id: 'clinic-a', name: 'Clinic A' });
+  const clinicB = makeClinic({ id: 'clinic-b', name: 'Clinic B' });
+  const sunrise = makeClinic({
+    id: 'clinic-sunrise',
+    name: 'Sunrise Pet Clinic',
+    city: 'Ho Chi Minh City',
+    address: '18 Nguyen Hue, District 1',
+  });
+  const hiddenClinic = makeClinic({
+    id: 'clinic-hidden',
+    name: 'Hidden Clinic',
+    city: 'Ho Chi Minh City',
+    is_active: false,
+  });
+
+  const clinicServices = {
+    find: vi.fn<Repository<ClinicServiceEntity>['find']>(),
+  };
+  let service: ClinicServicesService;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        ClinicServicesService,
+        { provide: getRepositoryToken(ClinicEntity), useValue: { findOneBy: vi.fn() } },
+        {
+          provide: getRepositoryToken(ClinicServiceEntity),
+          useValue: clinicServices,
+        },
+        { provide: getRepositoryToken(ClinicAdminEntity), useValue: { findOneBy: vi.fn() } },
+        { provide: DataSource, useValue: { transaction: vi.fn() } },
+        { provide: I18nService, useValue: { t: vi.fn((key: string) => key) } },
+      ],
+    }).compile();
+
+    service = moduleRef.get(ClinicServicesService);
+  });
+
+  it('queries active services of active clinics and matches keywords directly', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({ id: 'a-general', clinic_id: clinicA.id, name: 'General consultation', price: '50.00', clinic: clinicA }),
+      makeService({ id: 'b-vaccination', clinic_id: clinicB.id, name: 'Vaccination', price: '25.00', clinic: clinicB }),
+      makeService({ id: 'sunrise-vaccination', clinic_id: sunrise.id, name: 'Vaccination', description: 'Routine vaccination', price: '350000.00', duration_minutes: 20, clinic: sunrise }),
+    ]);
+
+    const results = await service.searchActiveServices({ keyword: 'vaccination' });
+
+    expect(clinicServices.find).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        is_active: true,
+        deleted_at: expect.anything(),
+        clinic: { is_active: true, deleted_at: expect.anything() },
+      },
+      relations: { clinic: true },
+      order: { name: 'ASC', id: 'ASC' },
+    });
+    expect(results).toEqual([
+      {
+        clinic: {
+          id: clinicB.id,
+          name: 'Clinic B',
+          description: null,
+          address: null,
+          city: null,
+          phone: null,
+          email: null,
+          logo_url: null,
+        },
+        service: {
+          id: 'b-vaccination',
+          clinic_id: clinicB.id,
+          name: 'Vaccination',
+          description: null,
+          symptoms: null,
+          price: '25.00',
+          duration_minutes: 30,
+        },
+      },
+      {
+        clinic: {
+          id: sunrise.id,
+          name: 'Sunrise Pet Clinic',
+          description: null,
+          address: '18 Nguyen Hue, District 1',
+          city: 'Ho Chi Minh City',
+          phone: null,
+          email: null,
+          logo_url: null,
+        },
+        service: {
+          id: 'sunrise-vaccination',
+          clinic_id: sunrise.id,
+          name: 'Vaccination',
+          description: 'Routine vaccination',
+          symptoms: null,
+          price: '350000.00',
+          duration_minutes: 20,
+        },
+      },
+    ]);
+  });
+
+  it('filters by city using diacritic-insensitive city matching', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({ id: 'b-vaccination', clinic_id: clinicB.id, name: 'Vaccination', clinic: clinicB }),
+      makeService({ id: 'sunrise-vaccination', clinic_id: sunrise.id, name: 'Vaccination', clinic: sunrise }),
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'vaccination', city: 'TP.HCM' }),
+    ).resolves.toMatchObject([
+      { clinic: { id: sunrise.id }, service: { id: 'sunrise-vaccination' } },
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'vaccination', city: 'Hà Nội' }),
+    ).resolves.toEqual([]);
+  });
+
+  it('excludes inactive/deleted services and inactive/deleted clinics defensively', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({ id: 'active', clinic_id: sunrise.id, name: 'Vaccination', clinic: sunrise }),
+      makeService({ id: 'inactive-service', clinic_id: sunrise.id, name: 'Vaccination', is_active: false, clinic: sunrise }),
+      makeService({ id: 'deleted-service', clinic_id: sunrise.id, name: 'Vaccination', deleted_at: deletedAt, clinic: sunrise }),
+      makeService({ id: 'inactive-clinic', clinic_id: hiddenClinic.id, name: 'Vaccination', clinic: hiddenClinic }),
+    ]);
+
+    const results = await service.searchActiveServices({ keyword: 'vaccination' });
+
+    expect(results.map((item) => item.service.id)).toEqual(['active']);
+  });
+
+  it('matches keywords in the service description when the name does not match', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({
+        id: 'sunrise-checkup',
+        clinic_id: sunrise.id,
+        name: 'General Check-up',
+        description: 'Routine health check and consultation',
+        price: '200000.00',
+        clinic: sunrise,
+      }),
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'health check' }),
+    ).resolves.toMatchObject([
+      { clinic: { id: sunrise.id }, service: { id: 'sunrise-checkup' } },
+    ]);
+  });
+
+  it('matches keywords in the optional service symptoms and returns them', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({
+        id: 'sunrise-checkup',
+        clinic_id: sunrise.id,
+        name: 'General Check-up',
+        description: 'Routine health check and consultation',
+        symptoms: 'Sốt, nôn, tiêu chảy, bỏ ăn',
+        price: '200000.00',
+        clinic: sunrise,
+      }),
+      makeService({
+        id: 'sunrise-vaccination',
+        clinic_id: sunrise.id,
+        name: 'Vaccination',
+        description: 'Routine vaccination',
+        symptoms: 'Phòng bệnh dại, care, parvo',
+        price: '350000.00',
+        duration_minutes: 20,
+        clinic: sunrise,
+      }),
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'tiêu chảy' }),
+    ).resolves.toMatchObject([
+      {
+        clinic: { id: sunrise.id },
+        service: {
+          id: 'sunrise-checkup',
+          symptoms: 'Sốt, nôn, tiêu chảy, bỏ ăn',
+        },
+      },
+    ]);
+  });
+
+  it('applies the requested limit', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({ id: 'one', clinic_id: clinicA.id, name: 'Vaccination', clinic: clinicA }),
+      makeService({ id: 'two', clinic_id: clinicB.id, name: 'Vaccination', clinic: clinicB }),
+    ]);
+
+    const results = await service.searchActiveServices({ keyword: 'vaccination', limit: 1 });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].service.id).toBe('one');
+  });
+
+  it('returns an empty list without querying when the keyword is blank', async () => {
+    await expect(service.searchActiveServices({ keyword: '   ' })).resolves.toEqual([]);
+    expect(clinicServices.find).not.toHaveBeenCalled();
+  });
+
+  it('treats generic keywords (dịch vụ, bảng giá) as list-all active services, city filtered', async () => {
+    clinicServices.find.mockResolvedValue([
+      makeService({ id: 'a-general', clinic_id: clinicA.id, name: 'General Check-up', clinic: clinicA }),
+      makeService({ id: 'b-vaccination', clinic_id: clinicB.id, name: 'Vaccination', clinic: clinicB }),
+      makeService({ id: 'sunrise-grooming', clinic_id: sunrise.id, name: 'Grooming', clinic: sunrise }),
+    ]);
+
+    const all = await service.searchActiveServices({ keyword: 'dịch vụ' });
+    expect(all.map((item) => item.service.id)).toEqual(['a-general', 'sunrise-grooming', 'b-vaccination']);
+
+    const bangGia = await service.searchActiveServices({ keyword: 'bảng giá' });
+    expect(bangGia.map((item) => item.service.id)).toEqual(['a-general', 'sunrise-grooming', 'b-vaccination']);
+
+    const hcm = await service.searchActiveServices({ keyword: 'dịch vụ', city: 'TP.HCM' });
+    expect(hcm.map((item) => item.service.id)).toEqual(['sunrise-grooming']);
+  });
+
+  it('uses default limit 20 and caps limit at 50', async () => {
+    const services = Array.from({ length: 60 }, (_, index) =>
+      makeService({
+        id: `svc-${String(index).padStart(2, '0')}`,
+        clinic_id: clinicA.id,
+        name: `Service ${String(index).padStart(2, '0')}`,
+        clinic: clinicA,
+      }),
+    );
+    clinicServices.find.mockResolvedValue(services);
+
+    await expect(service.searchActiveServices({ keyword: 'dịch vụ' })).resolves.toHaveLength(20);
+    await expect(service.searchActiveServices({ keyword: 'dịch vụ', limit: 35 })).resolves.toHaveLength(35);
+    await expect(service.searchActiveServices({ keyword: 'dịch vụ', limit: 100 })).resolves.toHaveLength(50);
+  });
+
+  it('matches keywords in the clinic description when the service itself does not match', async () => {
+    const skinClinic = makeClinic({
+      id: 'clinic-skin',
+      name: 'Skin Care Clinic',
+      description: 'Chuyên khám và điều trị bệnh da liễu cho chó mèo',
+    });
+    clinicServices.find.mockResolvedValue([
+      makeService({
+        id: 'skin-exam',
+        clinic_id: skinClinic.id,
+        name: 'Examination',
+        clinic: skinClinic,
+      }),
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'điều trị da liễu' }),
+    ).resolves.toMatchObject([
+      { clinic: { id: skinClinic.id }, service: { id: 'skin-exam' } },
+    ]);
+
+    await expect(
+      service.searchActiveServices({ keyword: 'tiêm phòng' }),
+    ).resolves.toEqual([]);
+  });
+
+  it('propagates repository failures', async () => {
+    const error = new Error('database unavailable');
+    clinicServices.find.mockRejectedValue(error);
+
+    await expect(service.searchActiveServices({ keyword: 'vaccination' })).rejects.toBe(error);
   });
 });

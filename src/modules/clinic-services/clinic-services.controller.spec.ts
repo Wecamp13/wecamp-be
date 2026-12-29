@@ -52,6 +52,7 @@ describe('Clinic services API', () => {
     clinic_id: clinicId,
     name: 'Consultation',
     description: null,
+    symptoms: null,
     price: '50.00',
     duration_minutes: 30,
     is_active: true,
@@ -268,6 +269,7 @@ describe('Clinic services API', () => {
               clinic_id: clinicService.clinic_id,
               name: clinicService.name,
               description: clinicService.description,
+              symptoms: clinicService.symptoms,
               price: 50,
               duration_minutes: clinicService.duration_minutes,
               is_active: clinicService.is_active,
@@ -320,6 +322,7 @@ describe('Clinic services API', () => {
               clinic_id: clinicService.clinic_id,
               name: clinicService.name,
               description: clinicService.description,
+              symptoms: clinicService.symptoms,
               price: 50,
               duration_minutes: clinicService.duration_minutes,
               is_active: clinicService.is_active,
@@ -435,6 +438,7 @@ describe('Clinic services API', () => {
             clinic_id: clinicService.clinic_id,
             name: clinicService.name,
             description: clinicService.description,
+            symptoms: clinicService.symptoms,
             price: 50,
             duration_minutes: clinicService.duration_minutes,
             is_active: clinicService.is_active,
@@ -597,6 +601,7 @@ describe('Clinic services API', () => {
           .send({
             name: '  General consultation  ',
             description: null,
+            symptoms: '  Sốt, nôn  ',
             price: 50,
             duration_minutes: 30,
             clinic_id: otherClinicId,
@@ -609,6 +614,7 @@ describe('Clinic services API', () => {
               clinic_id: clinicId,
               name: 'General consultation',
               description: null,
+              symptoms: 'Sốt, nôn',
               price: 50,
               duration_minutes: 30,
               is_active: true,
@@ -622,6 +628,7 @@ describe('Clinic services API', () => {
           clinic_id: clinicId,
           name: 'General consultation',
           description: null,
+          symptoms: 'Sốt, nôn',
           price: '50',
           duration_minutes: 30,
           is_active: true,
@@ -721,6 +728,22 @@ describe('Clinic services API', () => {
             is_active: null,
           },
         ],
+        [
+          {
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+            symptoms: 123,
+          },
+        ],
+        [
+          {
+            name: 'Consultation',
+            price: 10,
+            duration_minutes: 15,
+            symptoms: 'x'.repeat(1001),
+          },
+        ],
       ])('rejects invalid service payloads before persistence', async (body) => {
         await request(app.getHttpServer())
           .post(`/api/clinics/${clinicId}/services`)
@@ -807,6 +830,7 @@ describe('Clinic services API', () => {
               clinic_id: clinicService.clinic_id,
               name: 'Updated consultation',
               description: clinicService.description,
+              symptoms: clinicService.symptoms,
               price: 50,
               duration_minutes: clinicService.duration_minutes,
               is_active: clinicService.is_active,
@@ -829,6 +853,7 @@ describe('Clinic services API', () => {
         });
         expect(changes).not.toHaveProperty('price');
         expect(changes).not.toHaveProperty('description');
+        expect(changes).not.toHaveProperty('symptoms');
         expect(transactionClinicServiceRepository.findOneBy).toHaveBeenCalledWith(
           {
             id: clinicService.id,
@@ -838,14 +863,14 @@ describe('Clinic services API', () => {
         );
       });
 
-      it('allows an assigned CLINIC_ADMIN to clear the description without changing status', async () => {
+      it('allows an assigned CLINIC_ADMIN to clear the description and symptoms without changing status', async () => {
         await request(app.getHttpServer())
           .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)
           .auth(
             token([RoleEnum.CLINIC_ADMIN], 'assigned-clinic-admin'),
             { type: 'bearer' },
           )
-          .send({ description: null })
+          .send({ description: null, symptoms: '   ' })
           .expect(200);
 
         expect(findClinicAdmin).toHaveBeenCalledExactlyOnceWith({
@@ -860,6 +885,7 @@ describe('Clinic services API', () => {
           },
           expect.objectContaining({
             description: null,
+            symptoms: null,
             updated_at: expect.any(Date),
           }),
         );
@@ -926,6 +952,8 @@ describe('Clinic services API', () => {
         { is_active: false },
         { is_active: null },
         { description: 123 },
+        { symptoms: 123 },
+        { symptoms: 'x'.repeat(1001) },
       ])('rejects invalid or immutable patch bodies', async (body) => {
         await request(app.getHttpServer())
           .patch(`/api/clinics/${clinicId}/services/${clinicService.id}`)

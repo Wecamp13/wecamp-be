@@ -18,6 +18,7 @@ interface ClinicServiceRow {
   clinic_id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   price: string | number;
   duration_minutes: number;
   is_active: boolean;
@@ -30,6 +31,7 @@ export interface ClinicServiceStatusResponse {
   clinic_id: string;
   name: string;
   description: string | null;
+  symptoms: string | null;
   price: number;
   duration_minutes: number;
   is_active: boolean;
@@ -58,8 +60,8 @@ export class ClinicServiceStatusService {
       // SCRUM-123 owns the entity/schema. This feature uses the documented
       // table contract and scopes every read and write to both IDs.
       const services = (await manager.query(
-        `SELECT id, clinic_id, name, description, price, duration_minutes,
-                is_active, created_at, updated_at
+        `SELECT id, clinic_id, name, description, symptoms, price,
+                duration_minutes, is_active, created_at, updated_at
          FROM clinic_services
          WHERE id = $1 AND clinic_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -99,8 +101,8 @@ export class ClinicServiceStatusService {
         `UPDATE clinic_services
          SET is_active = $1, updated_at = CURRENT_TIMESTAMP
          WHERE id = $2 AND clinic_id = $3 AND deleted_at IS NULL
-         RETURNING id, clinic_id, name, description, price, duration_minutes,
-                   is_active, created_at, updated_at`,
+         RETURNING id, clinic_id, name, description, symptoms, price,
+                   duration_minutes, is_active, created_at, updated_at`,
         [isActive, serviceId, clinicId],
       )) as [ClinicServiceRow[], number];
       const updated = updatedRows[0];

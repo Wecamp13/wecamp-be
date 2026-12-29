@@ -31,6 +31,9 @@ export class ClinicServiceEntity {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
+  @Column({ type: 'text', nullable: true })
+  symptoms!: string | null;
+
   @Column({ type: 'numeric', precision: 12, scale: 2 })
   price!: string;
 

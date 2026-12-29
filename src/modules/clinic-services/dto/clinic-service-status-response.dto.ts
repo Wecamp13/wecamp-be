@@ -13,6 +13,9 @@ export class ClinicServiceStatusResponseDto {
   @ApiProperty({ nullable: true })
   description!: string | null;
 
+  @ApiProperty({ nullable: true })
+  symptoms!: string | null;
+
   @ApiProperty({ type: Number, example: 250000 })
   price!: number;
 
