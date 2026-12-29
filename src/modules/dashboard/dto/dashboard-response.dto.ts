@@ -24,6 +24,18 @@ export class DashboardOverviewCardsDto {
     description: 'Số lịch hẹn hiện đang ở trạng thái COMPLETED.',
   })
   appointments_completed!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'Số lịch hẹn hiện đang ở trạng thái REJECTED.',
+  })
+  appointments_rejected!: number;
+
+  @ApiProperty({
+    type: 'integer',
+    description: 'Số lịch hẹn hiện đang ở trạng thái CANCELLED.',
+  })
+  appointments_cancelled!: number;
 }
 
 export class DashboardOverviewResponseDto {
