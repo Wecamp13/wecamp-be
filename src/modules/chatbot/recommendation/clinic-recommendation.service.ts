@@ -9,8 +9,13 @@ import {
   textMatchesQuery,
 } from '../utils/description-match.util.js';
 import {
+  getChatLanguage,
+  localizeChatText,
+  type ChatLanguage,
+} from '../utils/language.util.js';
+import {
   detectEmergencyTerms,
-  EMERGENCY_ADVICE,
+  getEmergencyAdvice,
   isGeneralExamService,
   normalizeSymptomList,
 } from './description-matching.js';
@@ -28,6 +33,8 @@ export interface RecommendClinicsInput {
 
 export interface RecommendationOptions {
   topN?: number;
+  /** Ngôn ngữ dùng cho lý do gợi ý, cảnh báo và ghi chú do tool sinh ra. */
+  language?: ChatLanguage;
 }
 
 /** Phần dữ liệu clinic cần để chấm điểm (khớp với ClinicEntity). */
@@ -195,6 +202,9 @@ export function recommendClinicsFromData(
   options: RecommendationOptions = {},
 ): ClinicRecommendationResult {
   const topN = resolveTopN(options);
+  const language = getChatLanguage(options.language);
+  const localize = (vietnamese: string, english: string) =>
+    localizeChatText(language, vietnamese, english);
   const symptoms = normalizeSymptomList(input.symptoms ?? []);
   const symptomText = symptoms.join(' ');
   const emergencyTerms = detectEmergencyTerms(symptomText);
@@ -272,13 +282,17 @@ export function recommendClinicsFromData(
     : 0;
   const speciesNote =
     input.species && input.species !== 'unknown'
-      ? 'Dữ liệu dịch vụ hiện tại không phân loại theo loài; kết quả được tổng hợp theo triệu chứng và khu vực.'
+      ? localize(
+          'Dữ liệu dịch vụ hiện tại không phân loại theo loài; kết quả được tổng hợp theo triệu chứng và khu vực.',
+          'Current service data is not categorized by species; results are based on symptoms and location.',
+        )
       : null;
 
   const baseResult = {
     emergency: emergencyTerms.length > 0,
     emergency_terms: emergencyTerms,
-    emergency_advice: emergencyTerms.length > 0 ? EMERGENCY_ADVICE : null,
+    emergency_advice:
+      emergencyTerms.length > 0 ? getEmergencyAdvice(language) : null,
     city_filter: cityFilter,
     city_has_clinics: cityHasClinics,
     clinics_without_city: clinicsWithoutCity,
@@ -342,13 +356,19 @@ export function recommendClinicsFromData(
         }
 
         reasons.push(
-          `Có dịch vụ ${formatQuotedList(matchingServices.map((service) => service.name))} phù hợp với mô tả/triệu chứng ${formatQuotedList([symptom])}`,
+          localize(
+            `Có dịch vụ ${formatQuotedList(matchingServices.map((service) => service.name))} phù hợp với mô tả/triệu chứng ${formatQuotedList([symptom])}`,
+            `Offers ${formatQuotedList(matchingServices.map((service) => service.name))} matching your description/symptom ${formatQuotedList([symptom])}`,
+          ),
         );
       }
 
       if (matchesClinicDescription) {
         reasons.push(
-          `Mô tả phòng khám phù hợp với mô tả/triệu chứng ${formatQuotedList([symptom])}`,
+          localize(
+            `Mô tả phòng khám phù hợp với mô tả/triệu chứng ${formatQuotedList([symptom])}`,
+            `Clinic description matches your description/symptom ${formatQuotedList([symptom])}`,
+          ),
         );
       }
     }
@@ -363,12 +383,20 @@ export function recommendClinicsFromData(
 
     if (cityMatches) {
       score += 2;
-      reasons.push(`Nằm tại ${clinic.city}, đúng khu vực bạn tìm`);
+      reasons.push(
+        localize(
+          `Nằm tại ${clinic.city}, đúng khu vực bạn tìm`,
+          `Located in ${clinic.city}, in your requested area`,
+        ),
+      );
     }
 
     if (unmatchedSymptoms.length > 0) {
       reasons.push(
-        `Chưa có dịch vụ chuyên biệt cho triệu chứng ${formatQuotedList(unmatchedSymptoms)} trong dữ liệu hiện có; phòng khám này có thể thăm khám ban đầu`,
+        localize(
+          `Chưa có dịch vụ chuyên biệt cho triệu chứng ${formatQuotedList(unmatchedSymptoms)} trong dữ liệu hiện có; phòng khám này có thể thăm khám ban đầu`,
+          `No specialized service for symptom ${formatQuotedList(unmatchedSymptoms)} is available in current data; this clinic can provide an initial consultation`,
+        ),
       );
     }
 
@@ -396,7 +424,10 @@ export function recommendClinicsFromData(
 
       let score = examServices.length;
       const reasons = [
-        `Có dịch vụ ${formatQuotedList(examServices.map((service) => service.name))} để khám tổng quát / tư vấn ban đầu`,
+        localize(
+          `Có dịch vụ ${formatQuotedList(examServices.map((service) => service.name))} để khám tổng quát / tư vấn ban đầu`,
+          `Offers ${formatQuotedList(examServices.map((service) => service.name))} for a general check-up / initial consultation`,
+        ),
       ];
 
       const cityMatches = Boolean(
@@ -405,12 +436,20 @@ export function recommendClinicsFromData(
 
       if (cityMatches) {
         score += 2;
-        reasons.push(`Nằm tại ${clinic.city}, đúng khu vực bạn tìm`);
+        reasons.push(
+          localize(
+            `Nằm tại ${clinic.city}, đúng khu vực bạn tìm`,
+            `Located in ${clinic.city}, in your requested area`,
+          ),
+        );
       }
 
       if (symptoms.length > 0) {
         reasons.push(
-          `Chưa có dịch vụ chuyên biệt cho triệu chứng ${formatQuotedList(symptoms)} trong dữ liệu hiện có`,
+          localize(
+            `Chưa có dịch vụ chuyên biệt cho triệu chứng ${formatQuotedList(symptoms)} trong dữ liệu hiện có`,
+            `No specialized service for symptom ${formatQuotedList(symptoms)} is available in current data`,
+          ),
         );
       }
 

@@ -33,6 +33,10 @@ import {
 import { updateSessionState } from './session/session-state.util.js';
 import type { ChatSession } from './session/session.types.js';
 import { SynthesizerService } from './synthesizer/synthesizer.service.js';
+import {
+  resolveChatLanguage,
+  type ChatLanguage,
+} from './utils/language.util.js';
 
 /**
  * Ghép card gợi ý phòng khám từ kết quả tool recommend_clinics (chỉ khi
@@ -115,8 +119,11 @@ export class ChatbotService {
       throw new ConflictException(CHATBOT_MESSAGES.busy);
     }
 
+    const message = dto.message.trim();
+    const language = resolveChatLanguage(message, dto.locale);
+
     try {
-      return await this.processChat(sessionId, dto.message.trim());
+      return await this.processChat(sessionId, message, language);
     } finally {
       await this.sessionService
         .releaseLock(sessionId, lockToken)
@@ -133,6 +140,7 @@ export class ChatbotService {
   private async processChat(
     sessionId: string,
     message: string,
+    language: ChatLanguage,
   ): Promise<ChatResponseDto> {
     const startedAt = Date.now();
     const session = await this.sessionService.get(sessionId);
@@ -155,6 +163,7 @@ export class ChatbotService {
       : await this.executor.execute(plan.subQueries, {
           sessionId,
           state: session.state,
+          language,
         });
     const execMs = Date.now() - execStartedAt;
 

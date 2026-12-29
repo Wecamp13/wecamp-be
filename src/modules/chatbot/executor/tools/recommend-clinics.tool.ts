@@ -6,6 +6,10 @@ import {
   type Species,
 } from '../../recommendation/clinic-recommendation.service.js';
 import {
+  getChatLanguage,
+  localizeChatText,
+} from '../../utils/language.util.js';
+import {
   failResult,
   okResult,
   type ChatbotTool,
@@ -42,21 +46,31 @@ export class RecommendClinicsTool implements ChatbotTool<
 
   async execute(
     args: RecommendClinicsArgs,
-    _context: ToolContext,
+    context: ToolContext,
   ): Promise<ToolResult<ClinicRecommendationResult>> {
     try {
-      const result = await this.clinicRecommendationService.recommend({
-        symptoms: args.symptoms ?? [],
-        city: args.city?.trim() || null,
-        species: (args.species ?? null) as Species | null,
-      });
+      const result = await this.clinicRecommendationService.recommend(
+        {
+          symptoms: args.symptoms ?? [],
+          city: args.city?.trim() || null,
+          species: (args.species ?? null) as Species | null,
+        },
+        { language: getChatLanguage(context.language) },
+      );
 
       return okResult(TOOL_NAME, result);
     } catch (error) {
       this.logger.error(
         `recommend_clinics failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return failResult(TOOL_NAME, 'Không thể gợi ý phòng khám lúc này.');
+      return failResult(
+        TOOL_NAME,
+        localizeChatText(
+          context.language,
+          'Không thể gợi ý phòng khám lúc này.',
+          'Unable to recommend clinics right now.',
+        ),
+      );
     }
   }
 }

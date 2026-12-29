@@ -124,6 +124,20 @@ describe('QueryExecutorService', () => {
     expect(outcome.results[0]!.result.error).toContain('value');
   });
 
+  it('trả lỗi validate args bằng tiếng Anh khi context.language = en', async () => {
+    const execute = vi.fn();
+    const executor = buildExecutor([makeTool('search_clinics', execute)]);
+
+    const outcome = await executor.execute(
+      [subQuery('search_clinics', { value: '   ' }, 'q1')],
+      { ...context, language: 'en' },
+    );
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(outcome.results[0]!.result.error).toContain('Invalid arguments');
+    expect(outcome.results[0]!.result.error).toContain('value');
+  });
+
   it('record.args là dữ liệu đã parse (bỏ key lạ, trim string)', async () => {
     const execute = vi
       .fn()

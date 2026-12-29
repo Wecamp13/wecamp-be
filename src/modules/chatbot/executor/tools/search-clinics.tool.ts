@@ -9,6 +9,7 @@ import {
   type ToolResult,
 } from '../tool.types.js';
 import { citiesMatch } from '../../utils/city.util.js';
+import { localizeChatText } from '../../utils/language.util.js';
 import {
   toClinicSummary,
   type ClinicSummary,
@@ -46,7 +47,7 @@ export class SearchClinicsTool implements ChatbotTool<SearchClinicsArgs, SearchC
 
   async execute(
     args: SearchClinicsArgs,
-    _context: ToolContext,
+    context: ToolContext,
   ): Promise<ToolResult<SearchClinicsData>> {
     const name = args.name?.trim() || null;
     const city = args.city?.trim() || null;
@@ -86,7 +87,14 @@ export class SearchClinicsTool implements ChatbotTool<SearchClinicsArgs, SearchC
       this.logger.error(
         `search_clinics failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return failResult(TOOL_NAME, 'Không thể tìm phòng khám lúc này.');
+      return failResult(
+        TOOL_NAME,
+        localizeChatText(
+          context.language,
+          'Không thể tìm phòng khám lúc này.',
+          'Unable to search for clinics right now.',
+        ),
+      );
     }
   }
 }

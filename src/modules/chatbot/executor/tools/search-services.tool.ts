@@ -11,6 +11,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from '../tool.types.js';
+import { localizeChatText } from '../../utils/language.util.js';
 
 export const SearchServicesArgsSchema = z.object({
   keyword: z.string().trim().min(1),
@@ -45,13 +46,20 @@ export class SearchServicesTool implements ChatbotTool<
 
   async execute(
     args: SearchServicesArgs,
-    _context: ToolContext,
+    context: ToolContext,
   ): Promise<ToolResult<SearchServicesData>> {
     const keyword = args.keyword.trim();
     const city = args.city?.trim() || null;
 
     if (!keyword) {
-      return failResult(TOOL_NAME, 'Cần từ khoá dịch vụ để tìm kiếm.');
+      return failResult(
+        TOOL_NAME,
+        localizeChatText(
+          context.language,
+          'Cần từ khoá dịch vụ để tìm kiếm.',
+          'A service keyword is required to search.',
+        ),
+      );
     }
 
     try {
@@ -70,7 +78,14 @@ export class SearchServicesTool implements ChatbotTool<
       this.logger.error(
         `search_services failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return failResult(TOOL_NAME, 'Không thể tìm dịch vụ lúc này.');
+      return failResult(
+        TOOL_NAME,
+        localizeChatText(
+          context.language,
+          'Không thể tìm dịch vụ lúc này.',
+          'Unable to search for services right now.',
+        ),
+      );
     }
   }
 }

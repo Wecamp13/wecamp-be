@@ -347,6 +347,38 @@ describe('recommendClinicsFromData', () => {
     expect(result.matches[0]!.reasons.join(' ')).toContain('Specialist visit');
   });
 
+  it('localizes reasons, emergency advice, and species note to English when requested', () => {
+    const result = recommendClinicsFromData(
+      clinics,
+      services,
+      { symptoms: ['co giật'], city: 'TP.HCM', species: 'dog' },
+      { language: 'en' },
+    );
+
+    expect(result.emergency).toBe(true);
+    expect(result.emergency_advice).toMatch(/IMMEDIATELY/);
+    expect(result.species_note).toMatch(/not categorized by species/);
+    expect(result.matches.length).toBeGreaterThan(0);
+    expect(result.matches[0]!.reasons.join(' ')).toMatch(/Located in Ho Chi Minh City/);
+    expect(result.matches[0]!.reasons.join(' ')).toMatch(/general check-up/);
+    expect(result.matches[0]!.reasons.join(' ')).not.toMatch(
+      /Nằm tại|Có dịch vụ|Chưa có|khám tổng quát/,
+    );
+  });
+
+  it('localizes symptom-match reasons to English', () => {
+    const result = recommendClinicsFromData(
+      clinics,
+      services,
+      { symptoms: ['health check'] },
+      { language: 'en' },
+    );
+
+    expect(result.matches[0]!.reasons.join(' ')).toMatch(
+      /Offers "[^"]+" matching your description\/symptom "health check"/,
+    );
+  });
+
   it('matches directly against clinic descriptions and keeps the symptom match metadata', () => {
     const result = recommendClinicsFromData(clinics, services, {
       symptoms: ['companion animal'],
@@ -418,6 +450,18 @@ describe('ClinicRecommendationService', () => {
       matched_on: 'symptom',
     });
     expect(result.matches[0].matched_services[0].price).toBe('350000.00');
+  });
+
+  it('passes the requested language through to localized results', async () => {
+    const result = await recommendations.recommend(
+      { symptoms: ['vaccination'], species: 'cat' },
+      { language: 'en' },
+    );
+
+    expect(result.matches[0]!.reasons.join(' ')).toContain(
+      'matching your description/symptom "vaccination"',
+    );
+    expect(result.species_note).toMatch(/not categorized by species/);
   });
 
   it('propagates repository errors', async () => {

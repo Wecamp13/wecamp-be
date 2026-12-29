@@ -5,6 +5,7 @@ import {
   TOOL_EXECUTION_TIMEOUT_MS,
 } from '../chatbot.constants.js';
 import type { PlannedSubQuery } from '../planner/planner.schemas.js';
+import { localizeChatText } from '../utils/language.util.js';
 import { ToolRegistry } from './tool.registry.js';
 import {
   failResult,
@@ -112,7 +113,14 @@ export class QueryExecutorService {
         subQueryId: subQuery.id,
         tool: tool.name,
         args: subQuery.args,
-        result: failResult(tool.name, `Tham số không hợp lệ (${details}).`),
+        result: failResult(
+          tool.name,
+          localizeChatText(
+            context.language,
+            `Tham số không hợp lệ (${details}).`,
+            `Invalid arguments (${details}).`,
+          ),
+        ),
       };
     }
 
@@ -142,7 +150,11 @@ export class QueryExecutorService {
         resolve(
           failResult(
             tool.name,
-            `Tool ${tool.name} quá thời gian xử lý (${TOOL_EXECUTION_TIMEOUT_MS}ms).`,
+            localizeChatText(
+              context.language,
+              `Tool ${tool.name} quá thời gian xử lý (${TOOL_EXECUTION_TIMEOUT_MS}ms).`,
+              `Tool ${tool.name} timed out after ${TOOL_EXECUTION_TIMEOUT_MS}ms.`,
+            ),
           ),
         );
       }, TOOL_EXECUTION_TIMEOUT_MS);
@@ -158,7 +170,14 @@ export class QueryExecutorService {
         error instanceof Error ? error.stack : undefined,
       );
 
-      return failResult(tool.name, `Tool ${tool.name} thực thi thất bại.`);
+      return failResult(
+        tool.name,
+        localizeChatText(
+          context.language,
+          `Tool ${tool.name} thực thi thất bại.`,
+          `Tool ${tool.name} execution failed.`,
+        ),
+      );
     });
 
     return Promise.race([execution, timeout]).finally(() => {

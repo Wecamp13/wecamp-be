@@ -43,9 +43,10 @@ export class ChatbotController {
   @ApiOperation({
     summary: 'Chat với trợ lý phòng khám thú y',
     description:
-      'Nhận tin nhắn tiếng Việt về triệu chứng thú cưng, phòng khám, dịch vụ/giá. ' +
-      'Planner tách câu hỏi thành các truy vấn con, mỗi truy vấn gọi một tool ' +
-      'tương ứng (dữ liệu thật từ DB), rồi Synthesizer viết câu trả lời. ' +
+      'Nhận tin nhắn tiếng Việt hoặc tiếng Anh về triệu chứng thú cưng, phòng khám, ' +
+      'dịch vụ/giá. Planner tách câu hỏi thành các truy vấn con, mỗi truy vấn gọi ' +
+      'một tool tương ứng (dữ liệu thật từ DB), rồi Synthesizer viết câu trả lời. ' +
+      'Kết quả tool được bản địa hoá theo ngôn ngữ tin nhắn (fallback locale client). ' +
       'Gửi lại session_id ở các lượt sau để giữ ngữ cảnh hội thoại.',
   })
   @ApiBody({ type: ChatRequestDto })

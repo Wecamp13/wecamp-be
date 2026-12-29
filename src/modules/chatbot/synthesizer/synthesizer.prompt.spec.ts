@@ -102,6 +102,8 @@ describe('synthesizer prompt', () => {
 
     expect(instructions).toContain('CHỈ dùng dữ liệu');
     expect(instructions).toContain('không bịa');
+    expect(instructions).toContain('cùng ngôn ngữ');
+    expect(instructions).toContain('bản địa hoá');
     expect(instructions).toContain('cấp cứu');
     expect(instructions).toContain('Giá giữ đúng');
     expect(instructions).toContain('clarification.question');

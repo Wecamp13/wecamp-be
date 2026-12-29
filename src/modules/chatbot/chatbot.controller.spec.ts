@@ -136,6 +136,22 @@ describe('ChatbotController (POST /api/chatbot/chat)', () => {
       expect(chat.mock.calls[0]![0]).toMatchObject({ session_id: sessionId });
     });
 
+    it('nhận locale hợp lệ (vi/en) và truyền xuống service; locale khác → 400', async () => {
+      await request(app.getHttpServer())
+        .post('/api/chatbot/chat')
+        .send({ message: 'My dog is vomiting', locale: ' EN ' })
+        .expect(200);
+
+      expect(chat.mock.calls[0]![0]).toMatchObject({ locale: 'en' });
+
+      await request(app.getHttpServer())
+        .post('/api/chatbot/chat')
+        .send({ message: 'My dog is vomiting', locale: 'fr' })
+        .expect(400);
+
+      expect(chat).toHaveBeenCalledTimes(1);
+    });
+
     it('message rỗng hoặc chỉ khoảng trắng → 400, không gọi service', async () => {
       await request(app.getHttpServer())
         .post('/api/chatbot/chat')

@@ -1,10 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+} from 'class-validator';
 import {
   CHAT_MESSAGE_MAX_LENGTH,
   CHAT_MESSAGE_MIN_LENGTH,
 } from '../chatbot.constants.js';
+import type { ChatLanguage } from '../utils/language.util.js';
 
 export class ChatRequestDto {
   @ApiPropertyOptional({
@@ -16,6 +23,20 @@ export class ChatRequestDto {
   @IsOptional()
   @IsUUID()
   session_id?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Ngôn ngữ giao diện/người dùng (vi hoặc en). Dùng làm fallback khi không nhận diện được ngôn ngữ từ tin nhắn, để kết quả tool trả đúng ngôn ngữ.',
+    enum: ['vi', 'en'],
+    default: 'vi',
+    example: 'en',
+  })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsOptional()
+  @IsIn(['vi', 'en'])
+  locale?: ChatLanguage;
 
   @ApiProperty({
     description: 'Tin nhắn người dùng gửi cho trợ lý phòng khám thú y.',

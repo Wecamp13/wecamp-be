@@ -286,6 +286,7 @@ describe('ChatbotService', () => {
       {
         sessionId: 'generated-session-id',
         state: createEmptySession().state,
+        language: 'vi',
       },
     );
     expect(synthesizer.synthesize).toHaveBeenCalledWith(
@@ -389,6 +390,48 @@ describe('ChatbotService', () => {
       role: 'user',
       content: 'Phòng đó có dịch vụ gì?',
     });
+  });
+
+  it('xác định ngôn ngữ theo tin nhắn (không phụ thuộc locale UI) và fallback về locale khi câu mơ hồ', async () => {
+    for (const testCase of [
+      {
+        message: 'My dog is vomiting',
+        locale: 'vi' as const,
+        expected: 'en',
+      },
+      {
+        message: 'Mèo nhà mình bị nôn',
+        locale: 'en' as const,
+        expected: 'vi',
+      },
+      {
+        message: 'ok',
+        locale: 'en' as const,
+        expected: 'en',
+      },
+      {
+        message: 'ok',
+        expected: 'vi',
+      },
+    ]) {
+      const { service, planner, executor } = buildChatbot();
+      planner.plan.mockResolvedValue(planWith([]));
+      executor.execute.mockResolvedValue({
+        results: [],
+        toolsUsed: [],
+        hadErrors: false,
+      });
+
+      await service.chat({
+        message: testCase.message,
+        ...(testCase.locale ? { locale: testCase.locale } : {}),
+      });
+
+      expect(executor.execute).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({ language: testCase.expected }),
+      );
+    }
   });
 
   it('planner.degraded hoặc tool lỗi → meta.degraded = true và synthesizer nhận degraded', async () => {

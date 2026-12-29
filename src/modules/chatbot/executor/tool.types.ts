@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { ChatSessionState } from '../session/session.types.js';
+import type { ChatLanguage } from '../utils/language.util.js';
 
 export const TOOL_NAMES = [
   'search_clinics',
@@ -14,6 +15,8 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export interface ToolContext {
   sessionId: string;
   state: ChatSessionState;
+  /** Ngôn ngữ chat hiện tại để tool sinh kết quả/thông báo cùng ngôn ngữ. */
+  language?: ChatLanguage;
 }
 
 /**

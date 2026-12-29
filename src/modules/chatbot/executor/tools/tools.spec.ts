@@ -501,11 +501,14 @@ describe('Chatbot tools', () => {
         context,
       );
 
-      expect(recommendation.recommend).toHaveBeenCalledWith({
-        symptoms: ['nôn', 'bỏ ăn'],
-        city: 'TP.HCM',
-        species: 'cat',
-      });
+      expect(recommendation.recommend).toHaveBeenCalledWith(
+        {
+          symptoms: ['nôn', 'bỏ ăn'],
+          city: 'TP.HCM',
+          species: 'cat',
+        },
+        { language: 'vi' },
+      );
       expect(result.ok).toBe(true);
       expect(result.data).toEqual(recommendationResult);
     });
@@ -520,11 +523,33 @@ describe('Chatbot tools', () => {
 
       await tool.execute({} as never, context);
 
-      expect(recommendation.recommend).toHaveBeenCalledWith({
-        symptoms: [],
-        city: null,
-        species: null,
-      });
+      expect(recommendation.recommend).toHaveBeenCalledWith(
+        {
+          symptoms: [],
+          city: null,
+          species: null,
+        },
+        { language: 'vi' },
+      );
+    });
+
+    it('truyền ngôn ngữ chat xuống service để lý do/cảnh báo cùng ngôn ngữ', async () => {
+      const recommendation = {
+        recommend: vi.fn().mockResolvedValue(recommendationResult),
+      };
+      const tool = new RecommendClinicsTool(
+        recommendation as unknown as ClinicRecommendationService,
+      );
+
+      await tool.execute(
+        { symptoms: ['vomiting'], city: null, species: 'dog' },
+        { ...context, language: 'en' },
+      );
+
+      expect(recommendation.recommend).toHaveBeenCalledWith(
+        { symptoms: ['vomiting'], city: null, species: 'dog' },
+        { language: 'en' },
+      );
     });
 
     it('bắt lỗi service và trả ok=false', async () => {
@@ -542,6 +567,27 @@ describe('Chatbot tools', () => {
         tool: 'recommend_clinics',
         data: null,
         error: 'Không thể gợi ý phòng khám lúc này.',
+      });
+    });
+
+    it('trả thông báo lỗi tiếng Anh khi ngôn ngữ chat là en', async () => {
+      const recommendation = {
+        recommend: vi.fn().mockRejectedValue(new Error('recommendation boom')),
+      };
+      const tool = new RecommendClinicsTool(
+        recommendation as unknown as ClinicRecommendationService,
+      );
+
+      const result = await tool.execute(
+        { symptoms: ['vomiting'] },
+        { ...context, language: 'en' },
+      );
+
+      expect(result).toEqual({
+        ok: false,
+        tool: 'recommend_clinics',
+        data: null,
+        error: 'Unable to recommend clinics right now.',
       });
     });
   });

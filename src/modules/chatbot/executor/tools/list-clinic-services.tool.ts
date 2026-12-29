@@ -9,6 +9,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from '../tool.types.js';
+import { localizeChatText } from '../../utils/language.util.js';
 import {
   resolveClinic,
   toClinicSummary,
@@ -63,12 +64,16 @@ export class ListClinicServicesTool implements ChatbotTool<
 
   async execute(
     args: ListClinicServicesArgs,
-    _context: ToolContext,
+    context: ToolContext,
   ): Promise<ToolResult<ListClinicServicesData>> {
     if (!args.clinic_id?.trim() && !args.clinic_name?.trim()) {
       return failResult(
         TOOL_NAME,
-        'Cần cung cấp clinic_id hoặc clinic_name để liệt kê dịch vụ.',
+        localizeChatText(
+          context.language,
+          'Cần cung cấp clinic_id hoặc clinic_name để liệt kê dịch vụ.',
+          'Please provide clinic_id or clinic_name to list services.',
+        ),
       );
     }
 
@@ -79,7 +84,11 @@ export class ListClinicServicesTool implements ChatbotTool<
         const requested = args.clinic_name?.trim() || args.clinic_id?.trim() || '';
         return failResult(
           TOOL_NAME,
-          `Không tìm thấy phòng khám đang hoạt động nào khớp "${requested}".`,
+          localizeChatText(
+            context.language,
+            `Không tìm thấy phòng khám đang hoạt động nào khớp "${requested}".`,
+            `No active clinic found matching "${requested}".`,
+          ),
         );
       }
 
@@ -108,7 +117,14 @@ export class ListClinicServicesTool implements ChatbotTool<
       this.logger.error(
         `list_clinic_services failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return failResult(TOOL_NAME, 'Không thể lấy danh sách dịch vụ lúc này.');
+      return failResult(
+        TOOL_NAME,
+        localizeChatText(
+          context.language,
+          'Không thể lấy danh sách dịch vụ lúc này.',
+          'Unable to list services right now.',
+        ),
+      );
     }
   }
 }

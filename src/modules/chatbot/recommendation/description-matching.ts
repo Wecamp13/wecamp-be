@@ -1,3 +1,4 @@
+import type { ChatLanguage } from '../utils/language.util.js';
 import {
   includesNormalizedPhrase,
   normalizeText,
@@ -65,6 +66,16 @@ export const EMERGENCY_ADVICE =
   'Tình trạng này có dấu hiệu cấp cứu. Hãy đưa thú cưng đến phòng khám thú y ' +
   'hoặc bệnh viện thú y gần nhất có cấp cứu NGAY LẬP TỨC và gọi trước để báo ' +
   'tình trạng. Không tự cho thuốc, không chờ theo dõi thêm.';
+
+export const EMERGENCY_ADVICE_EN =
+  'These signs may indicate an emergency. Take your pet to the nearest ' +
+  'veterinary clinic or animal hospital with emergency care IMMEDIATELY and ' +
+  'call ahead to report the condition. Do not give medication and do not wait ' +
+  'to monitor further.';
+
+export function getEmergencyAdvice(language: ChatLanguage = 'vi'): string {
+  return language === 'en' ? EMERGENCY_ADVICE_EN : EMERGENCY_ADVICE;
+}
 
 /** Tìm các cụm từ cảnh báo cấp cứu trong đoạn văn. */
 export function detectEmergencyTerms(text: string): string[] {
