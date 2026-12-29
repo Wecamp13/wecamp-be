@@ -113,6 +113,24 @@ describe('synthesizer prompt', () => {
     expect(instructions).toContain('KHÔNG liệt kê lại chi tiết');
   });
 
+  it('buộc trả lời tiếng Anh khi ngôn ngữ hội thoại là en', () => {
+    const instructions = buildSynthesizerInstructions('en');
+    expect(instructions).toContain('NGÔN NGỮ TRẢ LỜI BẮT BUỘC: Tiếng Anh (English)');
+    expect(instructions).toContain('không được dịch sang tiếng Việt');
+
+    const prompt = buildSynthesizerPrompt({
+      message: 'hello',
+      history: [],
+      state: createEmptySessionState(),
+      clarification: null,
+      toolResults: [],
+      degraded: false,
+      language: 'en',
+    });
+    expect(prompt).toContain('NGÔN NGỮ TRẢ LỜI BẮT BUỘC: Tiếng Anh (English)');
+    expect(prompt).toContain('không được dịch sang tiếng Việt');
+  });
+
   it('định dạng giá VND dễ đọc thay cho giá thô trong kết quả tool', () => {
     expect(formatPriceForSynthesis('200000.00')).toBe('200.000 ₫');
     expect(formatPriceForSynthesis(40)).toBe('40 ₫');

@@ -101,6 +101,18 @@ describe('PlannerService', () => {
     });
   });
 
+  it('yêu cầu clarification bằng tiếng Anh khi ngôn ngữ hội thoại là en', async () => {
+    const generateObject = vi.fn().mockResolvedValue({ object: validPlan() });
+    const { planner } = buildPlanner(generateObject);
+
+    await planner.plan({ ...input, language: 'en' });
+
+    const call = generateObject.mock.calls[0]![0] as Record<string, unknown>;
+    expect(call.prompt).toContain(
+      'clarification.question (nếu có) phải viết hoàn toàn bằng tiếng Anh',
+    );
+  });
+
   it('JSON Schema gửi Groq có additionalProperties: false trên mọi object, kể cả clarification trong anyOf', () => {
     const standard = PlannerOutputSchema['~standard'] as unknown as {
       jsonSchema: {

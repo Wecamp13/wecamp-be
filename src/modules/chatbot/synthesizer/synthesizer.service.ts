@@ -25,7 +25,7 @@ export class SynthesizerService {
     const { text, usage } = await this.ai.generateText({
       model: SYNTHESIZER_MODEL,
       label: 'chatbot-synthesizer',
-      instructions: buildSynthesizerInstructions(),
+      instructions: buildSynthesizerInstructions(input.language),
       prompt: buildSynthesizerPrompt(input),
       maxOutputTokens: SYNTHESIZER_MAX_OUTPUT_TOKENS,
       temperature: 0.2,

@@ -10,6 +10,7 @@ import type {
   ChatHistoryMessage,
   ChatSessionState,
 } from '../session/session.types.js';
+import type { ChatLanguage } from '../utils/language.util.js';
 import {
   buildPlannerInstructions,
   buildPlannerPrompt,
@@ -27,6 +28,8 @@ export interface PlannerInput {
   message: string;
   history: readonly ChatHistoryMessage[];
   state: ChatSessionState;
+  /** Ngôn ngữ ưu tiên cho clarification.question. */
+  language?: ChatLanguage;
 }
 
 export interface PlannerResult {
