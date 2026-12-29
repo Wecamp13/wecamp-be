@@ -53,6 +53,7 @@ import { ClinicAdminAssignmentResponseDto } from './dto/clinic-admin-assignment-
 import { ParseClinicIdPipe } from './parse-clinic-id.pipe.js';
 import { ParseUserIdPipe } from './parse-user-id.pipe.js';
 import { ClinicRegisterDto } from './dto/clinic-register.dto.js';
+import { ClinicListPublicDto } from './dto/clinic-list-public.dto.js';
 
 @ApiTags('Clinics')
 @Controller('clinics')
@@ -85,6 +86,16 @@ export class ClinicsController {
   ): Promise<PaginationResult<ClinicListItemDto>> {
     request.user = await this.clinicsAuthReader.read(request);
     return this.clinicsService.findAll(query, request.user);
+  }
+
+  // public
+  @Public()
+  @Get('public')
+  @ApiOperation({
+    summary: 'Lấy danh sách tất cả phòng khám',
+  })
+  getPublic(@Query() query: ClinicListPublicDto) {
+    return this.clinicsService.getPublic(query);
   }
 
   // Declared before GET :id so "assigned" is not read as a clinic id.
@@ -427,6 +438,4 @@ export class ClinicsController {
   register(@Req() req: RequestWithUser, @Body() body: ClinicRegisterDto) {
     return this.clinicsService.register(req.user.sub, body);
   }
-
-
 }

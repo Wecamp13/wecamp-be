@@ -95,7 +95,8 @@
     "user_not_found": "Không tìm thấy người dùng",
     "user_inactive": "Tài khoản người dùng đã bị vô hiệu hóa",
     "customer_role_required": "Chỉ khách hàng mới có thể đăng ký phòng khám",
-    "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám"
+    "clinic_admin_role_not_found": "Không tìm thấy vai trò quản trị viên phòng khám",
+    "invalid_price_range": "Giá tối thiểu phải nhỏ hơn hoặc bằng giá tối đa"
   },
   "clinic_services": {
     "invalid_id": "ID phòng khám không hợp lệ.",
