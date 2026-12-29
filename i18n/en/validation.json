@@ -1,5 +1,11 @@
 {
   "vaccinations": {
+    "unexpected_field": "Unsupported vaccination field.",
+    "vaccine_name": "Enter a vaccine name of up to 255 characters.",
+    "medical_record_id": "Invalid medical record ID.",
+    "clinic_name": "The clinic name must be text of up to 255 characters.",
+    "batch_number": "The batch number must be text of up to 100 characters.",
+    "notes": "Notes must be text of up to 2000 characters.",
     "page": "Page must be a positive integer.",
     "limit": "Limit must be an integer from 1 to 100.",
     "sort_by": "Invalid sort field.",
@@ -81,7 +87,7 @@
     "medication_name": "Enter a medication name.",
     "dosage": "Enter a dosage.",
     "frequency": "Enter a frequency.",
-    "duration_days": "Duration must be a whole number of days greater than 0.",
+    "duration_days": "Duration must be a whole number of days from 1 to 2147483647.",
     "item_instructions": "Item instructions must be text.",
     "empty_update": "Provide at least one of instructions or issued_at.",
     "empty_item_update": "Provide at least one medication field to update.",
@@ -91,6 +97,10 @@
     "sort_order": "Sort order must be one of {values}."
   },
   "notifications": {
+    "unexpected_field": "Field {property} is not allowed.",
+    "title": "Enter a title.",
+    "message": "Enter a message.",
+    "recipient_ids": "Select at least one valid recipient.",
     "unexpected_query": "Query parameter {property} is not allowed.",
     "page": "Page must be a whole number of 1 or more.",
     "limit": "Limit must be a whole number from 1 to 100.",
@@ -99,5 +109,10 @@
     "is_read": "Read status must be true or false.",
     "type": "Type must be one of {values}.",
     "user_id": "Select a valid recipient."
+  },
+  "dashboard": {
+    "unexpected_query": "Query parameter {property} is not allowed.",
+    "period": "Period must be 7d, 30d or 90d.",
+    "group_by": "Group by must be day or week."
   }
 }

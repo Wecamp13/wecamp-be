@@ -1,5 +1,17 @@
 {
   "vaccinations": {
+    "empty_update": "Vui lòng nhập ít nhất một trường cần cập nhật.",
+    "update_forbidden": "Bạn không có quyền sửa bản ghi tiêm chủng này.",
+    "clinic_locked": "Không thể sửa tên nơi tiêm khi mũi tiêm do phòng khám ghi nhận hoặc đã liên kết với phòng khám hay bệnh án.",
+    "concurrent_update": "Bản ghi tiêm chủng vừa được cập nhật. Vui lòng tải lại và thử lại.",
+    "record_forbidden": "Không thể liên kết bệnh án với mũi tiêm tự khai.",
+    "record_required": "Vui lòng chọn bệnh án để ghi nhận mũi tiêm tại phòng khám.",
+    "clinic_derived": "Không nhập tên phòng khám khi đã liên kết bệnh án.",
+    "invalid_date": "Ngày tiêm không được trước ngày sinh của thú cưng hoặc sau ngày hiện tại.",
+    "invalid_due_date": "Ngày tiêm tiếp theo phải sau ngày tiêm.",
+    "duplicate": "Thú cưng đã có bản ghi loại vaccine này vào ngày tiêm đã chọn.",
+    "pet_mismatch": "Bệnh án thuộc về thú cưng khác.",
+    "clinic_inactive": "Phòng khám đã ngừng hoạt động.",
     "delete_forbidden": "Bạn không có quyền xóa bản ghi tiêm chủng này.",
     "invalid_id": "Mã bản ghi tiêm chủng không hợp lệ.",
     "not_found": "Không tìm thấy bản ghi tiêm chủng."
@@ -159,6 +171,9 @@
   },
   "notifications": {
     "invalid_id": "ID thông báo không hợp lệ.",
+    "invalid_recipient": "Có người nhận không tồn tại hoặc đã ngừng hoạt động. Chưa gửi thông báo nào.",
+    "clinic_inactive": "Phòng khám đã ngừng hoạt động nên không thể gửi thông báo.",
+    "recipient_not_customer": "Có người nhận không phải là khách hàng đang hoạt động của phòng khám. Chưa gửi thông báo nào.",
     "not_found": "Không tìm thấy thông báo."
   },
   "prescriptions": {
@@ -170,6 +185,7 @@
     "patch_item_body_invalid": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",
     "empty_update": "Vui lòng gửi ít nhất một trường cần cập nhật.",
     "not_found": "Không tìm thấy đơn thuốc.",
-    "not_implemented": "API đơn thuốc này chưa được triển khai."
+    "item_not_found": "Không tìm thấy thuốc trong đơn.",
+    "has_items": "Vui lòng xóa hết thuốc trong đơn trước khi xóa đơn thuốc."
   }
 }

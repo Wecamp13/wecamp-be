@@ -114,7 +114,7 @@ describe('Prescription schema', () => {
     );
   });
 
-  it('links items to prescriptions with an index, FK cascade and duration check', () => {
+  it('links items to prescriptions with an index, a restricted FK and a duration check', () => {
     const index = indexesOf(PrescriptionItemEntity).find(
       (item) => item.name === 'IDX_prescription_items_prescription_id',
     );
@@ -125,7 +125,7 @@ describe('Prescription schema', () => {
     );
     expect(relation).toBeDefined();
     expect((relation!.type as () => unknown)()).toBe(PrescriptionEntity);
-    expect(relation!.options.onDelete).toBe('CASCADE');
+    expect(relation!.options.onDelete).toBe('RESTRICT');
     expect(
       storage.joinColumns.find((join) => join.target === PrescriptionItemEntity)
         ?.name,

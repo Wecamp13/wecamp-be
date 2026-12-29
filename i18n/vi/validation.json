@@ -1,5 +1,11 @@
 {
   "vaccinations": {
+    "unexpected_field": "Thông tin mũi tiêm có trường không được phép nhập.",
+    "vaccine_name": "Vui lòng nhập tên vaccine tối đa 255 ký tự.",
+    "medical_record_id": "Mã bệnh án không hợp lệ.",
+    "clinic_name": "Tên phòng khám phải là chuỗi tối đa 255 ký tự.",
+    "batch_number": "Số lô phải là chuỗi tối đa 100 ký tự.",
+    "notes": "Ghi chú phải là chuỗi tối đa 2.000 ký tự.",
     "page": "Trang phải là số nguyên dương.",
     "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
     "sort_by": "Trường sắp xếp không hợp lệ.",
@@ -81,7 +87,7 @@
     "medication_name": "Vui lòng nhập tên thuốc.",
     "dosage": "Vui lòng nhập liều dùng.",
     "frequency": "Vui lòng nhập tần suất dùng thuốc.",
-    "duration_days": "Số ngày dùng thuốc phải là số nguyên lớn hơn 0.",
+    "duration_days": "Số ngày dùng thuốc phải là số nguyên từ 1 đến 2147483647.",
     "item_instructions": "Hướng dẫn dùng thuốc phải là văn bản.",
     "empty_update": "Vui lòng gửi ít nhất một trong các trường instructions hoặc issued_at.",
     "empty_item_update": "Vui lòng gửi ít nhất một trường thuốc cần cập nhật.",
@@ -91,6 +97,10 @@
     "sort_order": "Thứ tự sắp xếp phải là một trong các giá trị {values}."
   },
   "notifications": {
+    "unexpected_field": "Trường {property} không được phép gửi.",
+    "title": "Vui lòng nhập tiêu đề.",
+    "message": "Vui lòng nhập nội dung.",
+    "recipient_ids": "Vui lòng chọn ít nhất một người nhận hợp lệ.",
     "unexpected_query": "Không được dùng tham số truy vấn {property}.",
     "page": "Số trang phải là số nguyên từ 1 trở lên.",
     "limit": "Số bản ghi mỗi trang phải là số nguyên từ 1 đến 100.",
@@ -99,5 +109,10 @@
     "is_read": "Trạng thái đã đọc phải là true hoặc false.",
     "type": "Loại thông báo phải là một trong các giá trị {values}.",
     "user_id": "Vui lòng chọn người nhận hợp lệ."
+  },
+  "dashboard": {
+    "unexpected_query": "Không được dùng tham số truy vấn {property}.",
+    "period": "Khoảng thời gian phải là 7d, 30d hoặc 90d.",
+    "group_by": "Cách nhóm dữ liệu phải là day hoặc week."
   }
 }

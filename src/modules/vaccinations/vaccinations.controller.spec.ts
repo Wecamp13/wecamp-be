@@ -8,7 +8,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { DataSource, getMetadataArgsStorage } from 'typeorm';
+import { DataSource, getMetadataArgsStorage, QueryFailedError } from 'typeorm';
 import { TransformInterceptor } from '../../common/interceptors/transform.interceptor.js';
 import { JwtAuthGuard } from '../auth/guards/auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
@@ -98,6 +98,201 @@ describe('Vaccinations API', () => {
   beforeEach(() => {
     sql.mockReset().mockResolvedValue({ records: [] });
   });
+  describe('POST /api/pets/:petId/vaccinations', () => {
+    const url = '/api/pets/' + id + '/vaccinations';
+    const create = (...roles: string[]) =>
+      request(app.getHttpServer())
+        .post(url)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+    const body = { vaccine_name: 'Rabies', administered_at: '2025-10-15' };
+    const linked = {
+      ...body,
+      medical_record_id: '33333333-3333-4333-8333-333333333333',
+    };
+    const clinic = {
+      pet_id: id,
+      clinic_id: '44444444-4444-4444-8444-444444444444',
+      clinic_name: 'Sunrise',
+      is_active: true,
+      date_of_birth: null,
+    };
+    const pet = {
+      records: [{ PetEntity_id: id, PetEntity_date_of_birth: '2020-01-01' }],
+    };
+    const generated = {
+      id: '55555555-5555-4555-8555-555555555555',
+      created_at: new Date(),
+      updated_at: new Date(),
+    };
+    const insert = { records: [generated], raw: [generated] };
+
+    it('checks authentication, scope and path before lookup', async () => {
+      await request(app.getHttpServer()).post(url).send(body).expect(401);
+      await request(app.getHttpServer())
+        .post('/api/pets/bad/vaccinations')
+        .auth(jwt.sign({ sub: viewer, roles: ['ADMIN'], jti: 'test' }), {
+          type: 'bearer',
+        })
+        .send(body)
+        .expect(400);
+      await create('OTHER').send(body).expect(403);
+      await create('ADMIN', 'CUSTOMER').send(body).expect(400);
+      await create('CUSTOMER').query({ scope: 'all' }).send(body).expect(403);
+      await create('ADMIN').query({ page: 1 }).send(body).expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { vaccine_name: '   ' },
+      { vaccine_name: 'x'.repeat(256) },
+      { administered_at: '2025-02-29' },
+      { next_due_at: '2025-11-15T00:00:00Z' },
+      { medical_record_id: 'bad' },
+      { notes: 'x'.repeat(2001) },
+      { batch_number: 'x'.repeat(101) },
+      { administering_clinic_name: 'x'.repeat(256) },
+      { source: 'ADMIN_RECORDED' },
+      { pet_id: id },
+      { created_by_user_id: viewer },
+      { recorded_by_clinic_id: id },
+      { created_at: '2020-01-01' },
+    ])('rejects invalid or unexpected fields (case %#)', async (invalid) => {
+      await create('ADMIN')
+        .send({ ...body, ...invalid })
+        .expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires the vaccine and date, and enforces who can specify the clinic or medical record', async () => {
+      await create('ADMIN').send({}).expect(400);
+      await create('CUSTOMER').send(linked).expect(400);
+      await create('CLINIC_ADMIN')
+        .send(body)
+        .set('Accept-Language', 'vi')
+        .expect(400)
+        .expect(/chọn bệnh án/);
+      for (const role of ['ADMIN', 'CLINIC_ADMIN'])
+        await create(role)
+          .send({ ...linked, administering_clinic_name: 'Override' })
+          .expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('uses the selected customer scope, trims input and returns only the write fields', async () => {
+      sql.mockResolvedValueOnce(pet).mockResolvedValueOnce(insert);
+      const response = await create('ADMIN', 'CUSTOMER')
+        .query({ scope: 'mine' })
+        .send({
+          ...body,
+          vaccine_name: ' Rabies ',
+          notes: '  ',
+          administering_clinic_name: ' Happy Pet ',
+          next_due_at: '2025-12-01',
+        })
+        .expect(201);
+      expect(response.body).toEqual({
+        code: 201,
+        message: 'Success',
+        data: {
+          ...body,
+          id: generated.id,
+          pet_id: id,
+          medical_record_id: null,
+          recorded_by_clinic_id: null,
+          administering_clinic_name: 'Happy Pet',
+          source: 'SELF_REPORTED',
+          next_due_at: '2025-12-01',
+          notes: null,
+          batch_number: null,
+          created_at: generated.created_at.toISOString(),
+          updated_at: generated.updated_at.toISOString(),
+        },
+      });
+      expect(sql.mock.calls[0][0]).toContain('owner_user_id');
+      expect(sql.mock.calls[1][1]).toContain(viewer);
+      expect(sql).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['CLINIC_ADMIN', 'ADMIN'])(
+      'derives the clinic name from the medical record for %s',
+      async (role) => {
+        sql
+          .mockResolvedValueOnce({ records: [clinic] })
+          .mockResolvedValueOnce(insert);
+        const response = await create(role).send(linked).expect(201);
+        expect(response.body.data).toMatchObject({
+          ...linked,
+          pet_id: id,
+          administering_clinic_name: clinic.clinic_name,
+          source: role === 'ADMIN' ? 'ADMIN_RECORDED' : 'CLINIC_RECORDED',
+          recorded_by_clinic_id: role === 'ADMIN' ? null : clinic.clinic_id,
+        });
+        const [query, params] = sql.mock.calls[0];
+        expect(query).toContain('"pet"."deleted_at" IS NULL');
+        if (role === 'CLINIC_ADMIN') {
+          expect(query).toContain('clinic_admins');
+          expect(params).toContain(viewer);
+        }
+      },
+    );
+
+    it('allows an admin to record an external vaccination', async () => {
+      sql.mockResolvedValueOnce(pet).mockResolvedValueOnce(insert);
+      const res = await create('ADMIN')
+        .send({ ...body, administering_clinic_name: 'Happy Pet' })
+        .expect(201);
+      expect(res.body.data).toMatchObject({
+        source: 'ADMIN_RECORDED',
+        medical_record_id: null,
+        recorded_by_clinic_id: null,
+        administering_clinic_name: 'Happy Pet',
+      });
+    });
+
+    it('rejects missing or inaccessible pets and records, mismatched pets and inactive clinics', async () => {
+      await create('CUSTOMER').send(body).expect(404);
+      await create('CLINIC_ADMIN').send(linked).expect(404);
+      sql.mockResolvedValueOnce({ records: [{ ...clinic, pet_id: viewer }] });
+      await create('ADMIN').send(linked).expect(400);
+      sql.mockResolvedValueOnce({ records: [{ ...clinic, is_active: false }] });
+      await create('CLINIC_ADMIN').send(linked).expect(403);
+      expect(sql).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      { administered_at: '2019-01-01' },
+      { administered_at: '2999-01-01' },
+      { next_due_at: body.administered_at },
+      { next_due_at: '2025-01-01' },
+    ])('rejects inconsistent dates %#', async (invalid) => {
+      sql.mockResolvedValueOnce(pet);
+      await create('CUSTOMER')
+        .send({ ...body, ...invalid })
+        .expect(400);
+      expect(sql).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['vi', /đã có bản ghi/],
+      ['en', /already has a record/],
+    ] as const)('localizes duplicate conflicts (%s)', async (lang, message) => {
+      const driver = Object.assign(new Error('duplicate'), {
+        code: '23505',
+        constraint: 'uq_vaccination_active_pet_vaccine_date',
+      });
+      sql
+        .mockResolvedValueOnce(pet)
+        .mockRejectedValueOnce(new QueryFailedError('INSERT', [], driver));
+      await create('ADMIN')
+        .set('Accept-Language', lang)
+        .send(body)
+        .expect(409)
+        .expect(message);
+    });
+  });
+
   const get = (...roles: string[]) =>
     request(app.getHttpServer())
       .get('/api/vaccinations')
@@ -453,6 +648,248 @@ describe('Vaccinations API', () => {
     });
   });
 
+  describe('PATCH /api/vaccinations/:id', () => {
+    const patch = (...roles: string[]) =>
+      request(app.getHttpServer())
+        .patch('/api/vaccinations/' + id)
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), {
+          type: 'bearer',
+        });
+    const current = {
+      v_id: id,
+      v_source: 'SELF_REPORTED',
+      v_created_by_user_id: viewer,
+      v_administered_at: '2025-03-01',
+      v_next_due_at: '2026-03-01',
+      pet_id: id,
+      pet_date_of_birth: '2022-01-01',
+      version: '2026-03-02 01:00:00.123456+00',
+    };
+    const clinicRecord = {
+      ...current,
+      v_source: 'CLINIC_RECORDED',
+      clinic_id: id,
+      clinic_is_active: true,
+      v_recorded_by_clinic_id: id,
+      v_created_by_user_id: id,
+    };
+    const ok = { affected: 1, records: [{ id, pet_id: id, notes: 'ok' }] };
+
+    it('checks the token, path, scope and query before reading the record', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/vaccinations/' + id)
+        .send({ notes: 'ok' })
+        .expect(401);
+      await request(app.getHttpServer())
+        .patch('/api/vaccinations/invalid')
+        .auth(jwt.sign({ sub: viewer, roles: ['ADMIN'], jti: 'test' }), {
+          type: 'bearer',
+        })
+        .send({ notes: 'ok' })
+        .expect(400);
+      await patch('ADMIN', 'CUSTOMER').send({ notes: 'ok' }).expect(400);
+      await patch('CUSTOMER')
+        .query({ scope: 'all' })
+        .send({ notes: 'ok' })
+        .expect(403);
+      await patch('ADMIN').query({ page: 1 }).send({ notes: 'ok' }).expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {},
+      { vaccine_name: null },
+      { vaccine_name: '   ' },
+      { administered_at: null },
+      { administered_at: '2026-02-30' },
+      { next_due_at: 'invalid' },
+      { notes: 'x'.repeat(2001) },
+      { batch_number: 'x'.repeat(101) },
+      { administering_clinic_name: 'x'.repeat(256) },
+      ...[
+        'id',
+        'pet_id',
+        'recorded_by_clinic_id',
+        'medical_record_id',
+        'created_by_user_id',
+        'source',
+        'created_at',
+        'updated_at',
+        'deleted_at',
+        'unknown',
+      ].map((field) => ({ notes: 'ok', [field]: id })),
+    ])('rejects an empty, invalid or protected payload %#', async (body) => {
+      await patch('ADMIN').send(body).expect(400);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('updates only supplied fields with the exact timestamp and selected owner scope', async () => {
+      sql
+        .mockResolvedValueOnce({ records: [current] })
+        .mockResolvedValueOnce(ok);
+      const res = await patch('ADMIN', 'CUSTOMER')
+        .query({ scope: 'mine' })
+        .send({ notes: ' ok ' })
+        .expect(200);
+      expect(res.body).toEqual({
+        code: 200,
+        message: 'Success',
+        data: ok.records[0],
+      });
+      const [query, values] = sql.mock.calls[1];
+      expect(query.split(' WHERE ')[0]).not.toMatch(
+        /administered_at|next_due_at|vaccine_name|pet_id/,
+      );
+      expect(query).toContain('owner_user_id');
+      expect(query).toContain('created_by_user_id');
+      expect(query).toContain('"deleted_at" IS NULL');
+      expect(query).toContain('"updated_at" = $');
+      expect(values).toEqual(
+        expect.arrayContaining([
+          'ok',
+          current.version,
+          viewer,
+          'SELF_REPORTED',
+        ]),
+      );
+    });
+
+    it.each([
+      { body: { administered_at: '2025-03-01' }, due: undefined },
+      { body: { administered_at: '2025-04-01' }, due: null },
+      {
+        body: { administered_at: '2026-04-01', next_due_at: '2026-08-01' },
+        due: '2026-08-01',
+      },
+      { body: { next_due_at: null }, due: null },
+    ])('applies the reminder rule for $body', async ({ body, due }) => {
+      sql
+        .mockResolvedValueOnce({ records: [current] })
+        .mockResolvedValueOnce(ok);
+      await patch('CUSTOMER').send(body).expect(200);
+      const [query, values] = sql.mock.calls[1];
+      expect(query.split(' WHERE ')[0].includes('"next_due_at"')).toBe(
+        due !== undefined,
+      );
+      if (due !== undefined) expect(values).toContain(due);
+    });
+
+    it.each([
+      { administered_at: '2021-12-31' },
+      { administered_at: '2999-01-01' },
+      { next_due_at: '2025-03-01' },
+      { administered_at: '2025-04-01', next_due_at: '2025-03-30' },
+    ])('checks the resulting dates %#', async (body) => {
+      sql.mockResolvedValueOnce({ records: [current] });
+      await patch('CUSTOMER').send(body).expect(400);
+      expect(sql).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears nullable fields on an unlinked vaccination', async () => {
+      sql
+        .mockResolvedValueOnce({ records: [current] })
+        .mockResolvedValueOnce(ok);
+      await patch('CUSTOMER')
+        .send({
+          notes: '  ',
+          batch_number: null,
+          administering_clinic_name: null,
+        })
+        .expect(200);
+      expect(
+        (sql.mock.calls[1][1] as unknown[]).filter((value) => value === null),
+      ).toHaveLength(3);
+    });
+
+    it.each([
+      clinicRecord,
+      { ...current, v_source: 'ADMIN_RECORDED', v_medical_record_id: id },
+      { ...current, v_source: 'CLINIC_RECORDED' },
+    ])('locks the clinic name even for ADMIN %#', async (row) => {
+      sql.mockResolvedValueOnce({ records: [row] });
+      await patch('ADMIN')
+        .send({ administering_clinic_name: null })
+        .expect(400);
+    });
+
+    it('limits clinic updates to active assignments and allows ADMIN to correct history', async () => {
+      sql
+        .mockResolvedValueOnce({ records: [clinicRecord] })
+        .mockResolvedValueOnce(ok);
+      await patch('CLINIC_ADMIN').send({ notes: 'ok' }).expect(200);
+      expect(sql.mock.calls[1][0]).toContain('clinic_admins');
+      expect(sql.mock.calls[1][0]).toContain('"clinic"."is_active" = TRUE');
+      sql
+        .mockResolvedValueOnce({
+          records: [
+            {
+              ...clinicRecord,
+              pet_deleted_at: new Date(),
+              clinic_is_active: false,
+            },
+          ],
+        })
+        .mockResolvedValueOnce(ok);
+      await patch('ADMIN').send({ notes: 'ok' }).expect(200);
+    });
+
+    it.each([
+      { pet_deleted_at: new Date() },
+      { clinic_deleted_at: new Date() },
+      { clinic_is_active: false },
+    ])('denies clinic edits of archived history %#', async (flags) => {
+      sql.mockResolvedValueOnce({ records: [{ ...clinicRecord, ...flags }] });
+      await patch('CLINIC_ADMIN').send({ notes: 'ok' }).expect(403);
+    });
+
+    it('distinguishes hidden records from visible read-only records', async () => {
+      await patch('CUSTOMER').send({ notes: 'ok' }).expect(404);
+      for (const row of [
+        clinicRecord,
+        { ...current, v_created_by_user_id: id },
+      ]) {
+        sql.mockResolvedValueOnce({ records: [row] });
+        await patch('ADMIN', 'CUSTOMER')
+          .query({ scope: 'mine' })
+          .send({ notes: 'ok' })
+          .expect(403);
+      }
+    });
+
+    it.each([
+      { rows: [], status: 404 },
+      { rows: [clinicRecord], status: 403 },
+      { rows: [current], status: 409 },
+    ])(
+      'rechecks access on a missed write ($status)',
+      async ({ rows, status }) => {
+        sql
+          .mockResolvedValueOnce({ records: [current] })
+          .mockResolvedValueOnce({ affected: 0, records: [] })
+          .mockResolvedValueOnce({ records: rows });
+        const res = await patch('CUSTOMER')
+          .set('Accept-Language', 'vi')
+          .send({ notes: 'ok' })
+          .expect(status);
+        if (status === 409) expect(res.body.message).toContain('tải lại');
+      },
+    );
+
+    it('reports the existing vaccine index conflict in English', async () => {
+      const driver = Object.assign(new Error('duplicate'), {
+        code: '23505',
+        constraint: 'uq_vaccination_active_pet_vaccine_date',
+      });
+      sql
+        .mockResolvedValueOnce({ records: [current] })
+        .mockRejectedValueOnce(new QueryFailedError('UPDATE', [], driver));
+      await patch('ADMIN')
+        .send({ vaccine_name: 'DHPP' })
+        .expect(409)
+        .expect(/already has a record/);
+    });
+  });
+
   describe('GET /api/vaccinations/:id', () => {
     const details = (roles: string[], recordId = id) =>
       request(app.getHttpServer())
@@ -553,30 +990,34 @@ describe('Vaccinations API', () => {
         expect(sql.mock.calls[0][0]).toContain('"pet"."owner_user_id" =');
       },
     );
-    it('allows clinic staff to manage a record created by another member of the same clinic', async () => {
-      sql.mockResolvedValue({
-        records: [
-          {
-            ...record,
-            v_source: 'CLINIC_RECORDED',
-            v_created_by_user_id: id,
-            clinic_id: id,
-            clinic_name: 'Sunrise',
+    it.each([true, false])(
+      'keeps delete permission for clinic staff when clinic activity is %s',
+      async (active) => {
+        sql.mockResolvedValue({
+          records: [
+            {
+              ...record,
+              v_source: 'CLINIC_RECORDED',
+              v_created_by_user_id: id,
+              clinic_id: id,
+              clinic_name: 'Sunrise',
+              clinic_is_active: active,
+            },
+          ],
+        });
+        const res = await details(['CUSTOMER', 'CLINIC_ADMIN'])
+          .query({ scope: 'clinic' })
+          .expect(200);
+        expect(res.body).toMatchObject({
+          data: {
+            recorded_by_clinic: { id, name: 'Sunrise' },
+            can_edit: active,
+            can_delete: true,
           },
-        ],
-      });
-      const res = await details(['CUSTOMER', 'CLINIC_ADMIN'])
-        .query({ scope: 'clinic' })
-        .expect(200);
-      expect(res.body).toMatchObject({
-        data: {
-          recorded_by_clinic: { id, name: 'Sunrise' },
-          can_edit: true,
-          can_delete: true,
-        },
-      });
-      expect(sql.mock.calls[0][0]).toContain('clinic_admins');
-    });
+        });
+        expect(sql.mock.calls[0][0]).toContain('clinic_admins');
+      },
+    );
     it('infers all for an admin with a single role', async () => {
       sql.mockResolvedValue({
         records: [

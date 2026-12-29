@@ -36,7 +36,7 @@ describe('/api/notifications', () => {
       (
         query: string,
         params?: unknown,
-      ) => Promise<{ records: object[]; affected?: number }>
+      ) => Promise<{ records: object[]; raw?: object[]; affected?: number }>
     >();
   let app: INestApplication<App>;
 
@@ -513,6 +513,298 @@ describe('/api/notifications', () => {
     });
   });
 
+  describe('POST /', () => {
+    const third = 'abcdefab-4444-4444-8444-abcdefabcdef';
+    const body = {
+      title: 'Maintenance',
+      message: 'Tonight at 22:00.',
+      recipient_ids: [otherUser, third],
+    };
+
+    const post = (payload: object, ...roles: string[]) =>
+      request(app.getHttpServer())
+        .post('/api/notifications')
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    const activeUsers = (count: number) =>
+      sql.mockImplementation((query) =>
+        Promise.resolve({
+          records: query.includes('COUNT(') ? [{ cnt: String(count) }] : [],
+        }),
+      );
+
+    const inserts = () =>
+      sql.mock.calls.filter(([query]) => query.startsWith('INSERT'));
+
+    it('creates one SYSTEM_ANNOUNCEMENT per recipient in a single statement', async () => {
+      activeUsers(2);
+      const res = await post(body, 'ADMIN').expect(201);
+      expect((res.body as { data: object }).data).toEqual({ created_count: 2 });
+
+      expect(sql).toHaveBeenCalledTimes(2);
+      const [[count, countParams], [insert, insertParams]] = sql.mock.calls;
+      expect(count).toContain('FROM "users"');
+      expect(count).toContain('"is_active" = $3');
+      expect(count).toContain('"deleted_at" IS NULL');
+      expect(countParams).toEqual([otherUser, third, true]);
+      expect(insert).toMatch(/^INSERT INTO "notifications"/);
+      expect(insertParams).toEqual(
+        [otherUser, third].flatMap((id) => [
+          id,
+          'SYSTEM_ANNOUNCEMENT',
+          body.title,
+          body.message,
+          null,
+        ]),
+      );
+    });
+
+    it('notifies a repeated recipient once, whatever the case of the id', async () => {
+      activeUsers(1);
+      const res = await post(
+        { ...body, recipient_ids: [third, third, third.toUpperCase()] },
+        'ADMIN',
+      ).expect(201);
+      expect(res.body).toMatchObject({ data: { created_count: 1 } });
+      expect(sql.mock.calls[0][1]).toEqual([third, true]);
+      expect(inserts()).toHaveLength(1);
+    });
+
+    it('trims the title and the message', async () => {
+      activeUsers(1);
+      await post(
+        {
+          title: '  Maintenance ',
+          message: '\n Tonight. ',
+          recipient_ids: [third],
+        },
+        'ADMIN',
+      ).expect(201);
+      expect(inserts()[0][1]).toEqual([
+        third,
+        'SYSTEM_ANNOUNCEMENT',
+        'Maintenance',
+        'Tonight.',
+        null,
+      ]);
+    });
+
+    it.each([
+      [
+        'en',
+        'One or more recipients do not exist or are inactive. No notification was sent.',
+      ],
+      [
+        'vi',
+        'Có người nhận không tồn tại hoặc đã ngừng hoạt động. Chưa gửi thông báo nào.',
+      ],
+    ])(
+      'answers 422 in %s and creates nothing when one of the recipients is not an active user',
+      async (language, message) => {
+        activeUsers(1);
+        const res = await post(body, 'ADMIN')
+          .set('Accept-Language', language)
+          .expect(422);
+        expect(res.body).toMatchObject({ message, error: 'INVALID_RECIPIENT' });
+        expect(inserts()).toEqual([]);
+      },
+    );
+
+    it.each<[string, object, string]>([
+      ['a missing title', { title: undefined }, 'Enter a title.'],
+      ['a blank title', { title: '   ' }, 'Enter a title.'],
+      ['a title that is not text', { title: 5 }, 'Enter a title.'],
+      ['a missing message', { message: undefined }, 'Enter a message.'],
+      ['a blank message', { message: ' \n ' }, 'Enter a message.'],
+      [
+        'missing recipients',
+        { recipient_ids: undefined },
+        'Select at least one valid recipient.',
+      ],
+      [
+        'no recipients',
+        { recipient_ids: [] },
+        'Select at least one valid recipient.',
+      ],
+      [
+        'recipients that are not a list',
+        { recipient_ids: otherUser },
+        'Select at least one valid recipient.',
+      ],
+      [
+        'an invalid id among valid ones',
+        { recipient_ids: [otherUser, 'not-a-uuid'] },
+        'Select at least one valid recipient.',
+      ],
+      [
+        'a null id',
+        { recipient_ids: [null] },
+        'Select at least one valid recipient.',
+      ],
+      ['an unknown field', { type: 'X' }, 'Field type is not allowed.'],
+    ])('rejects %s without querying', async (_case, change, message) => {
+      const res = await post({ ...body, ...change }, 'ADMIN')
+        .set('Accept-Language', 'en')
+        .expect(400);
+      expect(JSON.stringify(res.body)).toContain(message);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('translates validation messages to Vietnamese', async () => {
+      const res = await post({}, 'ADMIN')
+        .set('Accept-Language', 'vi')
+        .expect(400);
+      const text = JSON.stringify(res.body);
+      expect(text).toContain('Vui lòng nhập tiêu đề.');
+      expect(text).toContain('Vui lòng nhập nội dung.');
+      expect(text).toContain('Vui lòng chọn ít nhất một người nhận hợp lệ.');
+    });
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN'])('refuses a %s', async (role) => {
+      await post(body, role).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .post('/api/notifications')
+        .send(body)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /broadcast', () => {
+    const body = { title: 'Maintenance', message: 'Tonight at 22:00.' };
+
+    const broadcast = (payload: object, ...roles: string[]) =>
+      request(app.getHttpServer())
+        .post('/api/notifications/broadcast')
+        .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' })
+        .send(payload);
+
+    it.each([2, 0])(
+      'creates one SYSTEM_ANNOUNCEMENT per active user in a single statement and returns %i',
+      async (created) => {
+        sql.mockResolvedValue({
+          records: [],
+          raw: Array.from({ length: created }, () => ({ id: notificationId })),
+        });
+        const res = await broadcast(body, 'ADMIN').expect(201);
+        expect((res.body as { data: object }).data).toEqual({
+          created_count: created,
+        });
+
+        expect(sql).toHaveBeenCalledOnce();
+        const [query, params] = sql.mock.calls[0];
+        // Only active, non-deleted users, and no join on roles, which would give
+        // a user with several roles several records.
+        expect(query).toBe(
+          'INSERT INTO "notifications"("user_id", "type", "title", "message", "data") ' +
+            'SELECT "recipient"."id" AS "recipient_id", $1, $2, $3, CAST($4 AS jsonb) FROM "users" "recipient" ' +
+            'WHERE ( "recipient"."is_active" = true ) AND ( "recipient"."deleted_at" IS NULL ) ' +
+            'RETURNING id',
+        );
+        expect(params).toEqual([
+          'SYSTEM_ANNOUNCEMENT',
+          body.title,
+          body.message,
+          null,
+        ]);
+      },
+    );
+
+    it('trims the title and the message', async () => {
+      sql.mockResolvedValue({ records: [], raw: [] });
+      await broadcast(
+        { title: '  Maintenance ', message: '\n Tonight. ' },
+        'ADMIN',
+      ).expect(201);
+      expect(sql.mock.calls[0][1]).toEqual([
+        'SYSTEM_ANNOUNCEMENT',
+        'Maintenance',
+        'Tonight.',
+        null,
+      ]);
+    });
+
+    it.each<[string, object, string, string]>([
+      [
+        'a missing title',
+        { title: undefined },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a blank title',
+        { title: '   ' },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a title that is not text',
+        { title: 5 },
+        'Enter a title.',
+        'Vui lòng nhập tiêu đề.',
+      ],
+      [
+        'a missing message',
+        { message: undefined },
+        'Enter a message.',
+        'Vui lòng nhập nội dung.',
+      ],
+      [
+        'a blank message',
+        { message: ' \n ' },
+        'Enter a message.',
+        'Vui lòng nhập nội dung.',
+      ],
+      [
+        // Refused rather than ignored: the caller meant to reach only some users.
+        'a list of recipients',
+        { recipient_ids: [otherUser] },
+        'Field recipient_ids is not allowed.',
+        'Trường recipient_ids không được phép gửi.',
+      ],
+      [
+        'an unknown field',
+        { type: 'X' },
+        'Field type is not allowed.',
+        'Trường type không được phép gửi.',
+      ],
+    ])(
+      'rejects %s in en and vi without querying',
+      async (_case, change, english, vietnamese) => {
+        for (const [language, message] of [
+          ['en', english],
+          ['vi', vietnamese],
+        ]) {
+          const res = await broadcast({ ...body, ...change }, 'ADMIN')
+            .set('Accept-Language', language)
+            .expect(400);
+          expect((res.body as { message: string[] }).message).toEqual([
+            message,
+          ]);
+        }
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['CUSTOMER', 'CLINIC_ADMIN'])('refuses a %s', async (role) => {
+      await broadcast(body, role).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .post('/api/notifications/broadcast')
+        .send(body)
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
   const patch = (path: string, ...roles: string[]) =>
     request(app.getHttpServer())
       .patch(`/api/notifications/${path}`)
@@ -640,6 +932,115 @@ describe('/api/notifications', () => {
     it('requires authentication', async () => {
       await request(app.getHttpServer())
         .patch('/api/notifications/read-all')
+        .expect(401);
+      expect(sql).not.toHaveBeenCalled();
+    });
+  });
+
+  const del = (path: string, ...roles: string[]) =>
+    request(app.getHttpServer())
+      .delete(`/api/notifications${path}`)
+      .auth(jwt.sign({ sub: viewer, roles, jti: 'test' }), { type: 'bearer' });
+
+  describe('DELETE /:id', () => {
+    it.each([
+      ['an ADMIN', ['ADMIN']],
+      ['an ADMIN who is also a CUSTOMER', ['CUSTOMER', 'ADMIN']],
+    ])(
+      'lets %s delete only the target, whoever received it',
+      async (_case, roles) => {
+        sql.mockResolvedValue({ records: [], affected: 1 });
+        const res = await del(`/${notificationId}`, ...roles).expect(200);
+        expect(res.body).toEqual({ code: 200, message: 'Success', data: null });
+        expect(
+          sql.mock.calls.map(([query, params]) => [query, params]),
+        ).toEqual([
+          ['DELETE FROM "notifications" WHERE "id" = $1', [notificationId]],
+        ]);
+      },
+    );
+
+    it.each([
+      ['en', 'Notification not found.'],
+      ['vi', 'Không tìm thấy thông báo.'],
+    ])('answers 404 in %s for an unknown id', async (language, message) => {
+      sql.mockResolvedValue({ records: [], affected: 0 });
+      const res = await del(`/${notificationId}`, 'ADMIN')
+        .set('Accept-Language', language)
+        .expect(404);
+      expect(res.body).toMatchObject({ message });
+    });
+
+    it.each([
+      ['en', 'Invalid notification ID.'],
+      ['vi', 'ID thông báo không hợp lệ.'],
+    ])(
+      'rejects an invalid id in %s without querying',
+      async (language, message) => {
+        const res = await del('/not-a-uuid', 'ADMIN')
+          .set('Accept-Language', language)
+          .expect(400);
+        expect(res.body).toMatchObject({ message });
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('DELETE /', () => {
+    // 0: nothing is left to delete, and the request still succeeds.
+    it.each([14, 0])(
+      "deletes every user's notifications and returns %i",
+      async (affected) => {
+        sql.mockResolvedValue({ records: [], affected });
+        const res = await del('', 'ADMIN').expect(200);
+        expect((res.body as { data: object }).data).toEqual({
+          deleted_count: affected,
+        });
+        expect(sql).toHaveBeenCalledOnce();
+        expect(sql.mock.calls[0][0]).toBe('DELETE FROM "notifications"');
+      },
+    );
+
+    it.each([
+      ['user_id', otherUser],
+      ['is_read', 'true'],
+      ['id', notificationId],
+    ])(
+      'refuses the %s parameter in en and vi instead of deleting everything',
+      async (name, value) => {
+        for (const [language, message] of [
+          ['en', `Query parameter ${name} is not allowed.`],
+          ['vi', `Không được dùng tham số truy vấn ${name}.`],
+        ]) {
+          const res = await del('', 'ADMIN')
+            .query({ [name]: value })
+            .set('Accept-Language', language)
+            .expect(400);
+          expect((res.body as { message: string[] }).message).toEqual([
+            message,
+          ]);
+        }
+        expect(sql).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe.each([
+    ['DELETE /:id', `/${notificationId}`],
+    ['DELETE /', ''],
+  ])('%s access', (_endpoint, path) => {
+    it.each([
+      ['a CUSTOMER', ['CUSTOMER']],
+      ['a CLINIC_ADMIN', ['CLINIC_ADMIN']],
+      ['an account without roles', []],
+    ])('refuses %s', async (_case, roles) => {
+      await del(path, ...roles).expect(403);
+      expect(sql).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      await request(app.getHttpServer())
+        .delete(`/api/notifications${path}`)
         .expect(401);
       expect(sql).not.toHaveBeenCalled();
     });
