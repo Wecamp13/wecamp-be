@@ -16,7 +16,6 @@ import { LogoutDto } from './dto/logout.dto.js';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
-  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiInternalServerErrorResponse,

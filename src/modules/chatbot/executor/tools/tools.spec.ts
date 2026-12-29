@@ -1,5 +1,23 @@
 import { NotFoundException } from '@nestjs/common';
 import { vi } from 'vitest';
+
+vi.mock('@nestjs/common', async () => {
+  const actual = await vi.importActual<typeof import('@nestjs/common')>(
+    '@nestjs/common',
+  );
+  return {
+    ...actual,
+    Logger: vi.fn().mockImplementation(function () {
+      return {
+        error: vi.fn(),
+        log: vi.fn(),
+        warn: vi.fn(),
+        debug: vi.fn(),
+        verbose: vi.fn(),
+      };
+    }),
+  };
+});
 import type { PaginationResult } from '../../../../common/base/interface/pagination-result.interface.js';
 import type { ActiveServiceSearchItem } from '../../../clinic-services/clinic-services.service.js';
 import type { ClinicServicesService } from '../../../clinic-services/clinic-services.service.js';

@@ -59,13 +59,11 @@ describe('Clinic services API', () => {
     created_at: new Date('2026-01-01T00:00:00.000Z'),
     updated_at: new Date('2026-01-02T00:00:00.000Z'),
   });
-  const inactiveService = Object.assign(new ClinicServiceEntity(), {
-    ...clinicService,
+  const inactiveService = Object.assign(new ClinicServiceEntity(), clinicService, {
     id: '20000000-0000-4000-8000-000000000002',
     is_active: false,
   });
-  const otherClinicService = Object.assign(new ClinicServiceEntity(), {
-    ...clinicService,
+  const otherClinicService = Object.assign(new ClinicServiceEntity(), clinicService, {
     id: '20000000-0000-4000-8000-000000000003',
     clinic_id: otherClinicId,
   });
@@ -809,11 +807,10 @@ describe('Clinic services API', () => {
 
     describe('PATCH /api/clinics/:clinicId/services/:serviceId', () => {
       it('allows ADMIN to partially update a service without changing omitted fields', async () => {
-        const updatedService = {
-          ...clinicService,
+        const updatedService = Object.assign(new ClinicServiceEntity(), clinicService, {
           name: 'Updated consultation',
           updated_at: new Date('2026-01-03T00:00:00.000Z'),
-        };
+        });
         transactionClinicServiceRepository.findOneBy.mockResolvedValue(
           updatedService,
         );

@@ -86,13 +86,13 @@ function actorFor(role: RoleEnum) {
 }
 
 function appointment(status: S): AppointmentEntity {
-  return {
+  return Object.assign(new AppointmentEntity(), {
     id: APPOINTMENT_ID,
     status,
     requested_by: OWNER_ID,
     clinic_id: CLINIC_ID,
     appointment_date: inDays(1),
-  } as AppointmentEntity;
+  });
 }
 
 describe('AppointmentTransitionService', () => {
@@ -375,7 +375,7 @@ describe('AppointmentTransitionService', () => {
       'refuses a %s approving their own booking',
       async (role) => {
         const actor = actorFor(role);
-        stored = { ...appointment(S.PENDING), requested_by: actor.sub };
+        stored = Object.assign(appointment(S.PENDING), { requested_by: actor.sub });
 
         await expectRefused(
           service.transition(APPOINTMENT_ID, S.CONFIRMED, actor),
@@ -387,7 +387,7 @@ describe('AppointmentTransitionService', () => {
 
     it('still lets a clinic admin reject their own booking', async () => {
       const actor = actorFor(RoleEnum.CLINIC_ADMIN);
-      stored = { ...appointment(S.PENDING), requested_by: actor.sub };
+      stored = Object.assign(appointment(S.PENDING), { requested_by: actor.sub });
 
       await expect(
         service.transition(APPOINTMENT_ID, S.REJECTED, actor, 'a reason'),
@@ -395,7 +395,7 @@ describe('AppointmentTransitionService', () => {
     });
 
     it('refuses a date that has passed', async () => {
-      stored = { ...appointment(S.PENDING), appointment_date: inDays(-1) };
+      stored = Object.assign(appointment(S.PENDING), { appointment_date: inDays(-1) });
 
       await expectRefused(
         service.transition(
@@ -409,7 +409,7 @@ describe('AppointmentTransitionService', () => {
     });
 
     it('accepts an appointment for today', async () => {
-      stored = { ...appointment(S.PENDING), appointment_date: inDays(0) };
+      stored = Object.assign(appointment(S.PENDING), { appointment_date: inDays(0) });
 
       await expect(
         service.transition(
@@ -425,7 +425,7 @@ describe('AppointmentTransitionService', () => {
       [S.PENDING, S.CANCELLED],
       [S.CONFIRMED, S.COMPLETED],
     ])('still moves a past appointment %s -> %s', async (from, to) => {
-      stored = { ...appointment(from), appointment_date: inDays(-1) };
+      stored = Object.assign(appointment(from), { appointment_date: inDays(-1) });
 
       await expect(
         service.transition(
