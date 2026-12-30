@@ -96,7 +96,7 @@ export class AppointmentStatisticsQueryDto extends DashboardOverviewQueryDto {
   @ApiPropertyOptional({
     enum: GROUPS,
     description:
-      'Nếu bỏ trống, 7d nhóm theo ngày; 30d và 90d nhóm theo tuần bắt đầu thứ Hai.',
+      'Nếu bỏ trống, 7d và khoảng custom tối đa 14 ngày nhóm theo ngày; 30d, 90d và khoảng custom dài hơn nhóm theo tuần bắt đầu thứ Hai. Giá trị gửi rõ sẽ ghi đè cách nhóm mặc định.',
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.dashboard.group_by') })
