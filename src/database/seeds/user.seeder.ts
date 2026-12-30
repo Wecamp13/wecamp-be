@@ -1,84 +1,119 @@
-import { DataSource } from 'typeorm';
-import { Seeder } from 'typeorm-extension';
+import type { DataSource } from 'typeorm';
+import type { Seeder } from 'typeorm-extension';
 
-import { UserEntity } from '../../modules/users/entities/user.entity.js';
-import { RoleEntity } from '../../modules/roles/entities/role.entity.js';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
-import { hashPassword } from '../../common/utils/password.util.js';
+import {
+  ensureUsersHaveRoles,
+  isDemoEnabled,
+  demoPassword,
+  upsertUser,
+  userAvatarUrl,
+  optionalAvatarUrl,
+  randomPersonName,
+  createRng,
+  randomInt,
+} from './_seed-helpers.js';
+
+export const PRIMARY_ACCOUNTS = [
+  {
+    envEmail: 'SEED_ADMIN_EMAIL',
+    envPassword: 'SEED_ADMIN_PASSWORD',
+    fullName: 'System Administrator',
+    phone: '0900000001',
+    role: RoleEnum.ADMIN,
+    gender: 'Male' as const,
+  },
+  {
+    envEmail: 'SEED_PARTNER_EMAIL',
+    envPassword: 'SEED_PARTNER_PASSWORD',
+    fullName: 'Clinic Administrator',
+    phone: '0900000002',
+    role: RoleEnum.CLINIC_ADMIN,
+    gender: 'Female' as const,
+  },
+  {
+    envEmail: 'SEED_CUSTOMER_EMAIL',
+    envPassword: 'SEED_CUSTOMER_PASSWORD',
+    fullName: 'Demo Customer',
+    phone: '0900000003',
+    role: RoleEnum.CUSTOMER,
+    gender: 'Male' as const,
+  },
+] as const;
+
+export const BULK_CLINIC_ADMIN_COUNT = 14;
+export const BULK_CUSTOMER_COUNT = 24;
 
 export default class UserSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
-    const userRepo = dataSource.getRepository(UserEntity);
-    const roleRepo = dataSource.getRepository(RoleEntity);
+    const roles = await ensureUsersHaveRoles(dataSource);
 
-    const accounts = [
-      {
-        email: process.env.SEED_ADMIN_EMAIL,
-        password: process.env.SEED_ADMIN_PASSWORD,
-        full_name: 'System Administrator',
-        phone: '0900000001',
-        role: RoleEnum.ADMIN,
-      },
-      {
-        email: process.env.SEED_PARTNER_EMAIL,
-        password: process.env.SEED_PARTNER_PASSWORD,
-        full_name: 'Clinic Administrator',
-        phone: '0900000002',
-        role: RoleEnum.CLINIC_ADMIN,
-      },
-      {
-        email: process.env.SEED_CUSTOMER_EMAIL,
-        password: process.env.SEED_CUSTOMER_PASSWORD,
-        full_name: 'Demo Customer',
-        phone: '0900000003',
-        role: RoleEnum.CUSTOMER,
-      },
-    ];
-
-    for (const account of accounts) {
-      const { email, password, full_name, phone, role } = account;
-
+    for (const account of PRIMARY_ACCOUNTS) {
+      const email = process.env[account.envEmail];
+      const password = process.env[account.envPassword];
       if (!email || !password) {
         throw new Error(
-          `SEED_${role}_EMAIL and SEED_${role}_PASSWORD must be defined`,
+          `${account.envEmail} and ${account.envPassword} must be defined`,
         );
       }
-
-      // Check existing account
-      const existingUser = await userRepo.findOne({
-        where: { email },
-      });
-
-      if (existingUser) {
-        console.log(`[Seeder] ${role} account already exists, skipping`);
-        continue;
-      }
-
-      // Find role
-      const roleEntity = await roleRepo.findOne({
-        where: { name: role },
-      });
-
-      if (!roleEntity) {
-        throw new Error(`${role} role not found. Please run RoleSeeder first.`);
-      }
-
-      // Hash password
-      const passwordHash = await hashPassword(password);
-
-      // Create account
-      const user = userRepo.create({
+      await upsertUser(dataSource, roles, {
         email,
-        password_hash: passwordHash,
-        full_name,
-        phone,
-        is_active: true,
-        roles: [roleEntity],
+        password,
+        fullName: account.fullName,
+        phone: account.phone,
+        role: account.role,
+        avatarUrl: null,
       });
-
-      await userRepo.save(user);
-
-      console.log(`[Seeder] ${role} account created successfully`);
     }
+
+    if (!isDemoEnabled()) {
+      console.log('[Seeder] Demo data disabled: only primary accounts ensured');
+      return;
+    }
+
+    // 2. bulk shared password
+    const demoPass = demoPassword();
+    const rng = createRng('bulk-users');
+    const portraitCounters = { Male: 3, Female: 2 };
+
+    for (let i = 1; i <= BULK_CLINIC_ADMIN_COUNT; i++) {
+      const name = randomPersonName(rng);
+      const email = `clinic-admin-${String(i).padStart(2, '0')}@petcare.demo`;
+      const portraitIndex = portraitCounters[name.gender]++;
+      await upsertUser(dataSource, roles, {
+        email,
+        password: demoPass,
+        fullName: name.fullName,
+        phone: `09${randomInt(10, 99, rng)}${randomInt(100000, 999999, rng)}`,
+        role: RoleEnum.CLINIC_ADMIN,
+        avatarUrl: optionalAvatarUrl(
+          userAvatarUrl(email, name.gender, portraitIndex),
+          email,
+          75,
+        ),
+      });
+    }
+
+    for (let i = 1; i <= BULK_CUSTOMER_COUNT; i++) {
+      const name = randomPersonName(rng);
+      const email = `customer-${String(i).padStart(2, '0')}@petcare.demo`;
+      const portraitIndex = portraitCounters[name.gender]++;
+      await upsertUser(dataSource, roles, {
+        email,
+        password: demoPass,
+        fullName: name.fullName,
+        phone: `09${randomInt(10, 99, rng)}${randomInt(100000, 999999, rng)}`,
+        role: RoleEnum.CUSTOMER,
+        avatarUrl: optionalAvatarUrl(
+          userAvatarUrl(email, name.gender, portraitIndex),
+          email,
+          75,
+        ),
+      });
+    }
+
+    console.log(
+      `[Seeder] Users seeded: primary accounts plus ${BULK_CLINIC_ADMIN_COUNT} clinic admins and ${BULK_CUSTOMER_COUNT} customers`,
+    );
   }
 }

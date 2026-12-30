@@ -4,9 +4,18 @@ import type { Seeder } from 'typeorm-extension';
 import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { AppointmentEntity } from '../../modules/appointments/entities/appointment.entity.js';
 import { AppointmentStatusEnum as S } from '../../modules/appointments/enums/appointment-status.enum.js';
+import { ClinicAdminEntity } from '../../modules/clinics/entities/clinic-admin.entity.js';
 import { NotificationEntity } from '../../modules/notifications/entities/notification.entity.js';
+import type { NotificationData } from '../../modules/notifications/entities/notification.entity.js';
 import { NotificationTypeEnum as T } from '../../modules/notifications/enums/notification-type.enum.js';
 import { APPOINTMENT_SEED_IDS, findUserId } from './appointment.seed.js';
+import {
+  createRng,
+  deterministicUuid,
+  findClinicAdminUsers,
+  findCustomerUsers,
+  isDemoEnabled,
+} from './_seed-helpers.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -242,5 +251,212 @@ export default class NotificationSeeder implements Seeder {
       .values(buildNotificationFixtures(recipients, appointments))
       .orIgnore()
       .execute();
+
+    if (isDemoEnabled()) {
+      await this.seedBulkNotifications(dataSource);
+    }
+  }
+
+  private async seedBulkNotifications(dataSource: DataSource): Promise<void> {
+    const coreIds = new Set<string>(Object.values(APPOINTMENT_SEED_IDS));
+    const appointmentRepo = dataSource.getRepository(AppointmentEntity);
+    const allAppointments = await appointmentRepo.find({
+      relations: { clinic: true, pet: true, status_histories: true },
+      withDeleted: true,
+    });
+    const bulkAppointments = allAppointments
+      .filter((appointment) => !coreIds.has(appointment.id))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const assignments = await dataSource
+      .getRepository(ClinicAdminEntity)
+      .find();
+    const adminsByClinic = new Map<string, string[]>();
+    for (const assignment of assignments) {
+      const list = adminsByClinic.get(assignment.clinic_id) ?? [];
+      list.push(assignment.user_id);
+      adminsByClinic.set(assignment.clinic_id, list);
+    }
+
+    const primaryCustomerEmail = process.env.SEED_CUSTOMER_EMAIL;
+    const customerList = await findCustomerUsers(dataSource);
+    customerList.sort((a, b) => a.email.localeCompare(b.email));
+    const bulkCustomers = customerList.filter(
+      (customer) => customer.email !== primaryCustomerEmail,
+    );
+
+    const clinicAdmins = await findClinicAdminUsers(dataSource);
+    clinicAdmins.sort((a, b) => a.email.localeCompare(b.email));
+    const partnerEmail = process.env.SEED_PARTNER_EMAIL;
+    const bulkAdmins = clinicAdmins.filter(
+      (admin) => admin.email !== partnerEmail,
+    );
+
+    const rng = createRng('bulk-notifications');
+    const now = Date.now();
+    const fixtures: NotificationFixture[] = [];
+
+    const readState = (isRead: boolean, createdAt: Date) => ({
+      is_read: isRead,
+      read_at: isRead ? new Date(createdAt.getTime() + HOUR_MS) : null,
+      created_at: createdAt,
+    });
+
+    const baseData = (appointment: AppointmentEntity): NotificationData => ({
+      appointment_id: appointment.id,
+      clinic_id: appointment.clinic_id,
+      clinic_name: appointment.clinic.name,
+      pet_name: appointment.pet.name,
+      service_name: appointment.service_name_snapshot,
+      appointment_date: appointment.appointment_date,
+    });
+
+    for (const appointment of bulkAppointments) {
+      const change = appointment.status_histories.find(
+        (history) => history.new_status === appointment.status,
+      );
+      const occurredAt = change?.created_at ?? appointment.created_at;
+      const details = `${appointment.pet.name} at ${appointment.clinic.name} on ${appointment.appointment_date}`;
+      const clinicAdminIds = adminsByClinic.get(appointment.clinic_id) ?? [];
+
+      const pushForRecipient = (
+        recipientId: string,
+        type: T,
+        title: string,
+        message: string,
+        data: NotificationData,
+        idSuffix: string,
+      ) => {
+        const isRead = rng() < 0.45;
+        fixtures.push({
+          id: deterministicUuid(
+            `notification-${appointment.id}-${recipientId}-${idSuffix}`,
+          ),
+          user_id: recipientId,
+          type,
+          title,
+          message,
+          data,
+          ...readState(isRead, occurredAt),
+        });
+      };
+
+      switch (appointment.status) {
+        case S.PENDING:
+          for (const adminId of clinicAdminIds) {
+            pushForRecipient(
+              adminId,
+              T.APPOINTMENT_CREATED,
+              'New appointment request',
+              `New appointment request for ${details}. Review the request and confirm or decline it from your clinic dashboard.`,
+              baseData(appointment),
+              'created',
+            );
+          }
+          break;
+        case S.CONFIRMED:
+          pushForRecipient(
+            appointment.requested_by,
+            T.APPOINTMENT_CONFIRMED,
+            'Appointment confirmed',
+            `Your appointment for ${details} has been confirmed. Please arrive ten minutes early and bring your pet’s vaccination record if available.`,
+            baseData(appointment),
+            'confirmed',
+          );
+          break;
+        case S.REJECTED:
+          pushForRecipient(
+            appointment.requested_by,
+            T.APPOINTMENT_REJECTED,
+            'Appointment rejected',
+            `Your appointment for ${details} has been rejected.${appointment.rejection_reason ? ` Reason: ${appointment.rejection_reason}` : ''} You can request another date from the clinic page.`,
+            {
+              ...baseData(appointment),
+              ...(appointment.rejection_reason
+                ? { reason: appointment.rejection_reason }
+                : {}),
+            },
+            'rejected',
+          );
+          break;
+        case S.CANCELLED:
+          for (const adminId of clinicAdminIds) {
+            pushForRecipient(
+              adminId,
+              T.APPOINTMENT_CANCELLED,
+              'Appointment cancelled',
+              `The customer cancelled the appointment for ${details}.${appointment.cancellation_reason ? ` Reason: ${appointment.cancellation_reason}` : ''}`,
+              {
+                ...baseData(appointment),
+                ...(appointment.cancellation_reason
+                  ? { reason: appointment.cancellation_reason }
+                  : {}),
+              },
+              'cancelled',
+            );
+          }
+          break;
+        case S.COMPLETED:
+          pushForRecipient(
+            appointment.requested_by,
+            T.APPOINTMENT_COMPLETED,
+            'Appointment completed',
+            `Your appointment for ${details} has been completed. The clinic has added the visit summary to your pet’s medical history.`,
+            baseData(appointment),
+            'completed',
+          );
+          break;
+      }
+    }
+
+    for (const [index, customer] of bulkCustomers.entries()) {
+      const createdAt = new Date(
+        now - (10 + (index % 20)) * 24 * HOUR_MS,
+      );
+      const isRead = rng() < 0.5;
+      fixtures.push({
+        id: deterministicUuid(`notification-welcome-${customer.id}`),
+        user_id: customer.id,
+        type: T.SYSTEM_ANNOUNCEMENT,
+        title: 'Welcome to PetCare',
+        message:
+          'Your PetCare account is ready. You can request appointments, follow vaccination records, and review your pet’s medical history from your dashboard.',
+        data: null,
+        ...readState(isRead, createdAt),
+      });
+    }
+
+    for (const [index, admin] of bulkAdmins.entries()) {
+      const createdAt = new Date(now - (5 + (index % 10)) * 24 * HOUR_MS);
+      const isRead = rng() < 0.5;
+      fixtures.push({
+        id: deterministicUuid(`notification-admin-welcome-${admin.id}`),
+        user_id: admin.id,
+        type: T.SYSTEM_ANNOUNCEMENT,
+        title: 'Clinic workspace ready',
+        message:
+          'Your clinic workspace is active. New appointment requests, schedule changes, and patient updates will appear here.',
+        data: null,
+        ...readState(isRead, createdAt),
+      });
+    }
+
+    if (fixtures.length === 0) {
+      return;
+    }
+
+    const repo = dataSource.getRepository(NotificationEntity);
+    const existing = await repo.find({
+      select: { id: true },
+      where: { id: In(fixtures.map((f) => f.id)) },
+    });
+    const existingIds = new Set(existing.map((n) => n.id));
+    const missing = fixtures.filter((f) => !existingIds.has(f.id));
+    if (missing.length > 0) {
+      await repo.createQueryBuilder().insert().values(missing).execute();
+    }
+    console.log(
+      `[Seeder] Bulk notifications created: ${missing.length} new rows (${fixtures.length} total)`,
+    );
   }
 }
