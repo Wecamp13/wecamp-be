@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import type { DashboardResponsePeriod } from './dashboard-query.dto.js';
 
 export class DashboardOverviewCardsDto {
   @ApiProperty({
@@ -39,8 +40,8 @@ export class DashboardOverviewCardsDto {
 }
 
 export class DashboardOverviewResponseDto {
-  @ApiProperty({ enum: ['7d', '30d', '90d'] })
-  period!: '7d' | '30d' | '90d';
+  @ApiProperty({ enum: ['7d', '30d', '90d', 'custom'] })
+  period!: DashboardResponsePeriod;
 
   @ApiProperty({
     example: '2026-12-01',
@@ -107,11 +108,11 @@ export class AppointmentStatisticsSeriesItemDto {
 
 export class AppointmentStatisticsResponseDto {
   @ApiProperty({
-    enum: ['7d', '30d', '90d'],
+    enum: ['7d', '30d', '90d', 'custom'],
     description:
       'Khoảng ngày lịch được áp dụng cho các số liệu trong response.',
   })
-  period!: '7d' | '30d' | '90d';
+  period!: DashboardResponsePeriod;
 
   @ApiProperty({
     enum: ['day', 'week'],
@@ -241,8 +242,8 @@ export class DashboardPopularServiceItemDto {
 }
 
 export class DashboardPopularServicesResponseDto {
-  @ApiProperty({ enum: ['7d', '30d', '90d'] })
-  period!: '7d' | '30d' | '90d';
+  @ApiProperty({ enum: ['7d', '30d', '90d', 'custom'] })
+  period!: DashboardResponsePeriod;
 
   @ApiProperty({ type: 'string', format: 'date' })
   start_date!: string;

@@ -113,6 +113,8 @@
   "dashboard": {
     "unexpected_query": "Query parameter {property} is not allowed.",
     "period": "Period must be 7d, 30d or 90d.",
-    "group_by": "Group by must be day or week."
+    "group_by": "Group by must be day or week.",
+    "date_format": "Dates must use the YYYY-MM-DD format.",
+    "date_range": "Send both from_date and to_date without period; dates must be in order and span no more than 90 days."
   }
 }

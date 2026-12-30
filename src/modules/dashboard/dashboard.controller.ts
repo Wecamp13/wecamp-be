@@ -69,11 +69,11 @@ export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 
   @Get('overview')
-  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @ApiOperation({
     summary: 'Xem các thẻ tổng quan lịch hẹn trong phạm vi được phép.',
     description:
-      'Phạm vi ADMIN là toàn hệ thống, CLINIC_ADMIN là các clinic được giao và CUSTOMER là lịch hẹn do chính người dùng yêu cầu.',
+      'Phạm vi ADMIN là toàn hệ thống; CLINIC_ADMIN chỉ xem các clinic được giao.',
   })
   @ApiQuery({ type: DashboardOverviewQueryDto })
   @ApiOkResponse({ type: DashboardOverviewResponseDto })
@@ -89,11 +89,11 @@ export class DashboardController {
     @Req() request: RequestWithUser,
     @Query(overviewPipe) query: Readonly<DashboardOverviewQueryDto>,
   ): Promise<DashboardOverviewResponseDto> {
-    return this.dashboard.overview(request.user, query.period);
+    return this.dashboard.overview(request.user, query);
   }
 
   @Get('appointments')
-  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @ApiOperation({
     summary: 'Thống kê lịch hẹn theo ngày hẹn và trạng thái hiện tại.',
     description:
@@ -117,7 +117,7 @@ export class DashboardController {
   }
 
   @Get('recent-appointments')
-  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @ApiOperation({
     summary: 'Xem các lịch hẹn mới tạo trong phạm vi được phép.',
     description:
@@ -137,11 +137,11 @@ export class DashboardController {
   }
 
   @Get('recent-medical-records')
-  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN, RoleEnum.CUSTOMER)
+  @Roles(RoleEnum.ADMIN, RoleEnum.CLINIC_ADMIN)
   @ApiOperation({
     summary: 'Xem hồ sơ khám gần đây trong phạm vi được phép.',
     description:
-      'Dùng quyền truy cập của Medical Records và chỉ trả thông tin tóm tắt; không trả ghi chú lâm sàng.',
+      'Chỉ Admin và Clinic Admin được xem bản tóm tắt trong phạm vi được phép; không trả ghi chú lâm sàng.',
   })
   @ApiOkResponse({ type: DashboardRecentMedicalRecordsResponseDto })
   @ApiUnauthorizedResponse({
@@ -178,6 +178,6 @@ export class DashboardController {
     @Query(popularServicesPipe)
     query: Readonly<DashboardPopularServicesQueryDto>,
   ): Promise<DashboardPopularServicesResponseDto> {
-    return this.dashboard.popularServices(request.user, query.period);
+    return this.dashboard.popularServices(request.user, query);
   }
 }
