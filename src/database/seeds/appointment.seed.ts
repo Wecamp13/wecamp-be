@@ -5,9 +5,25 @@ import { RoleEnum } from '../../common/enums/roles.enum.js';
 import { AppointmentEntity } from '../../modules/appointments/entities/appointment.entity.js';
 import { AppointmentStatusHistoryEntity } from '../../modules/appointments/entities/appointment-status-history.entity.js';
 import { AppointmentStatusEnum as S } from '../../modules/appointments/enums/appointment-status.enum.js';
+import { ClinicAdminEntity } from '../../modules/clinics/entities/clinic-admin.entity.js';
+import { ClinicServiceEntity } from '../../modules/clinic-services/entities/clinic-service.entity.js';
 import { UserEntity } from '../../modules/users/entities/user.entity.js';
 import { CLINIC_SERVICE_SEED_IDS } from './clinic-service.seed.js';
 import { CLINIC_SEED_IDS } from './clinic.seed.js';
+import {
+  findCustomerUsers,
+  findClinicAdminUsers,
+  findClinics,
+  findClinicServices,
+  findPetsByOwner,
+  isDemoEnabled,
+  deterministicUuid,
+  createRng,
+  randomInt,
+  pickRandom,
+  shuffle,
+  dateOffset,
+} from './_seed-helpers.js';
 
 // Must match the fixed ids in pet.seed.ts and clinic.seed.ts.
 const PET_MILO = 'ae44acdb-3f7c-4ad9-975e-2dcd2d9d30cf';
@@ -22,18 +38,6 @@ export const APPOINTMENT_SEED_IDS = {
 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-// Calendar day in the app timezone (TZ), not UTC: toISOString() would give
-// yesterday's date between 00:00 and 07:00 in Asia/Ho_Chi_Minh.
-// en-CA formats dates as YYYY-MM-DD.
-function dateOffset(days: number): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: process.env.TZ || undefined,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(Date.now() + days * DAY_MS));
-}
 
 function timeOffset(days: number, minutes = 0): Date {
   return new Date(Date.now() + days * DAY_MS + minutes * 60 * 1000);
@@ -58,6 +62,52 @@ export async function findUserId(
   }
   return user.id;
 }
+
+const BULK_SYMPTOMS = [
+  'Scratching at the ears and shaking the head frequently.',
+  'Vomiting after meals and refusing dry food since yesterday.',
+  'Soft stools for two days with reduced appetite.',
+  'Routine annual wellness examination, no specific complaints.',
+  'Limping on the left hind leg after a walk in the park.',
+  'Itchy, red skin on the belly and paws.',
+  'Due for the annual rabies booster vaccination.',
+  'Coughing at night and clear nasal discharge for three days.',
+  'Frequent urination and licking at the genital area.',
+  'Bad breath and reluctance to chew hard food.',
+  'Weight gain and low energy during daily walks.',
+  'Eye redness with watery discharge from the left eye.',
+];
+
+const BULK_NOTES = [
+  'Please call thirty minutes before arrival.',
+  'Prefer a morning appointment if possible.',
+  'Owner will bring previous vaccination records.',
+  'Pet is nervous in the waiting room and may need a quiet space.',
+  'First visit to this clinic.',
+  'Owner requests a written estimate before any procedure.',
+  'Pet has been fasting since the night before.',
+  'Owner would like a follow-up call after the visit.',
+];
+
+const BULK_REJECTION_REASONS = [
+  'The clinic is fully booked on that date. Please choose another day.',
+  'The requested service is not available at this clinic during the selected period.',
+  'The veterinarian is attending a training session on that day.',
+  'The clinic is closed for scheduled maintenance on that date.',
+];
+
+const BULK_CANCELLATION_REASONS = [
+  'The owner has a schedule conflict and will rebook later.',
+  'The pet’s condition improved and the owner chose to postpone the visit.',
+  'The owner found a closer clinic for this routine visit.',
+  'The appointment was duplicated by mistake.',
+];
+
+const BULK_COMPLETION_NOTES = [
+  'The visit was completed and follow-up advice was given to the owner.',
+  'The service was completed as planned and the owner received a discharge summary.',
+  'The procedure was completed without complications.',
+];
 
 export default class AppointmentSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
@@ -163,17 +213,17 @@ export default class AppointmentSeeder implements Seeder {
     const history = (
       id: string,
       appointment: Partial<AppointmentEntity>,
-      old_status: S | null,
-      new_status: S,
-      changed_by: string,
+      oldStatus: S | null,
+      newStatus: S,
+      changedBy: string,
       minutesAfterCreate: number,
       reason: string | null = null,
     ): Partial<AppointmentStatusHistoryEntity> => ({
       id,
       appointment_id: appointment.id,
-      old_status,
-      new_status,
-      changed_by,
+      old_status: oldStatus,
+      new_status: newStatus,
+      changed_by: changedBy,
       reason,
       created_at: new Date(
         (appointment.created_at as Date).getTime() + minutesAfterCreate * 60000,
@@ -220,7 +270,7 @@ export default class AppointmentSeeder implements Seeder {
         S.REJECTED,
         clinicAdminId,
         30,
-        rejected.rejection_reason,
+        rejected.rejection_reason ?? null,
       ),
       history(
         '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d06',
@@ -237,7 +287,7 @@ export default class AppointmentSeeder implements Seeder {
         S.CANCELLED,
         customerId,
         60,
-        cancelled.cancellation_reason,
+        cancelled.cancellation_reason ?? null,
       ),
       history(
         '7c1e8f2b-3d4a-4b9c-8e21-2f3a4b5c6d08',
@@ -310,5 +360,245 @@ export default class AppointmentSeeder implements Seeder {
         .orIgnore()
         .execute();
     });
+
+    // ------------------------------------------------------------------
+    // Bulk demo appointments (only when SEED_DEMO_ENABLED=true). The fixed
+    // appointments above are intentionally left untouched so the migration
+    // specs (which run this seeder without demo mode) keep asserting exactly
+    // the five core appointments.
+    // ------------------------------------------------------------------
+    if (isDemoEnabled()) {
+      await this.seedBulkAppointments(dataSource);
+    }
+
+    console.log(
+      '[Seeder] Appointments seeded: 5 core appointments plus bulk demo appointments',
+    );
+  }
+
+  private async seedBulkAppointments(dataSource: DataSource): Promise<void> {
+    const primaryCustomerEmail = process.env.SEED_CUSTOMER_EMAIL;
+    const customerList = await findCustomerUsers(dataSource);
+    customerList.sort((a, b) => a.email.localeCompare(b.email));
+    const customers = customerList.filter((c) => c.email !== primaryCustomerEmail);
+
+    const clinics = await findClinics(dataSource);
+    clinics.sort((a, b) => a.id.localeCompare(b.id));
+    const clinicServices = new Map<string, ClinicServiceEntity[]>();
+    for (const clinic of clinics) {
+      clinicServices.set(
+        clinic.id,
+        await findClinicServices(dataSource, clinic.id),
+      );
+    }
+
+    const clinicAdmins = await findClinicAdminUsers(dataSource);
+    clinicAdmins.sort((a, b) => a.email.localeCompare(b.email));
+    const assignments = await dataSource
+      .getRepository(ClinicAdminEntity)
+      .find();
+    const adminsByClinic = new Map<string, string[]>();
+    for (const assignment of assignments) {
+      const list = adminsByClinic.get(assignment.clinic_id) ?? [];
+      list.push(assignment.user_id);
+      adminsByClinic.set(assignment.clinic_id, list);
+    }
+
+    const activeStatuses: S[] = [S.PENDING, S.CONFIRMED];
+    const allStatuses: S[] = [
+      S.PENDING,
+      S.CONFIRMED,
+      S.REJECTED,
+      S.CANCELLED,
+      S.COMPLETED,
+    ];
+    const statusOrder = shuffle([...allStatuses], createRng('appointment-status-order'));
+
+    const appointmentRepo = dataSource.getRepository(AppointmentEntity);
+    const existingRows = await appointmentRepo.find({
+      select: {
+        id: true,
+        pet_id: true,
+        clinic_id: true,
+        appointment_date: true,
+        status: true,
+      },
+    });
+    const existingIds = new Set(existingRows.map((r) => r.id));
+    // Every active booking already in the database holds its slot, so new
+    // candidates must not reuse it (partial unique index).
+    const usedActiveSlots = new Set<string>();
+    for (const row of existingRows) {
+      if (activeStatuses.includes(row.status)) {
+        usedActiveSlots.add(`${row.pet_id}|${row.clinic_id}|${row.appointment_date}`);
+      }
+    }
+
+    const appointments: Partial<AppointmentEntity>[] = [];
+    const histories: Partial<AppointmentStatusHistoryEntity>[] = [];
+    let statusIndex = 0;
+
+    for (const customer of customers) {
+      const pets = await findPetsByOwner(dataSource, customer.id);
+      pets.sort((a, b) => a.id.localeCompare(b.id));
+
+      for (const pet of pets) {
+        const petRng = createRng(`appointments-${pet.id}`);
+        const petCount = randomInt(0, 3, petRng);
+
+        for (let k = 0; k < petCount; k++) {
+          const id = deterministicUuid(`appointment-${customer.id}-${pet.id}-${k}`);
+          const status = statusOrder[statusIndex % statusOrder.length];
+          statusIndex++;
+
+          const clinic = pickRandom(clinics, petRng);
+          const services = clinicServices.get(clinic.id) ?? [];
+          const activeServices = services.filter((s) => s.is_active);
+          const service =
+            activeServices.length > 0
+              ? pickRandom(activeServices, petRng)
+              : null;
+
+          const isActive = activeStatuses.includes(status);
+          const date = isActive
+            ? dateOffset(randomInt(1, 45, petRng))
+            : dateOffset(-randomInt(1, 60, petRng));
+          const symptoms =
+            petRng() < 0.8 ? pickRandom(BULK_SYMPTOMS, petRng) : null;
+          const notes =
+            petRng() < 0.4 ? pickRandom(BULK_NOTES, petRng) : null;
+          const createdDaysAgo = randomInt(1, 25, petRng);
+          const createdAt = timeOffset(-createdDaysAgo, -randomInt(0, 600, petRng));
+
+          // Owned by another customer? Then skip without inserting.
+          if (existingIds.has(id)) {
+            continue;
+          }
+          if (isActive) {
+            const slotKey = `${pet.id}|${clinic.id}|${date}`;
+            if (usedActiveSlots.has(slotKey)) {
+              continue;
+            }
+            usedActiveSlots.add(slotKey);
+          }
+
+          const isReviewed =
+            status === S.CONFIRMED ||
+            status === S.REJECTED ||
+            status === S.COMPLETED;
+          const clinicAdminPool =
+            (adminsByClinic.get(clinic.id) ?? []).filter((userId) =>
+              clinicAdmins.some((admin) => admin.id === userId),
+            );
+          const reviewedBy = isReviewed
+            ? clinicAdminPool.length > 0
+              ? pickRandom(clinicAdminPool, petRng)
+              : pickRandom(clinicAdmins, petRng).id
+            : null;
+          const reviewedAt =
+            reviewedBy === null
+              ? null
+              : new Date(createdAt.getTime() + 60 * 60 * 1000);
+
+          const appointment: Partial<AppointmentEntity> = {
+            id,
+            pet_id: pet.id,
+            clinic_id: clinic.id,
+            clinic_service_id: service?.id ?? null,
+            service_name_snapshot: service?.name ?? null,
+            service_price_snapshot: service?.price ?? null,
+            service_duration_snapshot: service?.duration_minutes ?? null,
+            requested_by: customer.id,
+            appointment_date: date,
+            symptoms,
+            notes,
+            status,
+            reviewed_by: reviewedBy,
+            reviewed_at: reviewedAt,
+            rejection_reason:
+              status === S.REJECTED
+                ? pickRandom(BULK_REJECTION_REASONS, petRng)
+                : null,
+            cancellation_reason:
+              status === S.CANCELLED
+                ? pickRandom(BULK_CANCELLATION_REASONS, petRng)
+                : null,
+            created_at: createdAt,
+          };
+          if (status === S.COMPLETED) {
+            appointment.notes = pickRandom(BULK_COMPLETION_NOTES, petRng);
+          }
+          appointments.push(appointment);
+
+          histories.push({
+            id: deterministicUuid(`history-${id}-initial`),
+            appointment_id: id,
+            old_status: null,
+            new_status: S.PENDING,
+            changed_by: customer.id,
+            reason: null,
+            created_at: createdAt,
+          });
+          if (status !== S.PENDING) {
+            histories.push({
+              id: deterministicUuid(`history-${id}-final`),
+              appointment_id: id,
+              old_status: S.PENDING,
+              new_status: status,
+              changed_by:
+                status === S.CANCELLED ? customer.id : (reviewedBy ?? customer.id),
+              reason:
+                status === S.REJECTED
+                  ? appointment.rejection_reason ?? null
+                  : status === S.CANCELLED
+                    ? appointment.cancellation_reason ?? null
+                    : null,
+              created_at:
+                status === S.CANCELLED
+                  ? new Date(createdAt.getTime() + 30 * 60 * 1000)
+                  : (reviewedAt ?? createdAt),
+            });
+          }
+        }
+      }
+    }
+
+    if (appointments.length === 0) {
+      console.log('[Seeder] No bulk appointments to create');
+      return;
+    }
+
+    await dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AppointmentEntity);
+      const existing = await repo.find({
+        select: { id: true },
+        where: { id: In(appointments.map((a) => a.id as string)) },
+      });
+      const existingIdsNow = new Set(existing.map((a) => a.id));
+      const missing = appointments.filter((a) => !existingIdsNow.has(a.id as string));
+      if (missing.length > 0) {
+        await repo.createQueryBuilder().insert().values(missing).execute();
+      }
+      const historyRepo = manager.getRepository(AppointmentStatusHistoryEntity);
+      const histExisting = await historyRepo.find({
+        select: { id: true },
+        where: { id: In(histories.map((h) => h.id as string)) },
+      });
+      const histExistingIds = new Set(histExisting.map((h) => h.id));
+      const histMissing = histories.filter(
+        (h) => !histExistingIds.has(h.id as string),
+      );
+      if (histMissing.length > 0) {
+        await historyRepo
+          .createQueryBuilder()
+          .insert()
+          .values(histMissing)
+          .execute();
+      }
+    });
+
+    console.log(
+      `[Seeder] Bulk appointments created: ${appointments.length} appointments, ${histories.length} history rows`,
+    );
   }
 }

@@ -6,12 +6,16 @@ import { MedicalRecordEntity } from '../../modules/medical-records/entities/medi
 import { PrescriptionItemEntity } from '../../modules/prescriptions/entities/prescription-item.entity.js';
 import { PrescriptionEntity } from '../../modules/prescriptions/entities/prescription.entity.js';
 
-// Must match the fixed id in medical-record.seed.ts.
+import {
+  isDemoEnabled,
+  deterministicUuid,
+  pickMedicalScenario,
+} from './_seed-helpers.js';
+
 const MEDICAL_RECORD_ID = '7c125d08-1861-476a-a712-0df2bf4d3150';
 
 export const PRESCRIPTION_SEED_ID = 'd3f6a1b8-4c2e-4f7a-9b50-6a7b8c9d0e01';
 
-// Fits the seeded visit: mild dental plaque and mild dermatitis.
 export const PRESCRIPTION_ITEM_FIXTURES = [
   {
     id: 'e4a7b2c9-5d3f-4a8b-8c61-7b8c9d0e1f01',
@@ -39,9 +43,9 @@ export const PRESCRIPTION_ITEM_FIXTURES = [
     dosage: '500mg',
     frequency: 'once daily',
     duration_days: 30,
-    instructions: null,
+    instructions: 'Give with food to support skin and coat health.',
   },
-];
+] as const;
 
 export default class PrescriptionSeeder implements Seeder {
   async run(dataSource: DataSource): Promise<void> {
@@ -56,8 +60,6 @@ export default class PrescriptionSeeder implements Seeder {
         );
       }
 
-      // A medical record has at most one prescription, so keep one that was
-      // created by hand.
       const current = await manager.findOne(PrescriptionEntity, {
         select: { id: true },
         where: { medical_record_id: record.id },
@@ -92,8 +94,58 @@ export default class PrescriptionSeeder implements Seeder {
       }
 
       console.log(
-        `[Seeder] Prescriptions seeded successfully (${current ? 0 : 1} prescriptions, ${missing.length} items)`,
+        `[Seeder] Core prescriptions seeded (${current ? 0 : 1} prescriptions, ${missing.length} items)`,
       );
     });
+
+    if (!isDemoEnabled()) {
+      return;
+    }
+
+    // Bulk prescriptions for medical records that lack one. The instructions
+    // and medications come from the same scenario that produced the medical
+    // record, so the clinical story stays consistent.
+    const records = await dataSource.getRepository(MedicalRecordEntity).find();
+    records.sort((a, b) => a.id.localeCompare(b.id));
+    let created = 0;
+    let itemsCreated = 0;
+    await dataSource.transaction(async (manager) => {
+      for (const record of records) {
+        const existing = await manager.findOne(PrescriptionEntity, {
+          select: { id: true },
+          where: { medical_record_id: record.id },
+        });
+        if (existing) continue;
+
+        const scenario = pickMedicalScenario(record.appointment_id);
+        const id = deterministicUuid(`prescription-${record.id}`);
+        const issuedAt = todayInAppTimezone(record.examined_at ?? new Date());
+        await manager.insert(PrescriptionEntity, {
+          id,
+          medical_record_id: record.id,
+          instructions: scenario.prescription.instructions,
+          issued_at: issuedAt,
+        });
+        created++;
+
+        for (const item of scenario.prescription.items) {
+          await manager.insert(PrescriptionItemEntity, {
+            id: deterministicUuid(
+              `prescription-item-${id}-${item.medicationName}`,
+            ),
+            prescription_id: id,
+            medication_name: item.medicationName,
+            dosage: item.dosage,
+            frequency: item.frequency,
+            duration_days: item.durationDays,
+            instructions: item.instructions,
+          });
+          itemsCreated++;
+        }
+      }
+    });
+    console.log(
+      `[Seeder] Bulk prescriptions created: ${created} prescriptions, ${itemsCreated} items`,
+    );
   }
 }
