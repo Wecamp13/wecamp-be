@@ -37,7 +37,9 @@
     "roles_not_found": "Không tìm thấy một hoặc nhiều vai trò",
     "email_already_exists": "Email đã được sử dụng bởi tài khoản khác",
     "invalid_sort_field": "Trường sắp xếp không hợp lệ",
-    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ"
+    "invalid_sort_order": "Thứ tự sắp xếp không hợp lệ",
+    "cannot_delete_self": "Bạn không thể tự xóa tài khoản đang đăng nhập",
+    "cannot_change_own_status": "Bạn không thể tự thay đổi trạng thái tài khoản của mình"
   },
   "pets": {
     "update_forbidden": "Bạn không có quyền cập nhật thú cưng.",

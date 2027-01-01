@@ -216,7 +216,17 @@ export class UsersService {
     return this.findOne(id);
   }
 
-  async changeStatus(id: string, changeStatusDto: ChangeStatusDto) {
+  async changeStatus(
+    id: string,
+    changeStatusDto: ChangeStatusDto,
+    currentUserId: string,
+  ) {
+    if (id === currentUserId) {
+      throw new BadRequestException(
+        this.i18n.t('errors.users.cannot_change_own_status'),
+      );
+    }
+
     const existed = await this.findOne(id);
     existed.is_active = changeStatusDto.is_active;
 
@@ -224,7 +234,13 @@ export class UsersService {
     return this.findOne(id);
   }
 
-  async remove(id: string) {
+  async remove(id: string, currentUserId: string) {
+    if (id === currentUserId) {
+      throw new BadRequestException(
+        this.i18n.t('errors.users.cannot_delete_self'),
+      );
+    }
+
     const user = await this.userRepo.findOne({
       where: { id },
     });

@@ -37,7 +37,9 @@
     "roles_not_found": "One or more roles were not found",
     "email_already_exists": "Email is already in use by another account",
     "invalid_sort_field": "Invalid sort field",
-    "invalid_sort_order": "Invalid sort order"
+    "invalid_sort_order": "Invalid sort order",
+    "cannot_delete_self": "You cannot delete your own account",
+    "cannot_change_own_status": "You cannot change your own account status"
   },
   "pets": {
     "update_forbidden": "You do not have permission to update pets.",
